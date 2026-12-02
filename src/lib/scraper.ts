@@ -1,0 +1,834 @@
+import type { EffectiveSettings } from "./settings";
+import { emitActivityLog } from "./realtime";
+import { slugifyBusiness, type ReviewSnippet, type WebsiteStatus } from "./types";
+
+export interface ScrapedBusinessCandidate {
+  slug: string;
+  businessName: string;
+  category: string;
+  city: string;
+  address: string | null;
+  phone: string | null;
+  rating: number;
+  reviewCount: number;
+  reviewsSummary: ReviewSnippet[];
+  existingWebsite: string | null;
+  extractedEmail: string | null;
+  emailSource: string | null;
+  businessDescription: string | null;
+  scrapedPageTitle: string | null;
+  scrapedMetaDescription: string | null;
+  websiteStatus: WebsiteStatus;
+  sourceProvider: "google_places" | "serpapi" | "openstreetmap";
+}
+
+interface WebsiteEnrichment {
+  extractedEmail: string | null;
+  emailSource: string | null;
+  scrapedPageTitle: string | null;
+  scrapedMetaDescription: string | null;
+  businessDescription: string | null;
+}
+
+const IGNORED_EMAIL_PATTERNS = [
+  /\.png$/i,
+  /\.jpe?g$/i,
+  /\.gif$/i,
+  /\.svg$/i,
+  /\.webp$/i,
+  /\.css$/i,
+  /\.js$/i,
+  /@sentry\./i,
+  /@wixpress\./i,
+  /@example\./i,
+  /@email\.com$/i,
+  /@test\.com$/i,
+  /@domain\./i,
+  /@yoursite\./i,
+  /@mysite\./i,
+  /@company\.com$/i,
+  /@wordpress\./i,
+  /noreply@/i,
+  /no-reply@/i,
+];
+
+function cleanEmailCandidates(rawEmails: string[]): string | null {
+  const seen = new Set<string>();
+  const preferred: string[] = [];
+  const secondary: string[] = [];
+
+  for (const raw of rawEmails) {
+    const email = raw.trim().toLowerCase().replace(/^mailto:/i, "").split("?")[0];
+    if (!email || seen.has(email) || email.length > 90 || !email.includes("@")) continue;
+    if (IGNORED_EMAIL_PATTERNS.some((rx) => rx.test(email))) continue;
+    seen.add(email);
+
+    if (/^(hello|info|contact|booking|appointments|support|sales|office|team|hi)@/.test(email)) {
+      preferred.push(email);
+    } else {
+      secondary.push(email);
+    }
+  }
+
+  return preferred[0] ?? secondary[0] ?? null;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractEmailsFromHtml(html: string): { email: string | null; source: string | null } {
+  const mailtoMatches: string[] = [];
+  const mailtoRegex = /href=["']mailto:([^"'\s?]+)/gi;
+  let m: RegExpExecArray | null;
+  while ((m = mailtoRegex.exec(html)) !== null) {
+    mailtoMatches.push(m[1]);
+  }
+  const fromMailto = cleanEmailCandidates(mailtoMatches);
+  if (fromMailto) return { email: fromMailto, source: "scraped_mailto" };
+
+  const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+  const regexMatches = html.match(emailRegex) ?? [];
+  const fromRegex = cleanEmailCandidates(regexMatches);
+  if (fromRegex) return { email: fromRegex, source: "scraped_regex" };
+
+  return { email: null, source: null };
+}
+
+function extractMetadataFromHtml(html: string): {
+  title: string | null;
+  metaDescription: string | null;
+  snippet: string | null;
+} {
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? decodeHtmlEntities(titleMatch[1]).slice(0, 180) : null;
+
+  const metaDescMatch =
+    html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["'][^>]*>/i) ??
+    html.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']description["'][^>]*>/i);
+  const metaDescription = metaDescMatch
+    ? decodeHtmlEntities(metaDescMatch[1]).slice(0, 320)
+    : null;
+
+  const stripped = decodeHtmlEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+  ).slice(0, 420);
+
+  return {
+    title,
+    metaDescription,
+    snippet: metaDescription || (stripped.length > 40 ? stripped : null),
+  };
+}
+
+export async function enrichFromWebsiteUrl(websiteUrl: string): Promise<WebsiteEnrichment> {
+  const normalizedUrl = websiteUrl.startsWith("http") ? websiteUrl : `https://${websiteUrl}`;
+  try {
+    const res = await fetch(normalizedUrl, {
+      method: "GET",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; LeadForgeBot/1.0; +https://leadforge.agency)",
+        Accept: "text/html,application/xhtml+xml",
+      },
+      redirect: "follow",
+      signal: AbortSignal.timeout(5500),
+    });
+
+    if (!res.ok) {
+      return {
+        extractedEmail: null,
+        emailSource: null,
+        scrapedPageTitle: null,
+        scrapedMetaDescription: null,
+        businessDescription: null,
+      };
+    }
+
+    const html = (await res.text()).slice(0, 250_000);
+    const meta = extractMetadataFromHtml(html);
+    let { email, source } = extractEmailsFromHtml(html);
+
+    if (!email) {
+      for (const contactPath of ["/contact", "/contact-us"]) {
+        try {
+          const contactUrl = new URL(contactPath, normalizedUrl).toString();
+          const contactRes = await fetch(contactUrl, {
+            headers: { "User-Agent": "Mozilla/5.0 (compatible; LeadForgeBot/1.0)" },
+            redirect: "follow",
+            signal: AbortSignal.timeout(3000),
+          });
+          if (contactRes.ok) {
+            const contactHtml = (await contactRes.text()).slice(0, 150_000);
+            const found = extractEmailsFromHtml(contactHtml);
+            if (found.email) {
+              email = found.email;
+              source = "scraped_contact_page";
+              break;
+            }
+          }
+        } catch {
+          // Try next contact path
+        }
+      }
+    }
+
+    return {
+      extractedEmail: email,
+      emailSource: source,
+      scrapedPageTitle: meta.title,
+      scrapedMetaDescription: meta.metaDescription,
+      businessDescription: meta.snippet,
+    };
+  } catch {
+    return {
+      extractedEmail: null,
+      emailSource: null,
+      scrapedPageTitle: null,
+      scrapedMetaDescription: null,
+      businessDescription: null,
+    };
+  }
+}
+
+async function scrapeViaGooglePlacesLegacy(
+  category: string,
+  city: string,
+  count: number,
+  apiKey: string,
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+): Promise<ScrapedBusinessCandidate[]> {
+  const searchUrl = new URL("https://maps.googleapis.com/maps/api/place/textsearch/json");
+  searchUrl.searchParams.set("query", `${category} in ${city}`);
+  searchUrl.searchParams.set("key", apiKey);
+
+  const searchRes = await fetch(searchUrl.toString(), { signal: AbortSignal.timeout(12000) });
+  const searchData = (await searchRes.json()) as {
+    status?: string;
+    error_message?: string;
+    results?: Array<{
+      place_id?: string;
+      name?: string;
+      formatted_address?: string;
+      rating?: number;
+      user_ratings_total?: number;
+    }>;
+  };
+
+  if (searchData.status !== "OK" && searchData.status !== "ZERO_RESULTS") {
+    throw new Error(
+      `Google Places Legacy API (${searchData.status}): ${searchData.error_message || "Invalid key or Places API not enabled"}`
+    );
+  }
+
+  const items = (searchData.results ?? []).slice(0, count);
+  const results: ScrapedBusinessCandidate[] = [];
+
+  for (const item of items) {
+    if (!item.name) continue;
+    let existingWebsite: string | null = null;
+    let phone: string | null = null;
+    let reviewsSummary: ReviewSnippet[] = [];
+
+    if (item.place_id) {
+      try {
+        const detailsUrl = new URL("https://maps.googleapis.com/maps/api/place/details/json");
+        detailsUrl.searchParams.set("place_id", item.place_id);
+        detailsUrl.searchParams.set(
+          "fields",
+          "formatted_phone_number,website,reviews"
+        );
+        detailsUrl.searchParams.set("key", apiKey);
+        const detRes = await fetch(detailsUrl.toString(), { signal: AbortSignal.timeout(8000) });
+        const detData = (await detRes.json()) as {
+          result?: {
+            website?: string;
+            formatted_phone_number?: string;
+            reviews?: Array<{ author_name?: string; rating?: number; text?: string }>;
+          };
+        };
+        existingWebsite = detData.result?.website?.trim() || null;
+        phone = detData.result?.formatted_phone_number?.trim() || null;
+        reviewsSummary = (detData.result?.reviews ?? [])
+          .slice(0, 3)
+          .filter((r) => Boolean(r.text))
+          .map((r) => ({
+            author: r.author_name ?? "Google Reviewer",
+            rating: r.rating ?? 5,
+            text: (r.text ?? "").slice(0, 240),
+          }));
+      } catch {
+        // Continue with search data
+      }
+    }
+
+    const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+    if (existingWebsite) {
+      emitActivityLog({
+        stage: 2,
+        level: "info",
+        message: `Crawling live site for ${item.name} (${existingWebsite})...`,
+      });
+    }
+    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+
+    const candidate: ScrapedBusinessCandidate = {
+      slug: slugifyBusiness(item.name, city),
+      businessName: item.name,
+      category,
+      city,
+      address: item.formatted_address ?? null,
+      phone,
+      rating: typeof item.rating === "number" ? Number(item.rating.toFixed(1)) : 0,
+      reviewCount: item.user_ratings_total ?? 0,
+      reviewsSummary,
+      existingWebsite,
+      extractedEmail: siteData?.extractedEmail ?? null,
+      emailSource: siteData?.emailSource ?? null,
+      businessDescription: siteData?.businessDescription ?? null,
+      scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+      scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websiteStatus,
+      sourceProvider: "google_places",
+    };
+
+    results.push(candidate);
+    if (onCandidate) await onCandidate(candidate);
+  }
+
+  return results;
+}
+
+async function scrapeViaGooglePlaces(
+  category: string,
+  city: string,
+  count: number,
+  apiKey: string,
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+): Promise<ScrapedBusinessCandidate[]> {
+  const trimmedKey = apiKey.trim();
+  if (!trimmedKey.startsWith("AIza")) {
+    throw new Error(
+      'Your GOOGLE_PLACES_API_KEY does not look like a Google Cloud API key (Google keys always start with "AIza..."). Check /settings.'
+    );
+  }
+
+  emitActivityLog({
+    stage: 1,
+    level: "info",
+    message: `Querying Google Places API (New) live for "${category}" in ${city}...`,
+  });
+
+  const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": trimmedKey,
+      "X-Goog-FieldMask":
+        "places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.rating,places.userRatingCount,places.websiteUri,places.reviews,places.editorialSummary",
+    },
+    body: JSON.stringify({
+      textQuery: `${category} in ${city}`,
+      maxResultCount: Math.min(Math.max(count, 1), 20),
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    // If Places API (New) returns 401/403, try Legacy Places API automatically before failing
+    if (response.status === 401 || response.status === 403) {
+      emitActivityLog({
+        stage: 1,
+        level: "warning",
+        message: `Places API (New) returned HTTP ${response.status}; trying Google Maps Legacy Places API...`,
+      });
+      try {
+        return await scrapeViaGooglePlacesLegacy(category, city, count, trimmedKey, onCandidate);
+      } catch (legacyErr) {
+        const legacyMsg = legacyErr instanceof Error ? legacyErr.message : "";
+        throw new Error(
+          `Google Places API rejected your key (HTTP ${response.status}). Make sure "Places API (New)" and Billing are enabled on this Google Cloud project (or leave GOOGLE_PLACES_API_KEY blank in /settings to use free OpenStreetMap live search). Details: ${legacyMsg || errText.slice(0, 140)}`
+        );
+      }
+    }
+    throw new Error(`Google Places API error (HTTP ${response.status}): ${errText.slice(0, 220)}`);
+  }
+
+  interface GooglePlaceItem {
+    displayName?: { text?: string };
+    formattedAddress?: string;
+    nationalPhoneNumber?: string;
+    rating?: number;
+    userRatingCount?: number;
+    websiteUri?: string;
+    editorialSummary?: { text?: string };
+    reviews?: Array<{
+      authorAttribution?: { displayName?: string };
+      rating?: number;
+      text?: { text?: string };
+    }>;
+  }
+
+  const data = (await response.json()) as { places?: GooglePlaceItem[] };
+  const places = (data.places ?? []).slice(0, count);
+  const results: ScrapedBusinessCandidate[] = [];
+
+  for (const p of places) {
+    const name = p.displayName?.text?.trim();
+    if (!name) continue;
+
+    const existingWebsite = p.websiteUri?.trim() || null;
+    const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+
+    if (existingWebsite) {
+      emitActivityLog({
+        stage: 2,
+        level: "info",
+        message: `Crawling live site for ${name} (${existingWebsite})...`,
+      });
+    }
+
+    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+
+    const reviewsSummary: ReviewSnippet[] = (p.reviews ?? [])
+      .slice(0, 3)
+      .filter((r) => Boolean(r.text?.text))
+      .map((r) => ({
+        author: r.authorAttribution?.displayName ?? "Google Reviewer",
+        rating: r.rating ?? 5,
+        text: (r.text?.text ?? "").slice(0, 240),
+      }));
+
+    const candidate: ScrapedBusinessCandidate = {
+      slug: slugifyBusiness(name, city),
+      businessName: name,
+      category,
+      city,
+      address: p.formattedAddress ?? null,
+      phone: p.nationalPhoneNumber ?? null,
+      rating: typeof p.rating === "number" ? Number(p.rating.toFixed(1)) : 0,
+      reviewCount: p.userRatingCount ?? 0,
+      reviewsSummary,
+      existingWebsite,
+      extractedEmail: siteData?.extractedEmail ?? null,
+      emailSource: siteData?.emailSource ?? null,
+      businessDescription: siteData?.businessDescription ?? p.editorialSummary?.text ?? null,
+      scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+      scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websiteStatus,
+      sourceProvider: "google_places",
+    };
+
+    results.push(candidate);
+    if (onCandidate) await onCandidate(candidate);
+  }
+
+  return results;
+}
+
+async function scrapeViaSerpApi(
+  category: string,
+  city: string,
+  count: number,
+  apiKey: string,
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+): Promise<ScrapedBusinessCandidate[]> {
+  emitActivityLog({
+    stage: 1,
+    level: "info",
+    message: `Querying SerpApi Google Maps live for "${category}" in ${city}...`,
+  });
+
+  const url = new URL("https://serpapi.com/search.json");
+  url.searchParams.set("engine", "google_maps");
+  url.searchParams.set("q", `${category} in ${city}`);
+  url.searchParams.set("type", "search");
+  url.searchParams.set("api_key", apiKey.trim());
+
+  const response = await fetch(url.toString(), { signal: AbortSignal.timeout(15000) });
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`SerpApi error (HTTP ${response.status}): ${errText.slice(0, 220)}`);
+  }
+
+  interface SerpLocalResult {
+    title?: string;
+    address?: string;
+    phone?: string;
+    rating?: number;
+    reviews?: number;
+    website?: string;
+    description?: string;
+  }
+
+  const data = (await response.json()) as {
+    local_results?: SerpLocalResult[];
+    error?: string;
+  };
+  if (data.error) {
+    throw new Error(`SerpApi error: ${data.error}`);
+  }
+
+  const items = (data.local_results ?? []).slice(0, count);
+  const results: ScrapedBusinessCandidate[] = [];
+
+  for (const item of items) {
+    const name = item.title?.trim();
+    if (!name) continue;
+
+    const existingWebsite = item.website?.trim() || null;
+    const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+
+    if (existingWebsite) {
+      emitActivityLog({
+        stage: 2,
+        level: "info",
+        message: `Crawling live site for ${name} (${existingWebsite})...`,
+      });
+    }
+
+    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+
+    const candidate: ScrapedBusinessCandidate = {
+      slug: slugifyBusiness(name, city),
+      businessName: name,
+      category,
+      city,
+      address: item.address ?? null,
+      phone: item.phone ?? null,
+      rating: typeof item.rating === "number" ? Number(item.rating.toFixed(1)) : 0,
+      reviewCount: item.reviews ?? 0,
+      reviewsSummary: [],
+      existingWebsite,
+      extractedEmail: siteData?.extractedEmail ?? null,
+      emailSource: siteData?.emailSource ?? null,
+      businessDescription: siteData?.businessDescription ?? item.description ?? null,
+      scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+      scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websiteStatus,
+      sourceProvider: "serpapi",
+    };
+
+    results.push(candidate);
+    if (onCandidate) await onCandidate(candidate);
+  }
+
+  return results;
+}
+
+function buildOverpassTagFilter(category: string): string {
+  const lower = category.toLowerCase();
+  if (/dent/.test(lower)) return '["amenity"~"dentist|clinic"]';
+  if (/clinic|medic|doctor|hospital/.test(lower)) return '["amenity"~"clinic|doctors|hospital"]';
+  if (/coffee|cafe/.test(lower)) return '["amenity"~"cafe"]';
+  if (/bak/.test(lower)) return '["shop"~"bakery|pastry"]';
+  if (/restaur|food|pizza|bistro|sushi/.test(lower)) return '["amenity"~"restaurant|fast_food|cafe"]';
+  if (/law|attorney|legal/.test(lower)) return '["office"~"lawyer|notary"]';
+  if (/real estate|property|realt/.test(lower)) return '["office"~"estate_agent"]';
+  if (/gym|fit|pilates|yoga/.test(lower)) return '["leisure"~"fitness_centre|sports_centre"]';
+  if (/spa|salon|beauty|barber/.test(lower)) return '["shop"~"beauty|hairdresser|massage"]';
+  if (/auto|car|detail|mechanic/.test(lower)) return '["shop"~"car_repair|car"]';
+  if (/roof|hvac|plumb|electr|construct|landscap/.test(lower))
+    return '["craft"~"roofer|hvac|plumber|electrician|carpenter|gardener|builder"]';
+  const safeKw = category.replace(/[^a-zA-Z0-9 ]/g, "").trim().split(/\s+/)[0] || "shop";
+  return `["name"~"${safeKw}",i]`;
+}
+
+async function queryOverpassPois(
+  category: string,
+  city: string,
+  limit: number
+): Promise<Array<{ name: string; address: string | null; tags: Record<string, string | undefined> }>> {
+  // 1. Geocode city bounding box
+  const geoUrl = new URL("https://nominatim.openstreetmap.org/search");
+  geoUrl.searchParams.set("q", city);
+  geoUrl.searchParams.set("format", "jsonv2");
+  geoUrl.searchParams.set("limit", "1");
+
+  const geoRes = await fetch(geoUrl.toString(), {
+    headers: { "User-Agent": "LeadForgeAI/1.0 (Live Business Discovery)" },
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!geoRes.ok) return [];
+  const geoItems = (await geoRes.json()) as Array<{ boundingbox?: [string, string, string, string] }>;
+  const bbox = geoItems[0]?.boundingbox;
+  if (!bbox) return [];
+
+  const [south, north, west, east] = bbox.map(Number);
+  const tagFilter = buildOverpassTagFilter(category);
+  const query = `[out:json][timeout:15];(node${tagFilter}["name"](${south},${west},${north},${east});way${tagFilter}["name"](${south},${west},${north},${east}););out tags center ${Math.min(limit * 2, 45)};`;
+
+  const mirrors = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+  ];
+
+  let ovData: { elements?: Array<{ tags?: Record<string, string | undefined> }> } | null = null;
+  for (const mirror of mirrors) {
+    try {
+      const ovRes = await fetch(mirror, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "User-Agent": "LeadForgeAI/1.0 (Live Business Discovery)",
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: AbortSignal.timeout(15000),
+      });
+      if (ovRes.ok) {
+        ovData = (await ovRes.json()) as {
+          elements?: Array<{ tags?: Record<string, string | undefined> }>;
+        };
+        if ((ovData.elements ?? []).length > 0) break;
+      }
+    } catch {
+      // Try next Overpass mirror
+    }
+  }
+  if (!ovData) return [];
+
+  const out: Array<{ name: string; address: string | null; tags: Record<string, string | undefined> }> = [];
+  for (const el of ovData.elements ?? []) {
+    const tags = el.tags ?? {};
+    const name = tags.name?.trim();
+    if (!name) continue;
+    const addrParts = [
+      tags["addr:housenumber"],
+      tags["addr:street"],
+      tags["addr:city"] || city,
+    ].filter(Boolean);
+    out.push({
+      name,
+      address: addrParts.length > 0 ? addrParts.join(" ") : city,
+      tags,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function buildOsmSearchTerms(category: string): string[] {
+  const lower = category.toLowerCase();
+  const terms = [category.trim()];
+  if (/dent/.test(lower)) terms.push("dentist", "dental");
+  else if (/coffee|cafe/.test(lower)) terms.push("coffee", "cafe");
+  else if (/roof/.test(lower)) terms.push("roofing");
+  else if (/hvac/.test(lower)) terms.push("air conditioning", "heating");
+  else if (/med spa|spa/.test(lower)) terms.push("spa", "medspa");
+  else if (/law/.test(lower)) terms.push("law firm", "attorney");
+  else if (/auto|detail/.test(lower)) terms.push("auto detailing", "car wash");
+  else if (/fit|gym|pilates/.test(lower)) terms.push("gym", "fitness");
+  else if (/bak/.test(lower)) terms.push("bakery");
+  else if (/real estate/.test(lower)) terms.push("real estate");
+  return Array.from(new Set(terms));
+}
+
+async function scrapeViaOpenStreetMap(
+  category: string,
+  city: string,
+  count: number,
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+): Promise<ScrapedBusinessCandidate[]> {
+  emitActivityLog({
+    stage: 1,
+    level: "info",
+    message: `Querying OpenStreetMap live directory for "${category}" in ${city}...`,
+  });
+
+  const combined: Array<{
+    name: string;
+    address: string | null;
+    tags: Record<string, string | undefined>;
+  }> = [];
+  const seenNames = new Set<string>();
+
+  // 1. Direct Nominatim search across category & synonym terms
+  const searchTerms = buildOsmSearchTerms(category);
+  for (const term of searchTerms) {
+    if (combined.length >= count) break;
+    try {
+      const url = new URL("https://nominatim.openstreetmap.org/search");
+      url.searchParams.set("q", `${term} ${city}`);
+      url.searchParams.set("format", "jsonv2");
+      url.searchParams.set("addressdetails", "1");
+      url.searchParams.set("extratags", "1");
+      url.searchParams.set("limit", String(Math.min(Math.max(count * 2, 15), 40)));
+
+      const response = await fetch(url.toString(), {
+        headers: {
+          "User-Agent": "LeadForgeAI/1.0 (Live Business Discovery; contact@leadforge.agency)",
+          Accept: "application/json",
+        },
+        signal: AbortSignal.timeout(12000),
+      });
+
+      if (response.ok) {
+        const rawItems = (await response.json()) as Array<{
+          name?: string;
+          display_name?: string;
+          extratags?: Record<string, string | undefined>;
+        }>;
+        for (const item of rawItems) {
+          const bizName = (item.name || item.display_name?.split(",")[0] || "").trim();
+          if (!bizName || bizName.toLowerCase() === city.split(",")[0].trim().toLowerCase()) continue;
+          const key = bizName.toLowerCase();
+          if (seenNames.has(key)) continue;
+          seenNames.add(key);
+          combined.push({
+            name: bizName,
+            address: item.display_name ?? null,
+            tags: item.extratags ?? {},
+          });
+          if (combined.length >= count) break;
+        }
+      }
+    } catch {
+      // Try next term / Overpass
+    }
+  }
+
+  // 2. If Nominatim returned fewer than requested, query Overpass live POI database
+  if (combined.length < count) {
+    try {
+      const extra = await queryOverpassPois(category, city, count - combined.length + 4);
+      for (const item of extra) {
+        const key = item.name.toLowerCase();
+        if (seenNames.has(key)) continue;
+        seenNames.add(key);
+        combined.push(item);
+        if (combined.length >= count) break;
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const results: ScrapedBusinessCandidate[] = [];
+
+  for (const item of combined.slice(0, count)) {
+    const tags = item.tags;
+    const rawSite = (tags.website || tags["contact:website"] || tags.url || "").trim();
+    const existingWebsite = rawSite
+      ? rawSite.startsWith("http")
+        ? rawSite
+        : `https://${rawSite}`
+      : null;
+    const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+    const phone = (tags.phone || tags["contact:phone"] || "").trim() || null;
+    const tagEmail = cleanEmailCandidates(
+      [tags.email, tags["contact:email"]].filter((v): v is string => Boolean(v))
+    );
+
+    if (existingWebsite) {
+      emitActivityLog({
+        stage: 2,
+        level: "info",
+        message: `Crawling live website for ${item.name} (${existingWebsite})...`,
+      });
+    }
+
+    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+    const extractedEmail = siteData?.extractedEmail ?? tagEmail ?? null;
+    const emailSource = siteData?.extractedEmail
+      ? siteData.emailSource
+      : tagEmail
+        ? "osm_directory"
+        : null;
+
+    const candidate: ScrapedBusinessCandidate = {
+      slug: slugifyBusiness(item.name, city),
+      businessName: item.name,
+      category,
+      city,
+      address: item.address,
+      phone,
+      rating: 0,
+      reviewCount: 0,
+      reviewsSummary: [],
+      existingWebsite,
+      extractedEmail,
+      emailSource,
+      businessDescription: siteData?.businessDescription ?? tags.description ?? null,
+      scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+      scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websiteStatus,
+      sourceProvider: "openstreetmap",
+    };
+
+    results.push(candidate);
+    if (onCandidate) await onCandidate(candidate);
+  }
+
+  return results;
+}
+
+export async function scrapeLeadsRealtime(params: {
+  category: string;
+  city: string;
+  count: number;
+  settings: EffectiveSettings;
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>;
+}): Promise<{
+  candidates: ScrapedBusinessCandidate[];
+  provider: "google_places" | "serpapi" | "openstreetmap";
+  warning?: string;
+}> {
+  const { category, city, count, settings, onCandidate } = params;
+  let warning: string | undefined;
+
+  if (settings.googlePlacesApiKey) {
+    try {
+      const candidates = await scrapeViaGooglePlaces(
+        category,
+        city,
+        count,
+        settings.googlePlacesApiKey,
+        onCandidate
+      );
+      return { candidates, provider: "google_places" };
+    } catch (err) {
+      warning = err instanceof Error ? err.message : "Google Places API failed";
+      emitActivityLog({
+        stage: 1,
+        level: "warning",
+        message: `${warning} — switching automatically to next live real-time directory...`,
+      });
+    }
+  }
+
+  if (settings.serpApiKey) {
+    try {
+      const candidates = await scrapeViaSerpApi(
+        category,
+        city,
+        count,
+        settings.serpApiKey,
+        onCandidate
+      );
+      return { candidates, provider: "serpapi", warning };
+    } catch (err) {
+      const serpErr = err instanceof Error ? err.message : "SerpApi failed";
+      warning = warning ? `${warning} | ${serpErr}` : serpErr;
+      emitActivityLog({
+        stage: 1,
+        level: "warning",
+        message: `${serpErr} — switching automatically to OpenStreetMap live directory...`,
+      });
+    }
+  }
+
+  const candidates = await scrapeViaOpenStreetMap(category, city, count, onCandidate);
+  return { candidates, provider: "openstreetmap", warning };
+}

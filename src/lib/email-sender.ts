@@ -1,0 +1,347 @@
+import nodemailer from "nodemailer";
+import { ConfigurationError } from "./ai-builder";
+import {
+  extractSignatureConfig,
+  getDefaultEmailAccount,
+  type EmailAccountRecord,
+} from "./mail-accounts";
+import { sendViaOAuthAccount, verifyOAuthAccount } from "./oauth-mail";
+import type { EffectiveSettings } from "./settings";
+import {
+  buildHtmlSignature,
+  buildPlainTextSignature,
+  hasSignatureContent,
+  type SignatureConfig,
+} from "./signature";
+
+export interface SendEmailInput {
+  to: string;
+  subject: string;
+  text: string;
+  replyTo?: string;
+  settings: EffectiveSettings;
+  accountOverride?: EmailAccountRecord | null;
+}
+
+export interface SendEmailResult {
+  provider: "resend" | "smtp";
+  externalMessageId: string;
+  sender: string;
+  accountLabel?: string;
+}
+
+export interface MailConnectionInput {
+  provider: string;
+  displayName: string;
+  email: string;
+  replyTo?: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  smtpSecure?: boolean;
+  smtpUser?: string;
+  smtpPass?: string;
+  resendApiKey?: string;
+  signature?: SignatureConfig;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function buildFinalEmailBodies(rawText: string, sig?: SignatureConfig): {
+  finalText: string;
+  finalHtml: string;
+} {
+  let bodyOnly = rawText.trim();
+  const plainSig = sig && hasSignatureContent(sig) ? buildPlainTextSignature(sig) : "";
+
+  if (plainSig && bodyOnly.endsWith(plainSig)) {
+    bodyOnly = bodyOnly.slice(0, bodyOnly.length - plainSig.length).trimEnd();
+  }
+
+  const finalText = plainSig ? `${bodyOnly}\n\n--\n${plainSig}` : bodyOnly;
+
+  const escapedBody = escapeHtml(bodyOnly)
+    .replace(
+      /(https?:\/\/[^\s<]+)/g,
+      '<a href="$1" style="color:#ea580c;text-decoration:underline;font-weight:600;">$1</a>'
+    )
+    .replace(/\n/g, "<br />");
+
+  const sigHtml =
+    sig && sig.includeHtml && hasSignatureContent(sig)
+      ? buildHtmlSignature(sig)
+      : plainSig
+        ? `<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:13px;color:#4b5563;white-space:pre-line;">${escapeHtml(plainSig)}</div>`
+        : "";
+
+  const finalHtml = `<div style="font-family:Inter,system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.65;color:#111827;max-width:620px;">
+  <div>${escapedBody}</div>
+  ${sigHtml}
+</div>`;
+
+  return { finalText, finalHtml };
+}
+
+export function formatSmtpErrorHelp(provider: string, rawMessage: string): string {
+  const lower = rawMessage.toLowerCase();
+  if (
+    provider === "gmail" &&
+    (lower.includes("535") || lower.includes("invalid login") || lower.includes("username and password"))
+  ) {
+    return `${rawMessage} — Use 1-Click "Continue with Google" OAuth above, OR generate a 16-character Google App Password (normal Gmail password is blocked by Google SMTP).`;
+  }
+  if (provider === "yahoo" && (lower.includes("535") || lower.includes("auth") || lower.includes("login"))) {
+    return `${rawMessage} — Use 1-Click "Continue with Yahoo" OAuth above, OR generate a Yahoo App Password from Account Security.`;
+  }
+  if (provider === "hostinger" && (lower.includes("535") || lower.includes("auth") || lower.includes("econnrefused"))) {
+    return `${rawMessage} — Check 3 things in Hostinger hPanel -> Emails: (1) Use the mailbox password for ${provider} (NOT your hPanel login password), (2) If your plan uses Titan Email, change SMTP Host to smtp.titan.email (Port 465 SSL), (3) Ensure IMAP/SMTP third-party access is enabled and the mailbox exists.`;
+  }
+  if (provider === "outlook" && (lower.includes("535") || lower.includes("auth"))) {
+    return `${rawMessage} — Use 1-Click "Continue with Microsoft Outlook" OAuth above, OR enable Authenticated SMTP on Port 587 STARTTLS.`;
+  }
+  return rawMessage;
+}
+
+function createSmtpTransporter(conn: MailConnectionInput) {
+  const host = (conn.smtpHost ?? "").trim();
+  const port = Number(conn.smtpPort) || 465;
+  const secure = conn.smtpSecure ?? port === 465;
+  const user = (conn.smtpUser ?? conn.email).trim();
+  const pass = (conn.smtpPass ?? "").trim();
+
+  if (!host || !user || !pass) {
+    throw new ConfigurationError(
+      "Incomplete SMTP settings. Provide SMTP Host, Username/Email, and Password."
+    );
+  }
+
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure,
+    auth: { user, pass },
+    connectionTimeout: 12000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
+  });
+}
+
+export async function verifyMailConnection(
+  conn: MailConnectionInput,
+  storedAccount?: EmailAccountRecord | null
+): Promise<{
+  ok: true;
+  provider: "resend" | "smtp";
+  message: string;
+}> {
+  if (storedAccount?.authType === "oauth2") {
+    return verifyOAuthAccount(storedAccount);
+  }
+
+  if (conn.provider === "resend") {
+    const apiKey = (conn.resendApiKey ?? "").trim();
+    if (!apiKey) {
+      throw new ConfigurationError("Resend API Key is required.");
+    }
+    const res = await fetch("https://api.resend.com/domains", {
+      method: "GET",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) {
+      const errBody = await res.text();
+      throw new Error(`Resend API verification failed (HTTP ${res.status}): ${errBody.slice(0, 180)}`);
+    }
+    return {
+      ok: true,
+      provider: "resend",
+      message: `Resend API key verified! Ready to send from ${conn.email}.`,
+    };
+  }
+
+  try {
+    const transporter = createSmtpTransporter(conn);
+    await transporter.verify();
+    return {
+      ok: true,
+      provider: "smtp",
+      message: `SMTP login & TLS handshake verified on ${conn.smtpHost}:${conn.smtpPort} (${conn.email}).`,
+    };
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : "SMTP connection failed";
+    throw new Error(formatSmtpErrorHelp(conn.provider, raw));
+  }
+}
+
+export async function sendViaConnection(params: {
+  conn: MailConnectionInput;
+  to: string;
+  subject: string;
+  text: string;
+  replyTo?: string;
+  storedAccount?: EmailAccountRecord | null;
+}): Promise<SendEmailResult> {
+  const { conn, to, subject, text, storedAccount } = params;
+  const { finalText, finalHtml } = buildFinalEmailBodies(text, conn.signature);
+
+  if (storedAccount?.authType === "oauth2") {
+    const res = await sendViaOAuthAccount({
+      account: storedAccount,
+      to,
+      subject,
+      finalText,
+      finalHtml,
+      replyTo: params.replyTo,
+    });
+    return {
+      provider: "smtp",
+      externalMessageId: res.externalMessageId,
+      sender: res.sender,
+      accountLabel: storedAccount.label,
+    };
+  }
+
+  const fromAddress = conn.email.trim();
+  if (!fromAddress) {
+    throw new ConfigurationError("Sender email address is required.");
+  }
+
+  const displayName = (conn.displayName || "LeadForge Digital").trim();
+  const formattedFrom = `${displayName} <${fromAddress}>`;
+  const replyTo = (params.replyTo || conn.replyTo || fromAddress).trim();
+
+  if (conn.provider === "resend") {
+    const apiKey = (conn.resendApiKey ?? "").trim();
+    if (!apiKey) {
+      throw new ConfigurationError("Resend API Key is missing for this mailbox.");
+    }
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: formattedFrom,
+        to: [to],
+        subject,
+        text: finalText,
+        html: finalHtml,
+        reply_to: replyTo,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const payload = (await res.json()) as { id?: string; message?: string };
+    if (!res.ok) {
+      throw new Error(payload.message ?? `Resend API returned HTTP ${res.status}`);
+    }
+
+    return {
+      provider: "resend",
+      externalMessageId: payload.id ?? `resend_${Date.now()}`,
+      sender: fromAddress,
+    };
+  }
+
+  try {
+    const transporter = createSmtpTransporter(conn);
+    const info = await transporter.sendMail({
+      from: formattedFrom,
+      to,
+      replyTo,
+      subject,
+      text: finalText,
+      html: finalHtml,
+    });
+
+    return {
+      provider: "smtp",
+      externalMessageId: info.messageId ?? `smtp_${Date.now()}`,
+      sender: fromAddress,
+    };
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : "SMTP send failed";
+    throw new Error(formatSmtpErrorHelp(conn.provider, raw));
+  }
+}
+
+export async function sendTransactionalEmail(input: SendEmailInput): Promise<SendEmailResult> {
+  const { to, subject, text, replyTo, settings, accountOverride } = input;
+
+  const activeAccount =
+    accountOverride !== undefined ? accountOverride : await getDefaultEmailAccount();
+
+  if (activeAccount) {
+    return sendViaConnection({
+      storedAccount: activeAccount,
+      conn: {
+        provider: activeAccount.provider,
+        displayName: activeAccount.displayName,
+        email: activeAccount.email,
+        replyTo: activeAccount.replyTo || undefined,
+        smtpHost: activeAccount.smtpHost,
+        smtpPort: activeAccount.smtpPort,
+        smtpSecure: activeAccount.smtpSecure,
+        smtpUser: activeAccount.smtpUser || activeAccount.email,
+        smtpPass: activeAccount.smtpPass,
+        resendApiKey: activeAccount.resendApiKey,
+        signature: extractSignatureConfig(activeAccount),
+      },
+      to,
+      subject,
+      text,
+      replyTo,
+    });
+  }
+
+  const fromAddress = settings.fromEmail || settings.smtpUser;
+  if (!fromAddress) {
+    throw new ConfigurationError(
+      "No mailbox attached. Open Mailboxes (/mail) to connect Gmail, Outlook, Yahoo, Hostinger, Resend, or Custom SMTP."
+    );
+  }
+
+  if (settings.resendApiKey) {
+    return sendViaConnection({
+      conn: {
+        provider: "resend",
+        displayName: settings.agencyName || "LeadForge Digital",
+        email: fromAddress,
+        resendApiKey: settings.resendApiKey,
+      },
+      to,
+      subject,
+      text,
+      replyTo,
+    });
+  }
+
+  if (settings.smtpHost && settings.smtpUser && settings.smtpPass) {
+    return sendViaConnection({
+      conn: {
+        provider: "custom_smtp",
+        displayName: settings.agencyName || "LeadForge Digital",
+        email: fromAddress,
+        smtpHost: settings.smtpHost,
+        smtpPort: settings.smtpPort || 587,
+        smtpSecure: (settings.smtpPort || 587) === 465,
+        smtpUser: settings.smtpUser,
+        smtpPass: settings.smtpPass,
+      },
+      to,
+      subject,
+      text,
+      replyTo,
+    });
+  }
+
+  throw new ConfigurationError(
+    "No email delivery provider configured. Open Mailboxes (/mail) to attach Gmail, Outlook, Yahoo, Hostinger, Resend, or Custom SMTP."
+  );
+}

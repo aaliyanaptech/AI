@@ -1,0 +1,151 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { ConfigurationError, generateColdOutreachEmail } from "@/lib/ai-builder";
+import { sendTransactionalEmail } from "@/lib/email-sender";
+import { serializeLead } from "@/lib/lead-serializer";
+import { prisma } from "@/lib/prisma";
+import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
+import { getEffectiveSettings } from "@/lib/settings";
+import {
+  safeJsonParse,
+  type AiWebsiteAudit,
+  type ReviewSnippet,
+  type WebsiteStatus,
+} from "@/lib/types";
+
+const outreachSchema = z.object({
+  leadId: z.string().min(1),
+  customEmail: z.string().email().optional(),
+});
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = await req.json();
+    const parsed = outreachSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: "leadId is required", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const lead = await prisma.lead.findUnique({ where: { id: parsed.data.leadId } });
+    if (!lead) {
+      return NextResponse.json({ error: "Lead not found" }, { status: 404 });
+    }
+
+    const recipient = parsed.data.customEmail || lead.extractedEmail;
+    if (!recipient) {
+      return NextResponse.json(
+        {
+          error:
+            "No real email address was found on this business's site. Open Inspect to enter a verified contact email first.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!lead.demoUrl) {
+      return NextResponse.json(
+        {
+          error:
+            "Deploy the generated website live to Vercel before sending cold outreach so the prospect receives a real live URL.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const settings = await getEffectiveSettings();
+    emitRealtimeEvent({ type: "stage", stage: 6, label: "Outreach Email" });
+    emitActivityLog({
+      stage: 6,
+      level: "info",
+      leadId: lead.id,
+      message: `Drafting & sending live personalized cold email to ${recipient}...`,
+    });
+
+    const audit = safeJsonParse<AiWebsiteAudit | null>(lead.aiAuditSummary, null);
+    const reviews = safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []);
+
+    const draft = await generateColdOutreachEmail({
+      lead: {
+        businessName: lead.businessName,
+        category: lead.category,
+        city: lead.city,
+        address: lead.address,
+        phone: lead.phone,
+        rating: lead.rating,
+        reviewCount: lead.reviewCount,
+        reviewsSummary: reviews,
+        existingWebsite: lead.existingWebsite,
+        extractedEmail: recipient,
+        businessDescription: lead.businessDescription,
+        scrapedPageTitle: lead.scrapedPageTitle,
+        scrapedMetaDescription: lead.scrapedMetaDescription,
+        websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
+          ? "NEEDS_REDESIGN"
+          : "NO_WEBSITE") as WebsiteStatus,
+      },
+      demoUrl: lead.demoUrl,
+      audit,
+      settings,
+    });
+
+    const delivery = await sendTransactionalEmail({
+      to: recipient,
+      subject: draft.subject,
+      text: draft.body,
+      settings,
+    });
+
+    const followUpDueAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    await prisma.emailThread.create({
+      data: {
+        leadId: lead.id,
+        direction: "OUTBOUND",
+        messageType: "INITIAL_OUTREACH",
+        sender: delivery.sender,
+        recipient,
+        subject: draft.subject,
+        body: draft.body,
+        provider: delivery.provider,
+        externalMessageId: delivery.externalMessageId,
+      },
+    });
+
+    const updated = await prisma.lead.update({
+      where: { id: lead.id },
+      data: {
+        extractedEmail: recipient,
+        emailStatus: "EMAILED",
+        followUpDueAt,
+        pipelineStage: Math.max(lead.pipelineStage, 6),
+      },
+      include: { emails: { orderBy: { createdAt: "asc" } } },
+    });
+
+    const dto = serializeLead(updated);
+    emitRealtimeEvent({ type: "lead:updated", lead: dto });
+    emitRealtimeEvent({ type: "stage", stage: null });
+    emitActivityLog({
+      stage: 6,
+      level: "success",
+      leadId: dto.id,
+      message: `Sent live outreach email to ${recipient} via ${delivery.provider}. 24h follow-up scheduled.`,
+    });
+
+    return NextResponse.json({
+      success: true,
+      provider: delivery.provider,
+      followUpDueAt: followUpDueAt.toISOString(),
+      lead: dto,
+    });
+  } catch (err) {
+    emitRealtimeEvent({ type: "stage", stage: null });
+    const message = err instanceof Error ? err.message : "Failed to send outreach email";
+    emitActivityLog({ stage: 6, level: "error", message: `Outreach error: ${message}` });
+    const status = err instanceof ConfigurationError ? err.statusCode : 500;
+    return NextResponse.json({ error: message }, { status });
+  }
+}

@@ -1,0 +1,234 @@
+export type WebsiteStatus = "NO_WEBSITE" | "NEEDS_REDESIGN";
+
+export type EmailStatus =
+  | "NOT_SENT"
+  | "EMAILED"
+  | "FOLLOW_UP_SENT"
+  | "REPLIED"
+  | "MEETING_BOOKED";
+
+export type EmailDirection = "OUTBOUND" | "INBOUND";
+
+export type EmailMessageType =
+  | "INITIAL_OUTREACH"
+  | "FOLLOW_UP"
+  | "CLIENT_REPLY"
+  | "AI_AGENT_REPLY";
+
+export type SalesIntent =
+  | "BOOKING_CONFIRMED"
+  | "INTERESTED"
+  | "QUESTION"
+  | "OBJECTION"
+  | "NOT_INTERESTED";
+
+export interface ReviewSnippet {
+  author: string;
+  rating: number;
+  text: string;
+}
+
+export interface AiWebsiteAudit {
+  opportunityScore: number; // 0-100
+  statusLabel: string;
+  headlineRecommendation: string;
+  summary: string;
+  issues: string[];
+  improvements: string[];
+  estimatedConversionLift: string;
+  modelUsed: string;
+  auditedAt: string;
+}
+
+export interface EmailThreadDTO {
+  id: string;
+  leadId: string;
+  direction: EmailDirection;
+  messageType: EmailMessageType;
+  sender: string;
+  recipient: string;
+  subject: string;
+  body: string;
+  provider: string;
+  externalMessageId: string | null;
+  aiIntent: string | null;
+  createdAt: string;
+}
+
+export interface LeadDTO {
+  id: string;
+  slug: string;
+  businessName: string;
+  category: string;
+  city: string;
+  address: string | null;
+  phone: string | null;
+  rating: number;
+  reviewCount: number;
+  reviewsSummary: ReviewSnippet[];
+  existingWebsite: string | null;
+  extractedEmail: string | null;
+  emailSource: string | null;
+  businessDescription: string | null;
+  scrapedPageTitle: string | null;
+  scrapedMetaDescription: string | null;
+  websiteStatus: WebsiteStatus;
+  pipelineStage: number;
+  aiAudit: AiWebsiteAudit | null;
+  generatedHtml: string | null;
+  demoUrl: string | null;
+  vercelDeploymentId: string | null;
+  vercelStatus: string | null;
+  emailStatus: EmailStatus;
+  replied: boolean;
+  followUpDueAt: string | null;
+  followUpSentAt: string | null;
+  meetingBookedAt: string | null;
+  meetingNotes: string | null;
+  sourceProvider: string;
+  createdAt: string;
+  updatedAt: string;
+  emails: EmailThreadDTO[];
+}
+
+export interface PipelineStageDefinition {
+  stage: number;
+  key: string;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const PIPELINE_STAGES: PipelineStageDefinition[] = [
+  {
+    stage: 1,
+    key: "find_leads",
+    label: "Find Leads",
+    shortLabel: "Find Leads",
+    description: "Discover live local businesses via Google Places, SerpApi, or OpenStreetMap",
+  },
+  {
+    stage: 2,
+    key: "collect_data",
+    label: "Collect Data",
+    shortLabel: "Collect Data",
+    description: "Crawl live websites for contact emails, metadata, and reviews",
+  },
+  {
+    stage: 3,
+    key: "ai_analysis",
+    label: "AI Analysis",
+    shortLabel: "AI Analysis",
+    description: "Audit real conversion gaps using Gemini or OpenAI",
+  },
+  {
+    stage: 4,
+    key: "build_website",
+    label: "Build Website",
+    shortLabel: "Build Site",
+    description: "Generate bespoke responsive HTML5 landing page via LLM",
+  },
+  {
+    stage: 5,
+    key: "go_live",
+    label: "Go Live",
+    shortLabel: "Go Live",
+    description: "Deploy live preview URL via Vercel Deployments v13 API",
+  },
+  {
+    stage: 6,
+    key: "outreach_email",
+    label: "Outreach Email",
+    shortLabel: "Outreach",
+    description: "Send personalized cold pitch via Resend or SMTP",
+  },
+  {
+    stage: 7,
+    key: "ai_conversation",
+    label: "AI Conversation",
+    shortLabel: "AI Sales Chat",
+    description: "Autonomous AI replies to inbound client emails in real time",
+  },
+  {
+    stage: 8,
+    key: "auto_follow_up",
+    label: "Auto Follow-Up",
+    shortLabel: "Auto Follow-Up",
+    description: "24h automated follow-up cron & booked discovery calls",
+  },
+];
+
+export interface SettingsPayload {
+  serpApiKey: string;
+  googlePlacesApiKey: string;
+  openaiApiKey: string;
+  geminiApiKey: string;
+  groqApiKey: string;
+  openRouterApiKey: string;
+  ollamaBaseUrl: string;
+  ollamaModel: string;
+  aiProvider: "auto" | "groq" | "gemini" | "openrouter" | "ollama" | "openai";
+  vercelToken: string;
+  vercelProjectId: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpUser: string;
+  smtpPass: string;
+  resendApiKey: string;
+  fromEmail: string;
+  calendarBookingLink: string;
+  agencyName: string;
+  senderSignature: string;
+  syncToEnvFile: boolean;
+}
+
+export interface IntegrationStatusSummary {
+  leadScraper: "google_places" | "serpapi" | "openstreetmap";
+  aiModel: "groq" | "gemini" | "openrouter" | "ollama" | "openai" | "unconfigured";
+  deployment: "vercel" | "unconfigured";
+  emailSender:
+    | "oauth_gmail"
+    | "oauth_outlook"
+    | "oauth_yahoo"
+    | "resend"
+    | "smtp"
+    | "unconfigured";
+}
+
+export interface ActivityLogItem {
+  id: string;
+  stage: number | null;
+  level: "info" | "success" | "warning" | "error";
+  message: string;
+  leadId?: string;
+  timestamp: string;
+}
+
+export type RealtimeEventPayload =
+  | { type: "connected"; recentLogs: ActivityLogItem[]; timestamp: string }
+  | { type: "activity"; log: ActivityLogItem }
+  | { type: "stage"; stage: number | null; label?: string }
+  | { type: "lead:created"; lead: LeadDTO }
+  | { type: "lead:updated"; lead: LeadDTO }
+  | { type: "lead:deleted"; leadId: string }
+  | { type: "leads:cleared" }
+  | { type: "settings:updated"; integrations: IntegrationStatusSummary };
+
+export function slugifyBusiness(name: string, city: string, suffix?: string): string {
+  const base = `${name}-${city}`
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 42);
+  const rand = suffix ?? Math.random().toString(36).slice(2, 6);
+  return `${base || "business"}-${rand}`;
+}
+
+export function safeJsonParse<T>(value: string | null | undefined, fallback: T): T {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}

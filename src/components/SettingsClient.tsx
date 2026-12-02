@@ -1,0 +1,696 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import Link from "next/link";
+import {
+  Save,
+  Eye,
+  EyeOff,
+  CheckCircle2,
+  AlertCircle,
+  KeyRound,
+  Cpu,
+  Rocket,
+  Mail,
+  Calendar,
+  Webhook,
+  Copy,
+  Check,
+  Loader2,
+  ShieldCheck,
+  ArrowRight,
+} from "lucide-react";
+import type { IntegrationStatusSummary, SettingsPayload } from "@/lib/types";
+import { Navbar } from "./Navbar";
+
+const DEFAULT_SETTINGS: SettingsPayload = {
+  serpApiKey: "",
+  googlePlacesApiKey: "",
+  openaiApiKey: "",
+  geminiApiKey: "",
+  groqApiKey: "",
+  openRouterApiKey: "",
+  ollamaBaseUrl: "",
+  ollamaModel: "llama3.2",
+  aiProvider: "auto",
+  vercelToken: "",
+  vercelProjectId: "",
+  smtpHost: "",
+  smtpPort: 587,
+  smtpUser: "",
+  smtpPass: "",
+  resendApiKey: "",
+  fromEmail: "",
+  calendarBookingLink: "",
+  agencyName: "LeadForge Digital",
+  senderSignature: "",
+  syncToEnvFile: true,
+};
+
+interface SecretInputProps {
+  label: string;
+  envName: string;
+  value: string;
+  placeholder: string;
+  onChange: (v: string) => void;
+}
+
+function SecretInput({ label, envName, value, placeholder, onChange }: SecretInputProps) {
+  const [visible, setVisible] = useState(false);
+
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <label className="text-xs font-semibold text-zinc-200">{label}</label>
+        <span className="font-mono text-[10px] text-zinc-500">{envName}</span>
+      </div>
+      <div className="relative">
+        <input
+          type={visible ? "text" : "password"}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={placeholder}
+          autoComplete="off"
+          className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] pl-3.5 pr-10 font-mono text-xs text-white placeholder-zinc-600 transition focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/20"
+        />
+        <button
+          type="button"
+          onClick={() => setVisible((v) => !v)}
+          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 hover:text-zinc-200"
+          aria-label={`Toggle ${label} visibility`}
+        >
+          {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function SettingsClient() {
+  const [form, setForm] = useState<SettingsPayload>(DEFAULT_SETTINGS);
+  const [integrations, setIntegrations] = useState<IntegrationStatusSummary | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch("/api/settings", { cache: "no-store" });
+        if (!res.ok) throw new Error("Failed to load settings");
+        const data = (await res.json()) as {
+          settings: SettingsPayload;
+          integrations: IntegrationStatusSummary;
+        };
+        setForm(data.settings);
+        setIntegrations(data.integrations);
+      } catch (err) {
+        setBanner({
+          type: "error",
+          text: err instanceof Error ? err.message : "Could not fetch configuration",
+        });
+      } finally {
+        setIsLoading(false);
+      }
+    })();
+  }, []);
+
+  const updateField = <K extends keyof SettingsPayload>(key: K, value: SettingsPayload[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSaving(true);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = (await res.json()) as {
+        settings?: SettingsPayload;
+        integrations?: IntegrationStatusSummary;
+        envSynced?: boolean;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to save settings");
+      if (data.settings) setForm(data.settings);
+      if (data.integrations) setIntegrations(data.integrations);
+      setBanner({
+        type: "success",
+        text: data.envSynced
+          ? "Live API keys saved to Prisma database and synced to .env."
+          : "Live API keys saved to Prisma database.",
+      });
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to save configuration",
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const copySnippet = async (id: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedKey(id);
+    setTimeout(() => setCopiedKey(null), 1600);
+  };
+
+  const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+
+  return (
+    <div className="obsidian-grid min-h-screen bg-[#0B0B0F]">
+      <Navbar integrations={integrations} agencyName={form.agencyName} realtimeConnected />
+
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">
+            Live Agency Integrations &amp; API Keys
+          </h1>
+          <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+            All demo/mock data is disabled. Connect your real API keys below to run live scraping,
+            AI website generation, Vercel deployments, and automated email outreach in real time.
+          </p>
+        </div>
+
+        {/* Active Integration Status Bar */}
+        {integrations && (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              {
+                label: "Lead Discovery",
+                mode: integrations.leadScraper,
+                live: true,
+              },
+              {
+                label: "AI Architect",
+                mode: integrations.aiModel,
+                live: integrations.aiModel !== "unconfigured",
+              },
+              {
+                label: "Auto Go-Live",
+                mode: integrations.deployment,
+                live: integrations.deployment !== "unconfigured",
+              },
+              {
+                label: "Email Delivery",
+                mode: integrations.emailSender,
+                live: integrations.emailSender !== "unconfigured",
+              },
+            ].map((item) => (
+              <div
+                key={item.label}
+                className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-3.5"
+              >
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  {item.label}
+                </p>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      item.live ? "bg-[#10B981]" : "bg-red-500"
+                    }`}
+                  />
+                  <span className="font-mono text-xs font-bold uppercase text-zinc-100">
+                    {item.mode.replace(/_/g, " ")}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {banner && (
+          <div
+            className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-xs font-medium ${
+              banner.type === "success"
+                ? "border-[#10B981]/40 bg-[#10B981]/10 text-emerald-200"
+                : "border-red-500/40 bg-red-500/10 text-red-200"
+            }`}
+          >
+            {banner.type === "success" ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-[#34D399]" />
+            ) : (
+              <AlertCircle className="h-4 w-4 shrink-0 text-red-400" />
+            )}
+            <span>{banner.text}</span>
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="space-y-4">
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="skeleton-shimmer h-40 rounded-2xl border border-white/[0.06]"
+              />
+            ))}
+          </div>
+        ) : (
+          <form onSubmit={handleSave} className="space-y-6">
+            {/* 1. Lead Scraping APIs */}
+            <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
+              <div className="mb-4 flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#F97316]/15 text-[#FB923C]">
+                  <KeyRound className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white">1. Live Lead Discovery</h2>
+                  <p className="text-xs text-zinc-500">
+                    Add Google Places API or SerpApi for Google Maps ratings &amp; reviews. When
+                    blank, uses live OpenStreetMap Nominatim real business search + live website
+                    email crawling.
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SecretInput
+                  label="Google Places API Key"
+                  envName="GOOGLE_PLACES_API_KEY"
+                  value={form.googlePlacesApiKey}
+                  placeholder="AIzaSy..."
+                  onChange={(v) => updateField("googlePlacesApiKey", v)}
+                />
+                <SecretInput
+                  label="SerpApi Key"
+                  envName="SERPAPI_KEY"
+                  value={form.serpApiKey}
+                  placeholder="serpapi_live_..."
+                  onChange={(v) => updateField("serpApiKey", v)}
+                />
+              </div>
+            </section>
+
+            {/* 2. AI Model Configuration */}
+            <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
+              <div className="mb-4 flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
+                  <Cpu className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    2. Live AI Website Generator &amp; Sales Agent (Free High-Quota Supported!)
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Use 100% FREE Groq (up to 14,400 req/day), Gemini Free Flash-Lite/Gemma,
+                    OpenRouter Free, Local Ollama (Unlimited), or OpenAI. Auto mode fails over
+                    automatically if one hits a rate limit.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mb-4 flex flex-wrap gap-2 text-[11px]">
+                <a
+                  href="https://console.groq.com/keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 font-semibold text-[#34D399] hover:bg-[#10B981]/20"
+                >
+                  Get FREE Groq Key (No Card · 14,400/day) &rarr;
+                </a>
+                <a
+                  href="https://openrouter.ai/keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg border border-sky-400/30 bg-sky-400/10 px-2.5 py-1 font-semibold text-sky-300 hover:bg-sky-400/20"
+                >
+                  Get FREE OpenRouter Key &rarr;
+                </a>
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg border border-violet-400/30 bg-violet-400/10 px-2.5 py-1 font-semibold text-violet-300 hover:bg-violet-400/20"
+                >
+                  Google AI Studio (Gemini) &rarr;
+                </a>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SecretInput
+                  label="Groq API Key (100% Free · Fastest)"
+                  envName="GROQ_API_KEY"
+                  value={form.groqApiKey}
+                  placeholder="gsk_..."
+                  onChange={(v) => updateField("groqApiKey", v)}
+                />
+                <SecretInput
+                  label="Gemini API Key (Flash-Lite / Gemma Free)"
+                  envName="GEMINI_API_KEY"
+                  value={form.geminiApiKey}
+                  placeholder="AIzaSy..."
+                  onChange={(v) => updateField("geminiApiKey", v)}
+                />
+                <SecretInput
+                  label="OpenRouter API Key (Free Models)"
+                  envName="OPENROUTER_API_KEY"
+                  value={form.openRouterApiKey}
+                  placeholder="sk-or-v1-..."
+                  onChange={(v) => updateField("openRouterApiKey", v)}
+                />
+                <SecretInput
+                  label="OpenAI API Key (Optional Paid)"
+                  envName="OPENAI_API_KEY"
+                  value={form.openaiApiKey}
+                  placeholder="sk-proj-..."
+                  onChange={(v) => updateField("openaiApiKey", v)}
+                />
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">
+                      Local Ollama URL (Unlimited Free on PC)
+                    </label>
+                    <span className="font-mono text-[10px] text-zinc-500">OLLAMA_BASE_URL</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.ollamaBaseUrl}
+                    onChange={(e) => updateField("ollamaBaseUrl", e.target.value)}
+                    placeholder="http://127.0.0.1:11434"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">
+                      Local Ollama Model Name
+                    </label>
+                    <span className="font-mono text-[10px] text-zinc-500">OLLAMA_MODEL</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.ollamaModel}
+                    onChange={(e) => updateField("ollamaModel", e.target.value)}
+                    placeholder="llama3.2 or qwen2.5-coder:7b"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4">
+                <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
+                  Preferred Live AI Provider
+                </label>
+                <select
+                  value={form.aiProvider}
+                  onChange={(e) =>
+                    updateField("aiProvider", e.target.value as SettingsPayload["aiProvider"])
+                  }
+                  className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none sm:w-96"
+                >
+                  <option value="auto">Auto Failover (Groq Free &rarr; Gemini &rarr; OpenRouter &rarr; Ollama &rarr; OpenAI)</option>
+                  <option value="groq">Groq Free (Llama 3.3 70B · 14,400 req/day)</option>
+                  <option value="gemini">Google Gemini (Flash-Lite / Gemma Free Cascade)</option>
+                  <option value="openrouter">OpenRouter Free (:free models)</option>
+                  <option value="ollama">Local Ollama (Unlimited Free on PC)</option>
+                  <option value="openai">OpenAI (gpt-4o-mini)</option>
+                </select>
+              </div>
+            </section>
+
+            {/* 3. Vercel Auto Go-Live */}
+            <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
+              <div className="mb-4 flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#10B981]/15 text-[#34D399]">
+                  <Rocket className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white">3. Vercel Live Deployments</h2>
+                  <p className="text-xs text-zinc-500">
+                    Deploys generated HTML5 sites directly via Vercel Deployments v13 REST API.
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SecretInput
+                  label="Vercel Access Token"
+                  envName="VERCEL_TOKEN"
+                  value={form.vercelToken}
+                  placeholder="vercel_token_..."
+                  onChange={(v) => updateField("vercelToken", v)}
+                />
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">
+                      Vercel Project ID (Optional)
+                    </label>
+                    <span className="font-mono text-[10px] text-zinc-500">VERCEL_PROJECT_ID</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.vercelProjectId}
+                    onChange={(e) => updateField("vercelProjectId", e.target.value)}
+                    placeholder="prj_xxxxxxxxxxxxx"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* 4. Email Outreach (Resend / SMTP) */}
+            <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-500/15 text-blue-300">
+                    <Mail className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-bold text-white">
+                      4. Live Cold Outreach &amp; Auto Follow-Up Email
+                    </h2>
+                    <p className="text-xs text-zinc-500">
+                      Attach Gmail, Hostinger, Yahoo, Outlook, Zoho, iCloud, Resend, or Custom SMTP
+                      with visual HTML signatures in Mailboxes, or override raw keys below.
+                    </p>
+                  </div>
+                </div>
+                <Link
+                  href="/mail"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-3.5 py-2 text-xs font-bold text-white shadow-amber-glow transition hover:bg-orange-500"
+                >
+                  <span>Open Mailboxes &amp; Signature Studio</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <SecretInput
+                  label="Resend API Key"
+                  envName="RESEND_API_KEY"
+                  value={form.resendApiKey}
+                  placeholder="re_..."
+                  onChange={(v) => updateField("resendApiKey", v)}
+                />
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">Sender From Email</label>
+                    <span className="font-mono text-[10px] text-zinc-500">FROM_EMAIL</span>
+                  </div>
+                  <input
+                    type="email"
+                    value={form.fromEmail}
+                    onChange={(e) => updateField("fromEmail", e.target.value)}
+                    placeholder="you@youragency.com"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">SMTP Host</label>
+                    <span className="font-mono text-[10px] text-zinc-500">SMTP_HOST</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.smtpHost}
+                    onChange={(e) => updateField("smtpHost", e.target.value)}
+                    placeholder="smtp.gmail.com"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">SMTP Port</label>
+                    <span className="font-mono text-[10px] text-zinc-500">SMTP_PORT</span>
+                  </div>
+                  <input
+                    type="number"
+                    value={form.smtpPort}
+                    onChange={(e) => updateField("smtpPort", Number(e.target.value) || 587)}
+                    placeholder="587"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">SMTP Username</label>
+                    <span className="font-mono text-[10px] text-zinc-500">SMTP_USER</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.smtpUser}
+                    onChange={(e) => updateField("smtpUser", e.target.value)}
+                    placeholder="you@domain.com"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+                <SecretInput
+                  label="SMTP Password / App Key"
+                  envName="SMTP_PASS"
+                  value={form.smtpPass}
+                  placeholder="••••••••••••"
+                  onChange={(v) => updateField("smtpPass", v)}
+                />
+              </div>
+            </section>
+
+            {/* 5. Agency Identity & Booking */}
+            <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
+              <div className="mb-4 flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/15 text-amber-300">
+                  <Calendar className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    5. Agency Identity &amp; Calendar Booking Link
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Used across AI-generated websites, outreach pitches, and autonomous AI booking
+                    replies.
+                  </p>
+                </div>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">Agency Name</label>
+                    <span className="font-mono text-[10px] text-zinc-500">AGENCY_NAME</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={form.agencyName}
+                    onChange={(e) => updateField("agencyName", e.target.value)}
+                    placeholder="Your Agency Name"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">
+                      Calendar Booking Link
+                    </label>
+                    <span className="font-mono text-[10px] text-zinc-500">
+                      CALENDAR_BOOKING_LINK
+                    </span>
+                  </div>
+                  <input
+                    type="url"
+                    value={form.calendarBookingLink}
+                    onChange={(e) => updateField("calendarBookingLink", e.target.value)}
+                    placeholder="https://cal.com/your-agency/15min"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">Sender Signature</label>
+                    <span className="font-mono text-[10px] text-zinc-500">SENDER_SIGNATURE</span>
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={form.senderSignature}
+                    onChange={(e) => updateField("senderSignature", e.target.value)}
+                    placeholder={"Your Name\nFounder, Your Agency\nhttps://youragency.com"}
+                    className="w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] p-3 text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Save Bar */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-white/[0.08] bg-[#14141B] p-4 sm:flex-row sm:items-center sm:justify-between">
+              <label className="inline-flex cursor-pointer items-center gap-2.5 text-xs text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={form.syncToEnvFile}
+                  onChange={(e) => updateField("syncToEnvFile", e.target.checked)}
+                  className="h-4 w-4 rounded accent-[#F97316]"
+                />
+                <ShieldCheck className="h-4 w-4 text-[#10B981]" />
+                <span>Also write keys to local `.env` file alongside Prisma DB</span>
+              </label>
+
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#F97316] px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-amber-glow transition hover:bg-orange-500 disabled:opacity-50"
+              >
+                {isSaving ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Saving...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-4 w-4" />
+                    <span>Save Live Configuration</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Webhook & Cron Reference */}
+        <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 sm:p-6">
+          <div className="mb-4 flex items-center gap-2.5">
+            <Webhook className="h-4 w-4 text-[#F97316]" />
+            <h2 className="text-sm font-bold text-white">Live Inbound Webhook &amp; 24h Cron Endpoints</h2>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            {[
+              {
+                id: "webhook",
+                title: "Inbound Email Reply Webhook (POST)",
+                url: `${origin}/api/webhooks/email-reply`,
+                desc: 'Forward live prospect replies from Resend Inbound / Mailgun / Postmark as JSON { "fromEmail", "subject", "body" }.',
+              },
+              {
+                id: "cron",
+                title: "24-Hour Auto Follow-Up Cron (GET / POST)",
+                url: `${origin}/api/cron/follow-up`,
+                desc: "Runs hourly via vercel.json cron. Set optional CRON_SECRET for Bearer token protection.",
+              },
+            ].map((ep) => (
+              <div
+                key={ep.id}
+                className="rounded-xl border border-white/[0.06] bg-[#0B0B0F] p-3.5 text-xs"
+              >
+                <p className="font-semibold text-zinc-200">{ep.title}</p>
+                <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-white/[0.07] bg-[#14141B] px-2.5 py-1.5 font-mono text-[11px] text-[#FB923C]">
+                  <span className="truncate">{ep.url}</span>
+                  <button
+                    type="button"
+                    onClick={() => copySnippet(ep.id, ep.url)}
+                    className="shrink-0 text-zinc-400 hover:text-white"
+                  >
+                    {copiedKey === ep.id ? (
+                      <Check className="h-3.5 w-3.5 text-[#10B981]" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+                <p className="mt-2 text-[11px] text-zinc-500">{ep.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

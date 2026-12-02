@@ -1,0 +1,140 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+// SQLite by default for zero-config local setup.
+// To use PostgreSQL in production, change provider to "postgresql"
+// and point DATABASE_URL to your Postgres connection string.
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Lead {
+  id                     String        @id @default(cuid())
+  slug                   String        @unique
+  businessName           String
+  category               String
+  city                   String
+  address                String?
+  phone                  String?
+  rating                 Float         @default(0)
+  reviewCount            Int           @default(0)
+  reviewsSummary         String?
+  existingWebsite        String?
+  extractedEmail         String?
+  emailSource            String?
+  businessDescription    String?
+  scrapedPageTitle       String?
+  scrapedMetaDescription String?
+  websiteStatus          String        @default("NO_WEBSITE") // NO_WEBSITE | NEEDS_REDESIGN
+  pipelineStage          Int           @default(2) // 1..8
+  aiAuditSummary         String?
+  generatedHtml          String?
+  demoUrl                String?
+  vercelDeploymentId     String?
+  vercelStatus           String?       // READY | BUILDING | ERROR
+  emailStatus            String        @default("NOT_SENT") // NOT_SENT | EMAILED | FOLLOW_UP_SENT | REPLIED | MEETING_BOOKED
+  replied                Boolean       @default(false)
+  followUpDueAt          DateTime?
+  followUpSentAt         DateTime?
+  meetingBookedAt        DateTime?
+  meetingNotes           String?
+  sourceProvider         String        @default("openstreetmap") // google_places | serpapi | openstreetmap
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+  emails                 EmailThread[]
+
+  @@index([emailStatus, replied, followUpDueAt])
+  @@index([pipelineStage])
+  @@index([createdAt])
+}
+
+model EmailThread {
+  id                String   @id @default(cuid())
+  leadId            String
+  lead              Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  direction         String   // OUTBOUND | INBOUND
+  messageType       String   // INITIAL_OUTREACH | FOLLOW_UP | CLIENT_REPLY | AI_AGENT_REPLY
+  sender            String
+  recipient         String
+  subject           String
+  body              String
+  provider          String   // resend | smtp | webhook
+  externalMessageId String?
+  aiIntent          String?  // BOOKING_CONFIRMED | INTERESTED | QUESTION | OBJECTION | NOT_INTERESTED
+  createdAt         DateTime @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+model AppSettings {
+  id                  String   @id @default("default")
+  serpApiKey          String?
+  googlePlacesApiKey  String?
+  openaiApiKey        String?
+  geminiApiKey        String?
+  aiProvider          String   @default("auto") // auto | gemini | openai
+  vercelToken         String?
+  vercelProjectId     String?
+  smtpHost            String?
+  smtpPort            Int      @default(587)
+  smtpUser            String?
+  smtpPass            String?
+  resendApiKey        String?
+  fromEmail           String   @default("")
+  calendarBookingLink String   @default("")
+  agencyName          String   @default("LeadForge Digital")
+  senderSignature     String   @default("")
+  syncToEnvFile       Boolean  @default(true)
+  updatedAt           DateTime @updatedAt
+}
+
+model EmailAccount {
+  id                  String    @id @default(cuid())
+  label               String
+  provider            String    // gmail | yahoo | hostinger | outlook | zoho | icloud | resend | custom_smtp
+  authType            String    @default("smtp") // smtp | resend | oauth2
+  displayName         String
+  email               String
+  replyTo             String?
+  smtpHost            String?
+  smtpPort            Int       @default(465)
+  smtpSecure          Boolean   @default(true)
+  smtpUser            String?
+  smtpPass            String?
+  resendApiKey        String?
+  oauthAccessToken    String?
+  oauthRefreshToken   String?
+  oauthTokenExpiresAt DateTime?
+  oauthScope          String?
+  sigFullName         String    @default("")
+  sigTitle            String    @default("")
+  sigCompany          String    @default("")
+  sigPhone            String    @default("")
+  sigWebsite          String    @default("")
+  sigCustomNote       String    @default("")
+  sigIncludeHtml      Boolean   @default(true)
+  isDefault           Boolean   @default(false)
+  isVerified          Boolean   @default(false)
+  lastVerifiedAt      DateTime?
+  lastError           String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+}
+
+model OAuthProviderConfig {
+  provider     String   @id // google | microsoft | yahoo
+  clientId     String   @default("")
+  clientSecret String   @default("")
+  updatedAt    DateTime @updatedAt
+}
+
+model ExtraAiConfig {
+  id               String   @id @default("default")
+  groqApiKey       String   @default("")
+  openRouterApiKey String   @default("")
+  ollamaBaseUrl    String   @default("")
+  ollamaModel      String   @default("llama3.2")
+  updatedAt        DateTime @updatedAt
+}

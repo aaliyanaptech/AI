@@ -1,0 +1,580 @@
+import { GoogleGenAI } from "@google/genai";
+import OpenAI from "openai";
+import { emitActivityLog } from "./realtime";
+import type { EffectiveSettings } from "./settings";
+import type {
+  AiWebsiteAudit,
+  EmailThreadDTO,
+  ReviewSnippet,
+  SalesIntent,
+  WebsiteStatus,
+} from "./types";
+
+export class ConfigurationError extends Error {
+  public readonly statusCode = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigurationError";
+  }
+}
+
+export interface LeadAiContext {
+  businessName: string;
+  category: string;
+  city: string;
+  address: string | null;
+  phone: string | null;
+  rating: number;
+  reviewCount: number;
+  reviewsSummary: ReviewSnippet[];
+  existingWebsite: string | null;
+  extractedEmail: string | null;
+  businessDescription: string | null;
+  scrapedPageTitle: string | null;
+  scrapedMetaDescription: string | null;
+  websiteStatus: WebsiteStatus;
+}
+
+// High-quota Free-Tier Gemini models first (so 20/day gemini-4-hydrogen cap doesn't block free users!)
+const GEMINI_MODEL_CASCADE = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemma-4-31b-it",
+  "gemma-4-26b-a4b-it",
+  "gemini-4-hydrogen",
+  "gemini-4-argon",
+] as const;
+
+// Groq 100% Free Tier models (up to 14,400 requests/day!)
+const GROQ_MODEL_CASCADE = [
+  "llama-3.3-70b-versatile",
+  "llama-3.1-8b-instant",
+] as const;
+
+// OpenRouter 100% Free Tier models (:free)
+const OPENROUTER_FREE_MODELS = [
+  "meta-llama/llama-3.3-70b-instruct:free",
+  "qwen/qwen-2.5-coder-32b-instruct:free",
+  "google/gemma-3-27b-it:free",
+] as const;
+
+type ProviderSlot = "groq" | "gemini" | "openrouter" | "ollama" | "openai";
+
+function buildProviderOrder(settings: EffectiveSettings): ProviderSlot[] {
+  const available: Record<ProviderSlot, boolean> = {
+    groq: Boolean(settings.groqApiKey),
+    gemini: Boolean(settings.geminiApiKey),
+    openrouter: Boolean(settings.openRouterApiKey),
+    ollama: Boolean(settings.ollamaBaseUrl),
+    openai: Boolean(settings.openaiApiKey),
+  };
+
+  if (settings.aiProvider !== "auto") {
+    const chosen = settings.aiProvider as ProviderSlot;
+    if (!available[chosen]) {
+      throw new ConfigurationError(
+        `Selected AI provider "${chosen}" is not configured yet. Add its API key / URL in /settings.`
+      );
+    }
+    return [chosen];
+  }
+
+  // Auto order: prioritize highest-quota free providers first, then cascade through all configured providers
+  const order: ProviderSlot[] = (["groq", "gemini", "openrouter", "ollama", "openai"] as const).filter(
+    (p) => available[p]
+  );
+
+  if (order.length === 0) {
+    throw new ConfigurationError(
+      "No AI provider configured. Add a FREE Groq API key (14,400 req/day), Gemini API key, OpenRouter Free key, Local Ollama, or OpenAI key in /settings."
+    );
+  }
+  return order;
+}
+
+async function runGeminiCascade(params: {
+  apiKey: string;
+  systemInstruction: string;
+  prompt: string;
+  jsonMode?: boolean;
+}): Promise<{ text: string; modelUsed: string }> {
+  const ai = new GoogleGenAI({ apiKey: params.apiKey });
+  let lastError: unknown = null;
+
+  for (let i = 0; i < GEMINI_MODEL_CASCADE.length; i++) {
+    const model = GEMINI_MODEL_CASCADE[i];
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        system_instruction: params.systemInstruction,
+        input: params.prompt,
+        ...(params.jsonMode
+          ? {
+              response_format: {
+                type: "text" as const,
+                mime_type: "application/json",
+              },
+            }
+          : {}),
+      });
+      const text = interaction.output_text?.trim();
+      if (!text) throw new Error(`${model} returned an empty response.`);
+      return { text, modelUsed: model };
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("401") || msg.includes("403") || msg.toLowerCase().includes("api_key_invalid")) {
+        throw err;
+      }
+      const next = GEMINI_MODEL_CASCADE[i + 1];
+      if (next) {
+        emitActivityLog({
+          stage: 3,
+          level: "warning",
+          message: `Gemini ${model} rate-limited/busy — auto-switching to ${next}...`,
+        });
+      }
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("All Gemini free-tier models reached their quota.");
+}
+
+async function runOpenAiCompatible(params: {
+  apiKey: string;
+  baseURL?: string;
+  models: readonly string[];
+  providerLabel: string;
+  extraHeaders?: Record<string, string>;
+  systemInstruction: string;
+  prompt: string;
+  jsonMode?: boolean;
+}): Promise<{ text: string; modelUsed: string }> {
+  const client = new OpenAI({
+    apiKey: params.apiKey || "ollama",
+    ...(params.baseURL ? { baseURL: params.baseURL } : {}),
+    ...(params.extraHeaders ? { defaultHeaders: params.extraHeaders } : {}),
+  });
+
+  let lastError: unknown = null;
+
+  for (let i = 0; i < params.models.length; i++) {
+    const model = params.models[i];
+    try {
+      const completion = await client.chat.completions.create({
+        model,
+        temperature: 0.6,
+        ...(params.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
+        messages: [
+          { role: "system", content: params.systemInstruction },
+          { role: "user", content: params.prompt },
+        ],
+      });
+      const text = completion.choices[0]?.message?.content?.trim();
+      if (!text) throw new Error(`${model} returned an empty response.`);
+      return { text, modelUsed: `${params.providerLabel}:${model}` };
+    } catch (err) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("401") || msg.toLowerCase().includes("invalid api key")) {
+        throw err;
+      }
+      const next = params.models[i + 1];
+      if (next) {
+        emitActivityLog({
+          stage: 3,
+          level: "warning",
+          message: `${params.providerLabel} ${model} busy — switching to ${next}...`,
+        });
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(`${params.providerLabel} request failed.`);
+}
+
+async function runLiveTextGeneration(params: {
+  systemInstruction: string;
+  prompt: string;
+  settings: EffectiveSettings;
+  jsonMode?: boolean;
+}): Promise<{ text: string; modelUsed: string }> {
+  const providers = buildProviderOrder(params.settings);
+  let lastError: unknown = null;
+
+  for (let i = 0; i < providers.length; i++) {
+    const slot = providers[i];
+    try {
+      if (slot === "groq") {
+        return await runOpenAiCompatible({
+          apiKey: params.settings.groqApiKey,
+          baseURL: "https://api.groq.com/openai/v1",
+          models: GROQ_MODEL_CASCADE,
+          providerLabel: "groq",
+          systemInstruction: params.systemInstruction,
+          prompt: params.prompt,
+          jsonMode: params.jsonMode,
+        });
+      }
+      if (slot === "gemini") {
+        return await runGeminiCascade({
+          apiKey: params.settings.geminiApiKey,
+          systemInstruction: params.systemInstruction,
+          prompt: params.prompt,
+          jsonMode: params.jsonMode,
+        });
+      }
+      if (slot === "openrouter") {
+        return await runOpenAiCompatible({
+          apiKey: params.settings.openRouterApiKey,
+          baseURL: "https://openrouter.ai/api/v1",
+          models: OPENROUTER_FREE_MODELS,
+          providerLabel: "openrouter",
+          extraHeaders: {
+            "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+            "X-Title": "LeadForge AI",
+          },
+          systemInstruction: params.systemInstruction,
+          prompt: params.prompt,
+          jsonMode: false, // Some free OpenRouter models reject response_format
+        });
+      }
+      if (slot === "ollama") {
+        const cleanUrl = params.settings.ollamaBaseUrl.replace(/\/$/, "");
+        const baseURL = cleanUrl.endsWith("/v1") ? cleanUrl : `${cleanUrl}/v1`;
+        return await runOpenAiCompatible({
+          apiKey: "ollama",
+          baseURL,
+          models: [params.settings.ollamaModel || "llama3.2"],
+          providerLabel: "ollama",
+          systemInstruction: params.systemInstruction,
+          prompt: params.prompt,
+          jsonMode: false,
+        });
+      }
+      if (slot === "openai") {
+        return await runOpenAiCompatible({
+          apiKey: params.settings.openaiApiKey,
+          models: ["gpt-4o-mini"],
+          providerLabel: "openai",
+          systemInstruction: params.systemInstruction,
+          prompt: params.prompt,
+          jsonMode: params.jsonMode,
+        });
+      }
+    } catch (err) {
+      lastError = err;
+      const nextSlot = providers[i + 1];
+      if (nextSlot) {
+        emitActivityLog({
+          stage: 3,
+          level: "warning",
+          message: `Provider "${slot}" hit a limit/error — failing over live to "${nextSlot}"...`,
+        });
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("All configured AI providers failed. Try adding a FREE Groq API key in /settings.");
+}
+
+function stripMarkdownFences(raw: string): string {
+  const cleaned = raw.trim();
+  const match = cleaned.match(/^```(?:html|json)?\s*([\s\S]*?)```$/i);
+  return match ? match[1].trim() : cleaned;
+}
+
+function parseJsonObjectLoose<T>(raw: string): T {
+  const cleaned = stripMarkdownFences(raw);
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    }
+    throw new Error("AI response did not contain valid JSON.");
+  }
+}
+
+function extractHtmlDocument(raw: string): string {
+  const stripped = stripMarkdownFences(raw);
+  const doctypeIdx = stripped.search(/<!doctype\s+html/i);
+  if (doctypeIdx >= 0) return stripped.slice(doctypeIdx).trim();
+  const htmlIdx = stripped.search(/<html[\s>]/i);
+  if (htmlIdx >= 0) return `<!DOCTYPE html>\n${stripped.slice(htmlIdx).trim()}`;
+  return stripped;
+}
+
+function phoneToWhatsappDigits(phone: string | null): string {
+  const digits = (phone ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits : "";
+}
+
+/**
+ * Single-call combined Audit + Responsive HTML5 Landing Page builder
+ * Cuts free-tier API quota usage by 50% and runs 2x faster!
+ */
+export async function analyzeAndBuildWebsite(
+  lead: LeadAiContext,
+  settings: EffectiveSettings
+): Promise<{ audit: AiWebsiteAudit; html: string; modelUsed: string }> {
+  const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
+  const ratingLine =
+    lead.rating > 0
+      ? `${lead.rating} stars (${lead.reviewCount} verified reviews)`
+      : "Local directory listing (no star rating available)";
+
+  const waDigits = phoneToWhatsappDigits(lead.phone);
+  const waHref = waDigits
+    ? `https://wa.me/${waDigits}`
+    : `https://wa.me/?text=${encodeURIComponent(`Hi ${lead.businessName}, I would like to inquire about your services.`)}`;
+
+  const combinedPrompt = `You are doing TWO tasks in ONE single response for this real local business:
+- Business Name: ${lead.businessName}
+- Category: ${lead.category}
+- City: ${lead.city}
+- Address: ${lead.address ?? lead.city}
+- Phone: ${lead.phone ?? "Available via contact form"}
+- Email: ${lead.extractedEmail ?? "Available via contact form"}
+- Website Situation: ${isRedesign ? `Existing site (${lead.existingWebsite}, Title: ${lead.scrapedPageTitle ?? "N/A"}) — Build an upgraded "Improved Version" redesign.` : "NO website — Build a complete high-converting landing page from scratch."}
+- Rating: ${ratingLine}
+- Scraped Reviews: ${JSON.stringify(lead.reviewsSummary)}
+- Business Context: ${lead.businessDescription ?? "N/A"}
+
+OUTPUT FORMAT (STRICT — USE THESE EXACT DELIMITERS):
+
+<<<AUDIT_JSON>>>
+{
+  "opportunityScore": 86,
+  "statusLabel": "short status label",
+  "headlineRecommendation": "one strong sentence",
+  "summary": "two concise sentences about their conversion gap",
+  "issues": ["gap 1", "gap 2", "gap 3", "gap 4"],
+  "improvements": ["upgrade 1", "upgrade 2", "upgrade 3", "upgrade 4"],
+  "estimatedConversionLift": "+45% to +80% inquiries"
+}
+<<<HTML_START>>>
+<!DOCTYPE html>
+...complete standalone responsive HTML5 landing page...
+</html>
+<<<HTML_END>>>
+
+HTML5 PAGE REQUIREMENTS:
+1. Must be a complete standalone HTML5 page using Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>) and Google Fonts (Playfair Display + Plus Jakarta Sans).
+2. Modern editorial hero section, trust stats bar, 3 tailored service cards for ${lead.category}, social proof/testimonials section (use real rating/reviews if present; do NOT invent fake review counts if 0), interactive contact/booking form with JS confirmation message, floating WhatsApp CTA linking to ${waHref}, and clean footer crediting ${settings.agencyName}.
+3. Do NOT wrap the delimiters in markdown code fences.`;
+
+  const res = await runLiveTextGeneration({
+    systemInstruction:
+      "You are an award-winning conversion strategist and frontend web designer. Follow the exact <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> output format strictly with clean production HTML5.",
+    prompt: combinedPrompt,
+    settings,
+    jsonMode: false,
+  });
+
+  const raw = res.text;
+  let parsedAudit: Partial<AiWebsiteAudit> = {};
+  let rawHtml = raw;
+
+  const auditMatch = raw.match(/<<<AUDIT_JSON>>>([\s\S]*?)<<<HTML_START>>>/i);
+  if (auditMatch) {
+    try {
+      parsedAudit = parseJsonObjectLoose<Partial<AiWebsiteAudit>>(auditMatch[1]);
+    } catch {
+      parsedAudit = {};
+    }
+  }
+
+  const htmlMatch = raw.match(/<<<HTML_START>>>([\s\S]*?)(?:<<<HTML_END>>>|$)/i);
+  if (htmlMatch) {
+    rawHtml = htmlMatch[1];
+  }
+
+  const cleanedHtml = extractHtmlDocument(rawHtml);
+  if (
+    !cleanedHtml.toLowerCase().includes("<!doctype html") &&
+    !cleanedHtml.toLowerCase().includes("<html")
+  ) {
+    throw new Error(`AI model (${res.modelUsed}) did not return valid HTML5. Please click AI Build again.`);
+  }
+
+  const audit: AiWebsiteAudit = {
+    opportunityScore: Math.min(100, Math.max(1, Number(parsedAudit.opportunityScore) || 84)),
+    statusLabel:
+      parsedAudit.statusLabel ||
+      (isRedesign ? "Existing Site — High Redesign Potential" : "No Website — High Opportunity"),
+    headlineRecommendation:
+      parsedAudit.headlineRecommendation ||
+      `Modernize ${lead.businessName}'s online presence in ${lead.city}`,
+    summary:
+      parsedAudit.summary ||
+      `Live AI analysis & responsive landing page built for ${lead.businessName} (${lead.category} in ${lead.city}).`,
+    issues:
+      Array.isArray(parsedAudit.issues) && parsedAudit.issues.length > 0
+        ? parsedAudit.issues.map(String)
+        : [
+            isRedesign
+              ? "Existing website lacks clear mobile-first CTA hierarchy"
+              : "Missing dedicated web presence for local searchers",
+            "No instant WhatsApp click-to-chat inquiry funnel",
+          ],
+    improvements:
+      Array.isArray(parsedAudit.improvements) && parsedAudit.improvements.length > 0
+        ? parsedAudit.improvements.map(String)
+        : [
+            "Editorial hero section with clear above-the-fold CTA",
+            "Interactive lead capture form and floating WhatsApp button",
+          ],
+    estimatedConversionLift: parsedAudit.estimatedConversionLift || "+50% inquiries",
+    modelUsed: res.modelUsed,
+    auditedAt: new Date().toISOString(),
+  };
+
+  return { audit, html: cleanedHtml, modelUsed: res.modelUsed };
+}
+
+export async function generateColdOutreachEmail(params: {
+  lead: LeadAiContext;
+  demoUrl: string;
+  audit: AiWebsiteAudit | null;
+  settings: EffectiveSettings;
+}): Promise<{ subject: string; body: string }> {
+  const { lead, demoUrl, audit, settings } = params;
+  const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
+
+  const llm = await runLiveTextGeneration({
+    systemInstruction:
+      'You are an elite B2B outbound copywriter for a web design agency. Write concise, human-sounding cold emails (under 140 words) with zero fluff. Return ONLY valid JSON: { "subject": string, "body": string }.',
+    prompt: `Write a personalized cold outreach email to ${lead.businessName} (${lead.category} in ${lead.city}).
+Website Situation: ${isRedesign ? `Has an existing website (${lead.existingWebsite}) that can be modernized` : "Currently has no website"}.
+Rating Info: ${lead.rating > 0 ? `${lead.rating} stars across ${lead.reviewCount} reviews` : "Local business listing"}.
+Audit Highlight: ${audit?.headlineRecommendation ?? "Custom responsive website preview ready"}.
+Live Custom Demo Built For Them: ${demoUrl}
+Discovery Call Link: ${settings.calendarBookingLink || "Ask them to reply to schedule a 15-minute call"}
+Sender Signature:
+${settings.senderSignature}
+
+Return strict JSON with keys "subject" and "body".`,
+    settings,
+    jsonMode: true,
+  });
+
+  const parsed = parseJsonObjectLoose<{ subject?: string; body?: string }>(llm.text);
+  if (!parsed.subject || !parsed.body) {
+    throw new Error("AI model returned incomplete cold email draft.");
+  }
+  return { subject: parsed.subject.trim(), body: parsed.body.trim() };
+}
+
+export async function generateFollowUpEmail(params: {
+  lead: LeadAiContext;
+  demoUrl: string;
+  settings: EffectiveSettings;
+}): Promise<{ subject: string; body: string }> {
+  const { lead, demoUrl, settings } = params;
+
+  const llm = await runLiveTextGeneration({
+    systemInstruction:
+      'You write polite, ultra-concise 24-hour follow-up emails (under 85 words). Never be pushy. Return ONLY valid JSON: { "subject": string, "body": string }.',
+    prompt: `Write a friendly 24-hour follow-up email bumping the live custom demo website we built for ${lead.businessName} (${lead.category} in ${lead.city}).
+Demo URL: ${demoUrl}
+Booking Link: ${settings.calendarBookingLink || "Invite them to reply with a preferred time"}
+Signature:
+${settings.senderSignature}
+Return strict JSON { "subject": string, "body": string }.`,
+    settings,
+    jsonMode: true,
+  });
+
+  const parsed = parseJsonObjectLoose<{ subject?: string; body?: string }>(llm.text);
+  if (!parsed.subject || !parsed.body) {
+    throw new Error("AI model returned incomplete follow-up email draft.");
+  }
+  return { subject: parsed.subject.trim(), body: parsed.body.trim() };
+}
+
+export async function generateSalesAgentReply(params: {
+  lead: LeadAiContext;
+  demoUrl: string;
+  conversation: EmailThreadDTO[];
+  latestClientReply: string;
+  latestSubject: string;
+  settings: EffectiveSettings;
+}): Promise<{
+  intent: SalesIntent;
+  replySubject: string;
+  replyBody: string;
+  meetingNotes: string | null;
+}> {
+  const { lead, demoUrl, conversation, latestClientReply, latestSubject, settings } = params;
+
+  const transcript = conversation
+    .map((m) => `[${m.direction} | ${m.messageType}]: ${m.body}`)
+    .join("\n---\n");
+
+  const llm = await runLiveTextGeneration({
+    systemInstruction: `You are the Autonomous AI Sales Specialist for ${settings.agencyName}.
+Your instructions:
+1. Respond enthusiastically, warmly, and concisely (under 150 words) to the prospect's email.
+2. Answer questions accurately, highlight the custom live demo already built for them (${demoUrl}), and guide them to book a 15-minute discovery call via ${settings.calendarBookingLink || "replying with a convenient time"}.
+3. If the prospect confirms a specific meeting time or confirms they booked on the calendar, set intent to "BOOKING_CONFIRMED" and populate meetingNotes with the time/details.
+4. Return ONLY strictly valid JSON:
+{
+  "intent": "BOOKING_CONFIRMED" | "INTERESTED" | "QUESTION" | "OBJECTION" | "NOT_INTERESTED",
+  "replySubject": string,
+  "replyBody": string,
+  "meetingNotes": string | null
+}`,
+    prompt: `Business: ${lead.businessName} (${lead.category} in ${lead.city})
+Live Demo URL: ${demoUrl}
+Booking Link: ${settings.calendarBookingLink || "Not configured"}
+Signature:
+${settings.senderSignature}
+
+Conversation History:
+${transcript}
+
+Latest Client Reply (Subject: ${latestSubject}):
+${latestClientReply}
+
+Return strict JSON.`,
+    settings,
+    jsonMode: true,
+  });
+
+  const parsed = parseJsonObjectLoose<{
+    intent?: SalesIntent;
+    replySubject?: string;
+    replyBody?: string;
+    meetingNotes?: string | null;
+  }>(llm.text);
+
+  if (!parsed.replyBody) {
+    throw new Error("AI Sales Agent returned an empty reply body.");
+  }
+
+  const validIntents: SalesIntent[] = [
+    "BOOKING_CONFIRMED",
+    "INTERESTED",
+    "QUESTION",
+    "OBJECTION",
+    "NOT_INTERESTED",
+  ];
+
+  const intent: SalesIntent =
+    parsed.intent && validIntents.includes(parsed.intent) ? parsed.intent : "INTERESTED";
+
+  return {
+    intent,
+    replySubject:
+      parsed.replySubject ||
+      (latestSubject.toLowerCase().startsWith("re:") ? latestSubject : `Re: ${latestSubject}`),
+    replyBody: parsed.replyBody.trim(),
+    meetingNotes: parsed.meetingNotes ?? null,
+  };
+}

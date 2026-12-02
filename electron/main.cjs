@@ -1,0 +1,298 @@
+const { app, BrowserWindow, shell, Menu } = require("electron");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const net = require("node:net");
+const path = require("node:path");
+
+const DEFAULT_PORT = 3000;
+let mainWindow = null;
+let serverProcess = null;
+let activePort = DEFAULT_PORT;
+
+function isPortOpen(port) {
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ port, host: "127.0.0.1" });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once("error", () => {
+      socket.destroy();
+      resolve(false);
+    });
+  });
+}
+
+function findAvailablePort(startPort) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.unref();
+    server.on("error", () => resolve(findAvailablePort(startPort + 1)));
+    server.listen(startPort, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForHttpReady(url, timeoutMs = 35000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(url);
+      if (res.ok || res.status < 500) return true;
+    } catch {
+      // Server still starting
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  return false;
+}
+
+function ensurePersistentDatabase() {
+  const userDataDir = app.getPath("userData");
+  fs.mkdirSync(userDataDir, { recursive: true });
+  const targetDbPath = path.join(userDataDir, "leadforge.db");
+
+  if (!fs.existsSync(targetDbPath)) {
+    const templateCandidates = [
+      path.join(process.resourcesPath || "", "standalone", "prisma", "dev.db"),
+      path.join(__dirname, "..", "prisma", "dev.db"),
+    ];
+    for (const candidate of templateCandidates) {
+      if (candidate && fs.existsSync(candidate)) {
+        fs.copyFileSync(candidate, targetDbPath);
+        break;
+      }
+    }
+  }
+
+  return targetDbPath;
+}
+
+function loadEnvFile(envPath) {
+  const parsed = {};
+  if (!fs.existsSync(envPath)) return parsed;
+  const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx < 1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    let val = trimmed.slice(eqIdx + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    parsed[key] = val;
+  }
+  return parsed;
+}
+
+async function startBackendServer() {
+  // Dev Mode: attach to existing localhost:3000 if already running, otherwise boot `next dev`
+  if (!app.isPackaged) {
+    const alreadyUp = await isPortOpen(DEFAULT_PORT);
+    if (alreadyUp) {
+      activePort = DEFAULT_PORT;
+      return `http://localhost:${activePort}`;
+    }
+
+    activePort = DEFAULT_PORT;
+    const projectRoot = path.join(__dirname, "..");
+    const nextBin = path.join(projectRoot, "node_modules", "next", "dist", "bin", "next");
+
+    serverProcess = spawn(process.execPath, [nextBin, "dev", "-p", String(activePort)], {
+      cwd: projectRoot,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+      },
+      stdio: "pipe",
+    });
+
+    serverProcess.stdout?.on("data", (d) => process.stdout.write(`[next] ${d}`));
+    serverProcess.stderr?.on("data", (d) => process.stderr.write(`[next] ${d}`));
+
+    const ready = await waitForHttpReady(`http://127.0.0.1:${activePort}/api/settings`, 45000);
+    if (!ready) {
+      throw new Error("Local Next.js dev server failed to start in time.");
+    }
+    return `http://localhost:${activePort}`;
+  }
+
+  // Production Packaged .exe Mode: boot embedded standalone Next.js server with persistent %APPDATA% DB
+  const standaloneDir = path.join(process.resourcesPath, "standalone");
+  const serverJs = path.join(standaloneDir, "server.js");
+  if (!fs.existsSync(serverJs)) {
+    throw new Error(`Embedded Next.js server not found at ${serverJs}`);
+  }
+
+  const dbPath = ensurePersistentDatabase();
+  const userDataDir = app.getPath("userData");
+  const envFromUserDir = loadEnvFile(path.join(userDataDir, ".env"));
+
+  // Prefer port 3000 so OAuth Redirect URIs (http://localhost:3000/api/auth/mail/google/callback) work seamlessly
+  const port3000Busy = await isPortOpen(DEFAULT_PORT);
+  activePort = port3000Busy ? await findAvailablePort(3001) : DEFAULT_PORT;
+
+  const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
+
+  serverProcess = spawn(process.execPath, [serverJs], {
+    cwd: standaloneDir,
+    env: {
+      ...process.env,
+      ...envFromUserDir,
+      ELECTRON_RUN_AS_NODE: "1",
+      NODE_ENV: "production",
+      HOSTNAME: "127.0.0.1",
+      PORT: String(activePort),
+      DATABASE_URL: dbUrl,
+      NEXT_PUBLIC_APP_URL: `http://localhost:${activePort}`,
+    },
+    stdio: "pipe",
+  });
+
+  serverProcess.stdout?.on("data", (d) => process.stdout.write(`[server] ${d}`));
+  serverProcess.stderr?.on("data", (d) => process.stderr.write(`[server] ${d}`));
+
+  const ready = await waitForHttpReady(`http://127.0.0.1:${activePort}/api/settings`, 35000);
+  if (!ready) {
+    throw new Error("Embedded LeadForge AI server failed to boot.");
+  }
+
+  return `http://localhost:${activePort}`;
+}
+
+function shouldOpenExternally(targetUrl, appBaseUrl) {
+  try {
+    const parsed = new URL(targetUrl);
+    const appOrigin = new URL(appBaseUrl).origin;
+
+    // Google/Microsoft/Yahoo block OAuth inside embedded Electron webviews (disallowed_useragent).
+    // Open OAuth login flows in the user's real Chrome/Edge browser; callback updates SQLite + SSE in real time!
+    if (
+      parsed.pathname.startsWith("/api/auth/mail/") ||
+      parsed.hostname.includes("accounts.google.com") ||
+      parsed.hostname.includes("login.microsoftonline.com") ||
+      parsed.hostname.includes("api.login.yahoo.com")
+    ) {
+      return true;
+    }
+
+    // Open external websites, Vercel previews, WhatsApp, and developer consoles in default system browser
+    if (parsed.origin !== appOrigin) {
+      return true;
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function createSplashHtml() {
+  return `data:text/html;charset=utf-8,${encodeURIComponent(`<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><title>LeadForge AI</title></head>
+<body style="margin:0;background:#0B0B0F;color:#F4F4F5;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;">
+  <div style="text-align:center;">
+    <div style="width:56px;height:56px;margin:0 auto 18px;border-radius:16px;background:linear-gradient(135deg,#F97316,#EA580C);display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:800;color:white;box-shadow:0 0 36px rgba(249,115,22,0.45);">L</div>
+    <h1 style="margin:0;font-size:20px;font-weight:700;letter-spacing:-0.02em;">LeadForge <span style="color:#F97316;">AI</span></h1>
+    <p style="margin:8px 0 0;font-size:13px;color:#A1A1AA;">Starting real-time agency engine...</p>
+  </div>
+</body>
+</html>`)}`;
+}
+
+async function createDesktopWindow() {
+  Menu.setApplicationMenu(null);
+
+  const iconPath = path.join(__dirname, "..", "build", "icon.ico");
+  mainWindow = new BrowserWindow({
+    width: 1420,
+    height: 900,
+    minWidth: 1080,
+    minHeight: 700,
+    title: "LeadForge AI — Autonomous Agency OS",
+    backgroundColor: "#0B0B0F",
+    show: false,
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  mainWindow.once("ready-to-show", () => {
+    mainWindow?.show();
+  });
+
+  await mainWindow.loadURL(createSplashHtml());
+
+  try {
+    const appUrl = await startBackendServer();
+
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+      if (shouldOpenExternally(url, appUrl)) {
+        void shell.openExternal(url);
+        return { action: "deny" };
+      }
+      return { action: "allow" };
+    });
+
+    mainWindow.webContents.on("will-navigate", (event, url) => {
+      if (shouldOpenExternally(url, appUrl)) {
+        event.preventDefault();
+        void shell.openExternal(url);
+      }
+    });
+
+    await mainWindow.loadURL(appUrl);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    await mainWindow.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(
+        `<body style="background:#0B0B0F;color:#FCA5A5;font-family:system-ui;padding:40px;"><h2>LeadForge AI Failed to Start</h2><pre style="white-space:pre-wrap;color:#E4E4E7;">${msg}</pre></body>`
+      )}`
+    );
+  }
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
+  });
+}
+
+function stopBackendServer() {
+  if (serverProcess && !serverProcess.killed) {
+    try {
+      serverProcess.kill();
+    } catch {
+      // Ignore cleanup errors
+    }
+    serverProcess = null;
+  }
+}
+
+app.whenReady().then(createDesktopWindow);
+
+app.on("window-all-closed", () => {
+  stopBackendServer();
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});
+
+app.on("before-quit", () => {
+  stopBackendServer();
+});
+
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    void createDesktopWindow();
+  }
+});

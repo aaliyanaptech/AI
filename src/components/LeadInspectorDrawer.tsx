@@ -1,0 +1,706 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import {
+  X,
+  Star,
+  MapPin,
+  Phone,
+  Mail,
+  Globe,
+  ExternalLink,
+  Code2,
+  Eye,
+  Monitor,
+  Smartphone,
+  Copy,
+  Check,
+  Download,
+  Sparkles,
+  Rocket,
+  Send,
+  Bot,
+  User,
+  CalendarCheck2,
+  Loader2,
+  AlertTriangle,
+  CheckCircle2,
+  RefreshCw,
+  Webhook,
+} from "lucide-react";
+import { PIPELINE_STAGES, type LeadDTO } from "@/lib/types";
+import { EmailStatusBadge } from "./LeadTableAndCards";
+
+interface LeadInspectorDrawerProps {
+  lead: LeadDTO | null;
+  initialTab?: "overview" | "website" | "thread";
+  calendarBookingLink: string;
+  busyLabel?: string;
+  onClose: () => void;
+  onBuildLead: (leadId: string) => Promise<void>;
+  onDeployLead: (leadId: string) => Promise<void>;
+  onSendOutreach: (leadId: string) => Promise<void>;
+  onUpdateEmail: (leadId: string, email: string) => Promise<void>;
+}
+
+export function LeadInspectorDrawer({
+  lead,
+  initialTab = "overview",
+  calendarBookingLink,
+  busyLabel,
+  onClose,
+  onBuildLead,
+  onDeployLead,
+  onSendOutreach,
+  onUpdateEmail,
+}: LeadInspectorDrawerProps) {
+  const [activeTab, setActiveTab] = useState<"overview" | "website" | "thread">(initialTab);
+  const [codeView, setCodeView] = useState<"preview" | "code">("preview");
+  const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [editEmail, setEditEmail] = useState("");
+  const [savingEmail, setSavingEmail] = useState(false);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab, lead?.id]);
+
+  useEffect(() => {
+    setEditEmail(lead?.extractedEmail ?? "");
+  }, [lead?.extractedEmail, lead?.id]);
+
+  if (!lead) return null;
+
+  const webhookUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/api/webhooks/email-reply`
+      : "/api/webhooks/email-reply";
+
+  const handleCopyCode = async () => {
+    if (!lead.generatedHtml) return;
+    await navigator.clipboard.writeText(lead.generatedHtml);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleCopyWebhook = async () => {
+    await navigator.clipboard.writeText(webhookUrl);
+    setCopiedWebhook(true);
+    setTimeout(() => setCopiedWebhook(false), 1800);
+  };
+
+  const handleDownloadHtml = () => {
+    if (!lead.generatedHtml) return;
+    const blob = new Blob([lead.generatedHtml], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${lead.slug}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSaveEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editEmail.trim()) return;
+    setSavingEmail(true);
+    try {
+      await onUpdateEmail(lead.id, editEmail.trim());
+    } finally {
+      setSavingEmail(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm">
+      <div className="relative flex h-full w-full max-w-4xl flex-col border-l border-white/[0.09] bg-[#0B0B0F] shadow-2xl">
+        {/* Drawer Header */}
+        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] bg-[#14141B] px-6 py-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="truncate text-lg font-bold text-white">{lead.businessName}</h2>
+              <EmailStatusBadge status={lead.emailStatus} />
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+              <span>
+                {lead.category} · {lead.city}
+              </span>
+              {lead.rating > 0 && (
+                <span className="inline-flex items-center gap-1 text-zinc-200">
+                  <Star className="h-3.5 w-3.5 fill-[#F97316] text-[#F97316]" />
+                  {lead.rating.toFixed(1)} ({lead.reviewCount} reviews)
+                </span>
+              )}
+              <span className="font-mono text-[11px] text-zinc-500">
+                Stage {lead.pipelineStage}/8:{" "}
+                {PIPELINE_STAGES[Math.max(0, lead.pipelineStage - 1)]?.label}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-2 text-zinc-400 transition hover:text-white"
+            aria-label="Close inspector"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Drawer Tabs + Quick Action Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#101016] px-6 py-2.5">
+          <div className="flex items-center gap-1">
+            {[
+              { id: "overview" as const, label: "AI Audit & Intel", icon: Sparkles },
+              { id: "website" as const, label: "Generated Website & Code", icon: Code2 },
+              {
+                id: "thread" as const,
+                label: `Email Thread (${lead.emails.length})`,
+                icon: Mail,
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    activeTab === tab.id
+                      ? "bg-[#F97316] text-white"
+                      : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {busyLabel ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316]/15 px-3 py-1.5 text-xs font-semibold text-[#FB923C]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {busyLabel}
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onBuildLead(lead.id)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#14141B] px-2.5 py-1.5 text-xs font-semibold text-zinc-200 hover:border-[#F97316]/50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-[#F97316]" />
+                  <span>{lead.generatedHtml ? "Rebuild with AI" : "AI Build"}</span>
+                </button>
+                {lead.generatedHtml && (
+                  <button
+                    type="button"
+                    onClick={() => onDeployLead(lead.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                  >
+                    <Rocket className="h-3.5 w-3.5" />
+                    <span>{lead.demoUrl ? "Redeploy Vercel" : "Deploy to Vercel"}</span>
+                  </button>
+                )}
+                {lead.demoUrl && lead.emailStatus === "NOT_SENT" && (
+                  <button
+                    type="button"
+                    onClick={() => onSendOutreach(lead.id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316] px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-500"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Send Outreach</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Drawer Content */}
+        <div className="flex-1 overflow-y-auto p-6">
+          {/* TAB 1: OVERVIEW & AI AUDIT */}
+          {activeTab === "overview" && (
+            <div className="space-y-5">
+              {lead.emailStatus === "MEETING_BOOKED" && (
+                <div className="flex items-start gap-3 rounded-2xl border border-[#10B981]/40 bg-[#10B981]/10 p-4">
+                  <CalendarCheck2 className="mt-0.5 h-5 w-5 shrink-0 text-[#34D399]" />
+                  <div>
+                    <p className="text-sm font-bold text-[#34D399]">
+                      Discovery Call Booked Autonomously
+                    </p>
+                    <p className="mt-0.5 text-xs text-emerald-100/80">
+                      {lead.meetingNotes || "Prospect confirmed a discovery call."}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-[#14141B] p-4 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      Live Scraped Profile
+                    </h3>
+                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
+                      {lead.sourceProvider}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2 text-zinc-300">
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                    <span>{lead.address ?? lead.city}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-zinc-300">
+                    <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                    <span>{lead.phone ?? "Not listed"}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-zinc-300">
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                    {lead.existingWebsite ? (
+                      <a
+                        href={lead.existingWebsite}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate text-sky-400 hover:underline"
+                      >
+                        {lead.existingWebsite}
+                      </a>
+                    ) : (
+                      <span className="text-[#FB923C]">No existing website detected</span>
+                    )}
+                  </div>
+                  {lead.scrapedPageTitle && (
+                    <p className="rounded-lg bg-[#0B0B0F] p-2 font-mono text-[11px] text-zinc-400">
+                      Scraped &lt;title&gt;: {lead.scrapedPageTitle}
+                    </p>
+                  )}
+                </div>
+
+                {/* Verified Contact Email */}
+                <div className="rounded-2xl border border-white/[0.07] bg-[#14141B] p-4">
+                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Verified Outreach Email
+                  </h3>
+                  <form onSubmit={handleSaveEmail} className="mt-2.5 space-y-2.5">
+                    <input
+                      type="email"
+                      value={editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                      placeholder="Enter real business email..."
+                      className="h-9 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-500">
+                        {lead.emailSource
+                          ? `Source: ${lead.emailSource.replace(/_/g, " ")}`
+                          : "No email found on website yet"}
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={savingEmail}
+                        className="rounded-lg bg-white/[0.08] px-3 py-1 text-xs font-semibold text-zinc-100 hover:bg-white/[0.14]"
+                      >
+                        {savingEmail ? "Saving..." : "Save Email"}
+                      </button>
+                    </div>
+                  </form>
+                  {lead.demoUrl && (
+                    <div className="mt-3 border-t border-white/[0.06] pt-3">
+                      <a
+                        href={lead.demoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#34D399] hover:underline"
+                      >
+                        <span className="truncate">Live Vercel URL: {lead.demoUrl}</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* AI Website Audit Card */}
+              {lead.aiAudit ? (
+                <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#14141B] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#FB923C]">
+                        Live AI Audit · {lead.aiAudit.modelUsed}
+                      </span>
+                      <h3 className="mt-0.5 text-base font-bold text-white">
+                        {lead.aiAudit.headlineRecommendation}
+                      </h3>
+                    </div>
+                    <div className="flex items-center gap-3 rounded-xl border border-[#10B981]/30 bg-[#10B981]/10 px-3.5 py-2">
+                      <div>
+                        <p className="font-mono text-xl font-extrabold text-[#34D399]">
+                          {lead.aiAudit.opportunityScore}
+                          <span className="text-xs font-normal text-zinc-400">/100</span>
+                        </p>
+                        <p className="text-[10px] uppercase tracking-wider text-emerald-300/80">
+                          {lead.aiAudit.estimatedConversionLift}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="text-xs leading-relaxed text-zinc-300">{lead.aiAudit.summary}</p>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="rounded-xl border border-red-500/20 bg-red-500/[0.04] p-3.5">
+                      <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-red-300">
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Conversion Gaps Identified
+                      </p>
+                      <ul className="space-y-1.5 text-xs text-zinc-300">
+                        {lead.aiAudit.issues.map((issue, idx) => (
+                          <li key={idx} className="flex items-start gap-2">
+                            <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-red-400" />
+                            <span>{issue}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="rounded-xl border border-[#10B981]/20 bg-[#10B981]/[0.04] p-3.5">
+                      <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-[#34D399]">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Upgrades Built Into Demo
+                      </p>
+                      <ul className="space-y-1.5 text-xs text-zinc-300">
+                        {lead.aiAudit.improvements.map((imp, idx) => (
+                          <li key={idx} className="flex items-start gap-2">
+                            <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[#10B981]" />
+                            <span>{imp}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#14141B]/60 p-8 text-center">
+                  <Sparkles className="mx-auto mb-2 h-6 w-6 text-[#F97316]" />
+                  <p className="text-sm font-semibold text-white">AI Audit &amp; Website Pending</p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Run live Gemini / OpenAI analysis to audit this business and build a bespoke
+                    HTML5 landing page.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onBuildLead(lead.id)}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white hover:bg-orange-500"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Analyze &amp; Build Custom Website</span>
+                  </button>
+                </div>
+              )}
+
+              {lead.reviewsSummary.length > 0 && (
+                <div className="rounded-2xl border border-white/[0.07] bg-[#14141B] p-4">
+                  <h3 className="mb-3 text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                    Real Google Reviews Used
+                  </h3>
+                  <div className="grid gap-3 md:grid-cols-3">
+                    {lead.reviewsSummary.map((r, i) => (
+                      <div
+                        key={i}
+                        className="rounded-xl border border-white/[0.05] bg-[#0B0B0F] p-3 text-xs"
+                      >
+                        <div className="mb-1 flex items-center justify-between">
+                          <span className="font-semibold text-zinc-200">{r.author}</span>
+                          <span className="text-[#F97316]">{"★".repeat(r.rating)}</span>
+                        </div>
+                        <p className="leading-relaxed text-zinc-400">“{r.text}”</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: GENERATED WEBSITE PREVIEW & SOURCE CODE */}
+          {activeTab === "website" && (
+            <div className="space-y-4">
+              {!lead.generatedHtml ? (
+                <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#14141B] p-12 text-center">
+                  <Code2 className="mx-auto mb-3 h-7 w-7 text-[#F97316]" />
+                  <h3 className="text-sm font-bold text-white">No Generated Website Yet</h3>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Use your connected Gemini or OpenAI key to generate a bespoke HTML5 website for{" "}
+                    {lead.businessName}.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onBuildLead(lead.id)}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Build Website Now</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#14141B] p-2.5">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setCodeView("preview")}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                          codeView === "preview"
+                            ? "bg-white/[0.1] text-white"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Live Preview</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCodeView("code")}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                          codeView === "code"
+                            ? "bg-white/[0.1] text-white"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <Code2 className="h-3.5 w-3.5" />
+                        <span>HTML5 Code</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {codeView === "preview" && (
+                        <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0B0F] p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setViewport("desktop")}
+                            className={`rounded-md p-1.5 ${
+                              viewport === "desktop"
+                                ? "bg-white/[0.1] text-white"
+                                : "text-zinc-500"
+                            }`}
+                            title="Desktop preview"
+                          >
+                            <Monitor className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setViewport("mobile")}
+                            className={`rounded-md p-1.5 ${
+                              viewport === "mobile"
+                                ? "bg-white/[0.1] text-white"
+                                : "text-zinc-500"
+                            }`}
+                            title="Mobile preview"
+                          >
+                            <Smartphone className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleCopyCode}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:text-white"
+                      >
+                        {copiedCode ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#10B981]" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>Copy HTML</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadHtml}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0B0B0F] px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:text-white"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>.html</span>
+                      </button>
+
+                      <a
+                        href={lead.demoUrl || `/preview/${lead.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-xs font-bold text-[#0B0B0F]"
+                      >
+                        <span>{lead.demoUrl ? "Open Vercel URL" : "Open Tab"}</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  </div>
+
+                  {codeView === "preview" ? (
+                    <div className="flex justify-center rounded-2xl border border-white/[0.08] bg-[#14141B] p-3">
+                      <iframe
+                        title={`${lead.businessName} generated website`}
+                        srcDoc={lead.generatedHtml}
+                        sandbox="allow-scripts allow-forms allow-popups"
+                        className={`h-[580px] rounded-xl border border-white/[0.1] bg-white transition-all ${
+                          viewport === "mobile" ? "w-[390px]" : "w-full"
+                        }`}
+                      />
+                    </div>
+                  ) : (
+                    <pre className="max-h-[580px] overflow-auto rounded-2xl border border-white/[0.08] bg-[#14141B] p-4 font-mono text-[11px] leading-relaxed text-zinc-300">
+                      <code>{lead.generatedHtml}</code>
+                    </pre>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: LIVE EMAIL CONVERSATION THREAD */}
+          {activeTab === "thread" && (
+            <div className="space-y-5">
+              {lead.emails.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#14141B] p-10 text-center">
+                  <Mail className="mx-auto mb-2.5 h-6 w-6 text-[#F97316]" />
+                  <h3 className="text-sm font-bold text-white">No Live Emails Sent Yet</h3>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    Deploy the website to Vercel, verify the prospect&apos;s email, and click Send
+                    Outreach to deliver a real personalized email via Resend or SMTP.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => onSendOutreach(lead.id)}
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>Send Live Cold Outreach</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {lead.emails.map((msg) => {
+                    const isInbound = msg.direction === "INBOUND";
+                    const isAiReply = msg.messageType === "AI_AGENT_REPLY";
+                    const isFollowUp = msg.messageType === "FOLLOW_UP";
+
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`rounded-2xl border p-4 ${
+                          isInbound
+                            ? "border-violet-400/30 bg-violet-500/[0.08]"
+                            : isAiReply
+                              ? "border-[#10B981]/30 bg-[#10B981]/[0.06]"
+                              : "border-white/[0.08] bg-[#14141B]"
+                        }`}
+                      >
+                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`flex h-6 w-6 items-center justify-center rounded-lg ${
+                                isInbound
+                                  ? "bg-violet-500/20 text-violet-300"
+                                  : isAiReply
+                                    ? "bg-[#10B981]/20 text-[#34D399]"
+                                    : "bg-[#F97316]/20 text-[#FB923C]"
+                              }`}
+                            >
+                              {isInbound ? (
+                                <User className="h-3.5 w-3.5" />
+                              ) : (
+                                <Bot className="h-3.5 w-3.5" />
+                              )}
+                            </span>
+                            <span className="text-xs font-bold text-white">
+                              {isInbound
+                                ? `${lead.businessName} (Inbound Client Email)`
+                                : isAiReply
+                                  ? "Autonomous AI Sales Agent"
+                                  : isFollowUp
+                                    ? "24-Hour Auto Follow-Up"
+                                    : "Initial Cold Outreach"}
+                            </span>
+                            {msg.aiIntent && (
+                              <span className="rounded-md bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                                {msg.aiIntent}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-[10px] text-zinc-500">
+                            <span className="uppercase">{msg.provider}</span>
+                            <span>·</span>
+                            <span>{new Date(msg.createdAt).toLocaleString()}</span>
+                          </div>
+                        </div>
+
+                        <p className="mb-2 font-mono text-[11px] text-zinc-400">
+                          <span className="text-zinc-500">Subject:</span> {msg.subject}
+                        </p>
+                        <div className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-200">
+                          {msg.body}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Live Inbound Webhook Info */}
+              <div className="rounded-2xl border border-[#10B981]/25 bg-[#14141B] p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#34D399]">
+                    <Webhook className="h-4 w-4" />
+                    Real-Time Autonomous Reply Listener Active
+                  </h4>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-[#10B981]" />
+                    Listening via SSE
+                  </span>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                  When {lead.extractedEmail ?? "this prospect"} replies, forward inbound emails from
+                  Resend / Mailgun / Postmark to this live webhook. The AI Sales Agent responds
+                  automatically with your booking link (
+                  <span className="font-mono text-zinc-300">
+                    {calendarBookingLink || "set in /settings"}
+                  </span>
+                  ) and updates this thread in real time without refreshing.
+                </p>
+                <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0B0B0F] px-3 py-2 font-mono text-[11px] text-[#FB923C]">
+                  <span className="truncate">POST {webhookUrl}</span>
+                  <button
+                    type="button"
+                    onClick={handleCopyWebhook}
+                    className="inline-flex shrink-0 items-center gap-1 text-zinc-400 hover:text-white"
+                  >
+                    {copiedWebhook ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-[#10B981]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

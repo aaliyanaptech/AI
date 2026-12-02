@@ -1,0 +1,87 @@
+{
+  "name": "leadforge-ai-agency",
+  "version": "1.0.0",
+  "description": "LeadForge AI — Autonomous AI Web Agency & Client Acquisition Desktop OS",
+  "author": "LeadForge AI",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "next dev",
+    "build": "prisma generate && next build",
+    "start": "next start",
+    "lint": "next lint",
+    "db:push": "prisma db push",
+    "db:generate": "prisma generate",
+    "db:studio": "prisma studio",
+    "desktop:icon": "node scripts/generate-icon.mjs",
+    "desktop:dev": "electron .",
+    "desktop:build": "node scripts/build-desktop.mjs",
+    "desktop:pack": "node scripts/build-desktop.mjs --dir"
+  },
+  "build": {
+    "appId": "com.leadforge.ai.agency",
+    "productName": "LeadForge AI",
+    "directories": {
+      "output": "dist-desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**/*",
+      "build/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": ".next-desktop/standalone",
+        "to": "standalone",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "LeadForge-AI-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LeadForge AI"
+    }
+  },
+  "dependencies": {
+    "@google/genai": "^3.5.0",
+    "@prisma/client": "^6.6.0",
+    "lucide-react": "^0.475.0",
+    "next": "^15.2.4",
+    "nodemailer": "^6.10.0",
+    "openai": "^4.91.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "@types/nodemailer": "^6.4.17",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.21",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "postcss": "^8.5.3",
+    "prisma": "^6.6.0",
+    "tailwindcss": "^3.4.17",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2"
+  }
+}

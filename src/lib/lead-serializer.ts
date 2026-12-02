@@ -1,0 +1,66 @@
+import type { EmailThread, Lead } from "@prisma/client";
+import {
+  safeJsonParse,
+  type AiWebsiteAudit,
+  type EmailDirection,
+  type EmailMessageType,
+  type EmailStatus,
+  type LeadDTO,
+  type ReviewSnippet,
+  type WebsiteStatus,
+} from "./types";
+
+type LeadWithEmails = Lead & { emails?: EmailThread[] };
+
+export function serializeLead(lead: LeadWithEmails): LeadDTO {
+  return {
+    id: lead.id,
+    slug: lead.slug,
+    businessName: lead.businessName,
+    category: lead.category,
+    city: lead.city,
+    address: lead.address,
+    phone: lead.phone,
+    rating: lead.rating,
+    reviewCount: lead.reviewCount,
+    reviewsSummary: safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []),
+    existingWebsite: lead.existingWebsite,
+    extractedEmail: lead.extractedEmail,
+    emailSource: lead.emailSource,
+    businessDescription: lead.businessDescription,
+    scrapedPageTitle: lead.scrapedPageTitle,
+    scrapedMetaDescription: lead.scrapedMetaDescription,
+    websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
+      ? "NEEDS_REDESIGN"
+      : "NO_WEBSITE") as WebsiteStatus,
+    pipelineStage: lead.pipelineStage,
+    aiAudit: safeJsonParse<AiWebsiteAudit | null>(lead.aiAuditSummary, null),
+    generatedHtml: lead.generatedHtml,
+    demoUrl: lead.demoUrl,
+    vercelDeploymentId: lead.vercelDeploymentId,
+    vercelStatus: lead.vercelStatus,
+    emailStatus: lead.emailStatus as EmailStatus,
+    replied: lead.replied,
+    followUpDueAt: lead.followUpDueAt ? lead.followUpDueAt.toISOString() : null,
+    followUpSentAt: lead.followUpSentAt ? lead.followUpSentAt.toISOString() : null,
+    meetingBookedAt: lead.meetingBookedAt ? lead.meetingBookedAt.toISOString() : null,
+    meetingNotes: lead.meetingNotes,
+    sourceProvider: lead.sourceProvider,
+    createdAt: lead.createdAt.toISOString(),
+    updatedAt: lead.updatedAt.toISOString(),
+    emails: (lead.emails ?? []).map((e) => ({
+      id: e.id,
+      leadId: e.leadId,
+      direction: e.direction as EmailDirection,
+      messageType: e.messageType as EmailMessageType,
+      sender: e.sender,
+      recipient: e.recipient,
+      subject: e.subject,
+      body: e.body,
+      provider: e.provider,
+      externalMessageId: e.externalMessageId,
+      aiIntent: e.aiIntent,
+      createdAt: e.createdAt.toISOString(),
+    })),
+  };
+}
