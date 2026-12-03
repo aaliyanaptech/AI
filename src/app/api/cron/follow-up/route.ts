@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ConfigurationError, generateFollowUpEmail } from "@/lib/ai-builder";
+import { getLeadContactName } from "@/lib/contact-name";
 import { sendTransactionalEmail } from "@/lib/email-sender";
 import { serializeLead } from "@/lib/lead-serializer";
 import { prisma } from "@/lib/prisma";
@@ -70,6 +71,7 @@ async function runFollowUpSweep(req: NextRequest) {
       continue;
     }
 
+    const contactName = await getLeadContactName(lead.id).catch(() => null);
     const draft = await generateFollowUpEmail({
       lead: {
         businessName: lead.businessName,
@@ -82,6 +84,7 @@ async function runFollowUpSweep(req: NextRequest) {
         reviewsSummary: safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []),
         existingWebsite: lead.existingWebsite,
         extractedEmail: lead.extractedEmail,
+        contactName,
         businessDescription: lead.businessDescription,
         scrapedPageTitle: lead.scrapedPageTitle,
         scrapedMetaDescription: lead.scrapedMetaDescription,

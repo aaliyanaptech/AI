@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateColdOutreachEmail } from "@/lib/ai-builder";
+import { getLeadContactName, saveLeadContactName } from "@/lib/contact-name";
 import { hasEmailAlreadyBeenSent, recordContactedEmail } from "@/lib/dedup";
 import { sendTransactionalEmail } from "@/lib/email-sender";
 import { serializeLead } from "@/lib/lead-serializer";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
+import { enrichFromWebsiteUrl } from "@/lib/scraper";
 import { getEffectiveSettings } from "@/lib/settings";
 import {
   safeJsonParse,
@@ -84,6 +86,15 @@ export async function POST(req: NextRequest) {
     const audit = safeJsonParse<AiWebsiteAudit | null>(lead.aiAuditSummary, null);
     const reviews = safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []);
 
+    let contactName = await getLeadContactName(lead.id).catch(() => null);
+    if (!contactName && lead.existingWebsite) {
+      const liveEnrich = await enrichFromWebsiteUrl(lead.existingWebsite).catch(() => null);
+      if (liveEnrich?.contactName) {
+        contactName = liveEnrich.contactName;
+        await saveLeadContactName(lead.id, contactName).catch(() => {});
+      }
+    }
+
     const draft = await generateColdOutreachEmail({
       lead: {
         businessName: lead.businessName,
@@ -96,6 +107,7 @@ export async function POST(req: NextRequest) {
         reviewsSummary: reviews,
         existingWebsite: lead.existingWebsite,
         extractedEmail: recipient,
+        contactName,
         businessDescription: lead.businessDescription,
         scrapedPageTitle: lead.scrapedPageTitle,
         scrapedMetaDescription: lead.scrapedMetaDescription,

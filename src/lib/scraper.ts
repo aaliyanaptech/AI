@@ -1,3 +1,4 @@
+import { extractPersonNameFromHtml } from "./contact-name";
 import type { EffectiveSettings } from "./settings";
 import { emitActivityLog } from "./realtime";
 import { slugifyBusiness, type ReviewSnippet, type WebsiteStatus } from "./types";
@@ -15,6 +16,8 @@ export interface DuplicateCheckHooks {
     reason?: string;
   };
   onSkipped?: (businessName: string, reason: string) => void;
+  requireEmail?: boolean;
+  onNoEmailSkipped?: (businessName: string) => void;
 }
 
 export interface ScrapedBusinessCandidate {
@@ -30,6 +33,7 @@ export interface ScrapedBusinessCandidate {
   existingWebsite: string | null;
   extractedEmail: string | null;
   emailSource: string | null;
+  contactName: string | null;
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
@@ -40,6 +44,7 @@ export interface ScrapedBusinessCandidate {
 interface WebsiteEnrichment {
   extractedEmail: string | null;
   emailSource: string | null;
+  contactName: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
   businessDescription: string | null;
@@ -150,6 +155,15 @@ function extractMetadataFromHtml(html: string): {
 
 export async function enrichFromWebsiteUrl(websiteUrl: string): Promise<WebsiteEnrichment> {
   const normalizedUrl = websiteUrl.startsWith("http") ? websiteUrl : `https://${websiteUrl}`;
+  const empty: WebsiteEnrichment = {
+    extractedEmail: null,
+    emailSource: null,
+    contactName: null,
+    scrapedPageTitle: null,
+    scrapedMetaDescription: null,
+    businessDescription: null,
+  };
+
   try {
     const res = await fetch(normalizedUrl, {
       method: "GET",
@@ -161,59 +175,57 @@ export async function enrichFromWebsiteUrl(websiteUrl: string): Promise<WebsiteE
       signal: AbortSignal.timeout(5500),
     });
 
-    if (!res.ok) {
-      return {
-        extractedEmail: null,
-        emailSource: null,
-        scrapedPageTitle: null,
-        scrapedMetaDescription: null,
-        businessDescription: null,
-      };
-    }
+    if (!res.ok) return empty;
 
     const html = (await res.text()).slice(0, 250_000);
     const meta = extractMetadataFromHtml(html);
     let { email, source } = extractEmailsFromHtml(html);
+    let contactName = extractPersonNameFromHtml(html);
 
-    if (!email) {
-      for (const contactPath of ["/contact", "/contact-us"]) {
-        try {
-          const contactUrl = new URL(contactPath, normalizedUrl).toString();
-          const contactRes = await fetch(contactUrl, {
-            headers: { "User-Agent": "Mozilla/5.0 (compatible; LeadForgeBot/1.0)" },
-            redirect: "follow",
-            signal: AbortSignal.timeout(3000),
-          });
-          if (contactRes.ok) {
-            const contactHtml = (await contactRes.text()).slice(0, 150_000);
-            const found = extractEmailsFromHtml(contactHtml);
+    // Check secondary pages for missing email and/or real owner/doctor name
+    const subPaths = !email
+      ? ["/contact", "/contact-us", "/about", "/about-us", "/team"]
+      : !contactName
+        ? ["/about", "/about-us", "/team"]
+        : [];
+
+    for (const subPath of subPaths) {
+      if (email && contactName) break;
+      try {
+        const subUrl = new URL(subPath, normalizedUrl).toString();
+        const subRes = await fetch(subUrl, {
+          headers: { "User-Agent": "Mozilla/5.0 (compatible; LeadForgeBot/1.0)" },
+          redirect: "follow",
+          signal: AbortSignal.timeout(2800),
+        });
+        if (subRes.ok) {
+          const subHtml = (await subRes.text()).slice(0, 150_000);
+          if (!email) {
+            const found = extractEmailsFromHtml(subHtml);
             if (found.email) {
               email = found.email;
               source = "scraped_contact_page";
-              break;
             }
           }
-        } catch {
-          // Try next contact path
+          if (!contactName) {
+            contactName = extractPersonNameFromHtml(subHtml);
+          }
         }
+      } catch {
+        // Try next path
       }
     }
 
     return {
       extractedEmail: email,
       emailSource: source,
+      contactName,
       scrapedPageTitle: meta.title,
       scrapedMetaDescription: meta.metaDescription,
       businessDescription: meta.snippet,
     };
   } catch {
-    return {
-      extractedEmail: null,
-      emailSource: null,
-      scrapedPageTitle: null,
-      scrapedMetaDescription: null,
-      businessDescription: null,
-    };
+    return empty;
   }
 }
 
@@ -296,6 +308,10 @@ async function scrapeViaGooglePlacesLegacy(
     }
 
     const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+    if (dedup?.requireEmail && !existingWebsite) {
+      dedup.onNoEmailSkipped?.(item.name);
+      continue;
+    }
     const preSiteCheck = dedup?.checkPreCrawl?.({
       businessName: item.name,
       city,
@@ -315,6 +331,11 @@ async function scrapeViaGooglePlacesLegacy(
     }
     const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
 
+    if (dedup?.requireEmail && !siteData?.extractedEmail) {
+      dedup.onNoEmailSkipped?.(item.name);
+      continue;
+    }
+
     const candidate: ScrapedBusinessCandidate = {
       slug: slugifyBusiness(item.name, city),
       businessName: item.name,
@@ -328,6 +349,7 @@ async function scrapeViaGooglePlacesLegacy(
       existingWebsite,
       extractedEmail: siteData?.extractedEmail ?? null,
       emailSource: siteData?.emailSource ?? null,
+      contactName: siteData?.contactName ?? null,
       businessDescription: siteData?.businessDescription ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
@@ -437,6 +459,10 @@ async function scrapeViaGooglePlaces(
     if (!name) continue;
 
     const existingWebsite = p.websiteUri?.trim() || null;
+    if (dedup?.requireEmail && !existingWebsite) {
+      dedup.onNoEmailSkipped?.(name);
+      continue;
+    }
     const phone = p.nationalPhoneNumber ?? null;
     const preCheck = dedup?.checkPreCrawl?.({
       businessName: name,
@@ -460,6 +486,10 @@ async function scrapeViaGooglePlaces(
     }
 
     const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+    if (dedup?.requireEmail && !siteData?.extractedEmail) {
+      dedup.onNoEmailSkipped?.(name);
+      continue;
+    }
 
     const reviewsSummary: ReviewSnippet[] = (p.reviews ?? [])
       .slice(0, 3)
@@ -483,6 +513,7 @@ async function scrapeViaGooglePlaces(
       existingWebsite,
       extractedEmail: siteData?.extractedEmail ?? null,
       emailSource: siteData?.emailSource ?? null,
+      contactName: siteData?.contactName ?? null,
       businessDescription: siteData?.businessDescription ?? p.editorialSummary?.text ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
@@ -556,6 +587,10 @@ async function scrapeViaSerpApi(
     if (!name) continue;
 
     const existingWebsite = item.website?.trim() || null;
+    if (dedup?.requireEmail && !existingWebsite) {
+      dedup.onNoEmailSkipped?.(name);
+      continue;
+    }
     const preCheck = dedup?.checkPreCrawl?.({
       businessName: name,
       city,
@@ -578,6 +613,10 @@ async function scrapeViaSerpApi(
     }
 
     const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+    if (dedup?.requireEmail && !siteData?.extractedEmail) {
+      dedup.onNoEmailSkipped?.(name);
+      continue;
+    }
 
     const candidate: ScrapedBusinessCandidate = {
       slug: slugifyBusiness(name, city),
@@ -592,6 +631,7 @@ async function scrapeViaSerpApi(
       existingWebsite,
       extractedEmail: siteData?.extractedEmail ?? null,
       emailSource: siteData?.emailSource ?? null,
+      contactName: siteData?.contactName ?? null,
       businessDescription: siteData?.businessDescription ?? item.description ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
@@ -732,8 +772,10 @@ async function scrapeViaOpenStreetMap(
     message: `Querying OpenStreetMap live directory for "${category}" in ${city}...`,
   });
 
-  // Fetch a deeper pool so skipping already-known/emailed duplicates still yields fresh leads
-  const poolTarget = Math.min(Math.max(count * 5, 50), 120);
+  // Fetch a deeper pool so skipping duplicates and email-less businesses still yields fresh leads
+  const poolTarget = dedup?.requireEmail
+    ? Math.min(Math.max(count * 8, 80), 160)
+    : Math.min(Math.max(count * 5, 50), 120);
 
   const combined: Array<{
     name: string;
@@ -803,9 +845,19 @@ async function scrapeViaOpenStreetMap(
     }
   }
 
+  // When email-only mode is on, inspect listings with direct email or website first for speed
+  const orderedPool = dedup?.requireEmail
+    ? [...combined].sort((a, b) => {
+        const score = (t: Record<string, string | undefined>) =>
+          (t.email || t["contact:email"] ? 2 : 0) +
+          (t.website || t["contact:website"] || t.url ? 1 : 0);
+        return score(b.tags) - score(a.tags);
+      })
+    : combined;
+
   const results: ScrapedBusinessCandidate[] = [];
 
-  for (const item of combined) {
+  for (const item of orderedPool) {
     if (results.length >= count) break;
     const tags = item.tags;
     const rawSite = (tags.website || tags["contact:website"] || tags.url || "").trim();
@@ -819,6 +871,11 @@ async function scrapeViaOpenStreetMap(
     const tagEmail = cleanEmailCandidates(
       [tags.email, tags["contact:email"]].filter((v): v is string => Boolean(v))
     );
+
+    if (dedup?.requireEmail && !tagEmail && !existingWebsite) {
+      dedup.onNoEmailSkipped?.(item.name);
+      continue;
+    }
 
     const preCheck = dedup?.checkPreCrawl?.({
       businessName: item.name,
@@ -848,6 +905,11 @@ async function scrapeViaOpenStreetMap(
         ? "osm_directory"
         : null;
 
+    if (dedup?.requireEmail && !extractedEmail) {
+      dedup.onNoEmailSkipped?.(item.name);
+      continue;
+    }
+
     const candidate: ScrapedBusinessCandidate = {
       slug: slugifyBusiness(item.name, city),
       businessName: item.name,
@@ -861,6 +923,7 @@ async function scrapeViaOpenStreetMap(
       existingWebsite,
       extractedEmail,
       emailSource,
+      contactName: siteData?.contactName ?? null,
       businessDescription: siteData?.businessDescription ?? tags.description ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,

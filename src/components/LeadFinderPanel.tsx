@@ -10,6 +10,7 @@ import {
   Zap,
   Loader2,
   ChevronDown,
+  MailCheck,
 } from "lucide-react";
 
 const CATEGORY_PRESETS = [
@@ -43,6 +44,7 @@ interface LeadFinderPanelProps {
     city: string;
     count: number;
     autoPilot: boolean;
+    requireEmail: boolean;
   }) => Promise<void>;
 }
 
@@ -51,6 +53,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
   const [city, setCity] = useState("Austin, TX");
   const [count, setCount] = useState(10);
   const [autoPilot, setAutoPilot] = useState(true);
+  const [requireEmail, setRequireEmail] = useState(true);
   const [showPresetMenu, setShowPresetMenu] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -61,6 +64,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
       city: city.trim(),
       count: Math.min(50, Math.max(1, count)),
       autoPilot,
+      requireEmail,
     });
   };
 
@@ -80,22 +84,41 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
           </p>
         </div>
 
-        <label
-          className={`inline-flex cursor-pointer items-center gap-2.5 self-start rounded-xl border px-3 py-2 text-xs font-medium transition sm:self-auto ${
-            autoPilot
-              ? "border-[#F97316]/50 bg-[#F97316]/12 text-orange-100"
-              : "border-white/[0.08] bg-[#0B0B0F] text-zinc-300 hover:border-[#F97316]/40"
-          }`}
-        >
-          <input
-            type="checkbox"
-            checked={autoPilot}
-            onChange={(e) => setAutoPilot(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-900 accent-[#F97316]"
-          />
-          <Zap className={`h-3.5 w-3.5 ${autoPilot ? "text-[#F97316]" : "text-zinc-500"}`} />
-          <span>Full Autopilot (Auto Build &rarr; Go Live &rarr; Send Email for ALL)</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <label
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              requireEmail
+                ? "border-[#10B981]/50 bg-[#10B981]/12 text-emerald-100"
+                : "border-white/[0.08] bg-[#0B0B0F] text-zinc-300 hover:border-[#10B981]/40"
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={requireEmail}
+              onChange={(e) => setRequireEmail(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-900 accent-[#10B981]"
+            />
+            <MailCheck className={`h-3.5 w-3.5 ${requireEmail ? "text-[#34D399]" : "text-zinc-500"}`} />
+            <span>Email Only (Skip no-email leads)</span>
+          </label>
+
+          <label
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
+              autoPilot
+                ? "border-[#F97316]/50 bg-[#F97316]/12 text-orange-100"
+                : "border-white/[0.08] bg-[#0B0B0F] text-zinc-300 hover:border-[#F97316]/40"
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={autoPilot}
+              onChange={(e) => setAutoPilot(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-900 accent-[#F97316]"
+            />
+            <Zap className={`h-3.5 w-3.5 ${autoPilot ? "text-[#F97316]" : "text-zinc-500"}`} />
+            <span>Full Autopilot (Build &rarr; Live &rarr; Email)</span>
+          </label>
+        </div>
       </div>
 
       <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 lg:grid-cols-12">

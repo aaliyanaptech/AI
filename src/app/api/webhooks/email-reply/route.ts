@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateSalesAgentReply } from "@/lib/ai-builder";
+import { getLeadContactName } from "@/lib/contact-name";
 import { sendTransactionalEmail } from "@/lib/email-sender";
 import { serializeLead } from "@/lib/lead-serializer";
 import { prisma } from "@/lib/prisma";
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
     const demoUrl = refreshed.demoUrl || "";
 
     // 2. Live Autonomous AI Sales Agent
+    const contactName = await getLeadContactName(refreshed.id).catch(() => null);
     const agentOutput = await generateSalesAgentReply({
       lead: {
         businessName: refreshed.businessName,
@@ -120,6 +122,7 @@ export async function POST(req: NextRequest) {
         reviewsSummary: safeJsonParse<ReviewSnippet[]>(refreshed.reviewsSummary, []),
         existingWebsite: refreshed.existingWebsite,
         extractedEmail: prospectEmail,
+        contactName,
         businessDescription: refreshed.businessDescription,
         scrapedPageTitle: refreshed.scrapedPageTitle,
         scrapedMetaDescription: refreshed.scrapedMetaDescription,

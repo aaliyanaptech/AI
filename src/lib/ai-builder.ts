@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
+import { resolveOutreachRecipient, sanitizeOutreachDraft } from "./contact-name";
 import { emitActivityLog } from "./realtime";
 import type { EffectiveSettings } from "./settings";
 import type {
@@ -29,6 +30,7 @@ export interface LeadAiContext {
   reviewsSummary: ReviewSnippet[];
   existingWebsite: string | null;
   extractedEmail: string | null;
+  contactName?: string | null;
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
@@ -446,11 +448,24 @@ export async function generateColdOutreachEmail(params: {
 }): Promise<{ subject: string; body: string }> {
   const { lead, demoUrl, audit, settings } = params;
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
+  const recipient = resolveOutreachRecipient({
+    storedContactName: lead.contactName,
+    businessName: lead.businessName,
+    category: lead.category,
+    extractedEmail: lead.extractedEmail,
+    businessDescription: lead.businessDescription,
+    scrapedPageTitle: lead.scrapedPageTitle,
+    scrapedMetaDescription: lead.scrapedMetaDescription,
+  });
 
   const llm = await runLiveTextGeneration({
     systemInstruction:
-      'You are an elite B2B outbound copywriter for a web design agency. Write concise, human-sounding cold emails (under 140 words) with zero fluff. Return ONLY valid JSON: { "subject": string, "body": string }.',
+      'You are an elite B2B outbound copywriter for a web design agency. Write concise, human-sounding cold emails (under 140 words) with zero fluff. NEVER use square brackets, curly braces, or placeholders like [Name], [Last Name], [First Name], or [Clinic]. Always use the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
     prompt: `Write a personalized cold outreach email to ${lead.businessName} (${lead.category} in ${lead.city}).
+EXACT Opening Greeting Line (MUST start the email body with this exact line — DO NOT change it or insert [Last Name] or any placeholders):
+${recipient.greetingLine}
+
+Recipient Context: ${recipient.usedRealName ? `Verified contact person name: ${recipient.contactName}` : `No individual contact name found — address them naturally as the ${lead.businessName} team.`}
 Website Situation: ${isRedesign ? `Has an existing website (${lead.existingWebsite}) that can be modernized` : "Currently has no website"}.
 Rating Info: ${lead.rating > 0 ? `${lead.rating} stars across ${lead.reviewCount} reviews` : "Local business listing"}.
 Audit Highlight: ${audit?.headlineRecommendation ?? "Custom responsive website preview ready"}.
@@ -459,6 +474,7 @@ Discovery Call Link: ${settings.calendarBookingLink || "Ask them to reply to sch
 Sender Signature:
 ${settings.senderSignature}
 
+STRICT RULE: Never output brackets like [Last Name], [First Name], [Name], or {name} anywhere in subject or body.
 Return strict JSON with keys "subject" and "body".`,
     settings,
     jsonMode: true,
@@ -468,7 +484,14 @@ Return strict JSON with keys "subject" and "body".`,
   if (!parsed.subject || !parsed.body) {
     throw new Error("AI model returned incomplete cold email draft.");
   }
-  return { subject: parsed.subject.trim(), body: parsed.body.trim() };
+  return sanitizeOutreachDraft({
+    subject: parsed.subject,
+    body: parsed.body,
+    recipient,
+    businessName: lead.businessName,
+    city: lead.city,
+    agencyName: settings.agencyName,
+  });
 }
 
 export async function generateFollowUpEmail(params: {
@@ -477,11 +500,23 @@ export async function generateFollowUpEmail(params: {
   settings: EffectiveSettings;
 }): Promise<{ subject: string; body: string }> {
   const { lead, demoUrl, settings } = params;
+  const recipient = resolveOutreachRecipient({
+    storedContactName: lead.contactName,
+    businessName: lead.businessName,
+    category: lead.category,
+    extractedEmail: lead.extractedEmail,
+    businessDescription: lead.businessDescription,
+    scrapedPageTitle: lead.scrapedPageTitle,
+    scrapedMetaDescription: lead.scrapedMetaDescription,
+  });
 
   const llm = await runLiveTextGeneration({
     systemInstruction:
-      'You write polite, ultra-concise 24-hour follow-up emails (under 85 words). Never be pushy. Return ONLY valid JSON: { "subject": string, "body": string }.',
+      'You write polite, ultra-concise 24-hour follow-up emails (under 85 words). Never be pushy. NEVER use placeholders like [Name] or [Last Name]. Always start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
     prompt: `Write a friendly 24-hour follow-up email bumping the live custom demo website we built for ${lead.businessName} (${lead.category} in ${lead.city}).
+EXACT Opening Greeting Line (MUST start the body with this exact line):
+${recipient.greetingLine}
+
 Demo URL: ${demoUrl}
 Booking Link: ${settings.calendarBookingLink || "Invite them to reply with a preferred time"}
 Signature:
@@ -495,7 +530,14 @@ Return strict JSON { "subject": string, "body": string }.`,
   if (!parsed.subject || !parsed.body) {
     throw new Error("AI model returned incomplete follow-up email draft.");
   }
-  return { subject: parsed.subject.trim(), body: parsed.body.trim() };
+  return sanitizeOutreachDraft({
+    subject: parsed.subject,
+    body: parsed.body,
+    recipient,
+    businessName: lead.businessName,
+    city: lead.city,
+    agencyName: settings.agencyName,
+  });
 }
 
 export async function generateSalesAgentReply(params: {
@@ -512,6 +554,15 @@ export async function generateSalesAgentReply(params: {
   meetingNotes: string | null;
 }> {
   const { lead, demoUrl, conversation, latestClientReply, latestSubject, settings } = params;
+  const recipient = resolveOutreachRecipient({
+    storedContactName: lead.contactName,
+    businessName: lead.businessName,
+    category: lead.category,
+    extractedEmail: lead.extractedEmail,
+    businessDescription: lead.businessDescription,
+    scrapedPageTitle: lead.scrapedPageTitle,
+    scrapedMetaDescription: lead.scrapedMetaDescription,
+  });
 
   const transcript = conversation
     .map((m) => `[${m.direction} | ${m.messageType}]: ${m.body}`)
@@ -520,7 +571,7 @@ export async function generateSalesAgentReply(params: {
   const llm = await runLiveTextGeneration({
     systemInstruction: `You are the Autonomous AI Sales Specialist for ${settings.agencyName}.
 Your instructions:
-1. Respond enthusiastically, warmly, and concisely (under 150 words) to the prospect's email.
+1. Respond enthusiastically, warmly, and concisely (under 150 words) to the prospect's email. Start with "${recipient.greetingLine}" and NEVER use bracket placeholders like [Name] or [Last Name].
 2. Answer questions accurately, highlight the custom live demo already built for them (${demoUrl}), and guide them to book a 15-minute discovery call via ${settings.calendarBookingLink || "replying with a convenient time"}.
 3. If the prospect confirms a specific meeting time or confirms they booked on the calendar, set intent to "BOOKING_CONFIRMED" and populate meetingNotes with the time/details.
 4. Return ONLY strictly valid JSON:
@@ -531,6 +582,7 @@ Your instructions:
   "meetingNotes": string | null
 }`,
     prompt: `Business: ${lead.businessName} (${lead.category} in ${lead.city})
+EXACT Greeting Line: ${recipient.greetingLine}
 Live Demo URL: ${demoUrl}
 Booking Link: ${settings.calendarBookingLink || "Not configured"}
 Signature:
@@ -569,12 +621,21 @@ Return strict JSON.`,
   const intent: SalesIntent =
     parsed.intent && validIntents.includes(parsed.intent) ? parsed.intent : "INTERESTED";
 
-  return {
-    intent,
-    replySubject:
+  const sanitized = sanitizeOutreachDraft({
+    subject:
       parsed.replySubject ||
       (latestSubject.toLowerCase().startsWith("re:") ? latestSubject : `Re: ${latestSubject}`),
-    replyBody: parsed.replyBody.trim(),
+    body: parsed.replyBody,
+    recipient,
+    businessName: lead.businessName,
+    city: lead.city,
+    agencyName: settings.agencyName,
+  });
+
+  return {
+    intent,
+    replySubject: sanitized.subject,
+    replyBody: sanitized.body,
     meetingNotes: parsed.meetingNotes ?? null,
   };
 }

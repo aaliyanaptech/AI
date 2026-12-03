@@ -379,6 +379,7 @@ export function DashboardClient() {
     city: string;
     count: number;
     autoPilot: boolean;
+    requireEmail: boolean;
   }) => {
     setIsScraping(true);
     let scrapedLeads: LeadDTO[] = [];
@@ -390,6 +391,7 @@ export function DashboardClient() {
           category: params.category,
           city: params.city,
           count: params.count,
+          requireEmail: params.requireEmail,
         }),
       });
       const data = (await res.json()) as {
@@ -398,6 +400,7 @@ export function DashboardClient() {
         warning?: string | null;
         count?: number;
         duplicatesSkipped?: number;
+        noEmailSkipped?: number;
         allDuplicates?: boolean;
         message?: string;
         error?: string;
@@ -411,17 +414,21 @@ export function DashboardClient() {
         upsertLeadInState(l);
       }
 
+      const skipNotes: string[] = [];
+      if (data.duplicatesSkipped) skipNotes.push(`${data.duplicatesSkipped} duplicate(s)`);
+      if (data.noEmailSkipped) skipNotes.push(`${data.noEmailSkipped} no-email`);
+
       if (data.allDuplicates) {
         pushToast(
           "info",
-          `0 new leads — ${data.duplicatesSkipped ?? 0} duplicate(s) skipped`,
-          data.message || "All businesses found are already in your list or already emailed."
+          `0 new leads (${skipNotes.join(" & ") || "all"} skipped)`,
+          data.message || "Try another city or business category."
         );
       } else {
         pushToast(
           "success",
           `Imported ${data.count} new ${params.category} lead${data.count === 1 ? "" : "s"}`,
-          `Live source: ${data.provider}${data.duplicatesSkipped ? ` · ${data.duplicatesSkipped} duplicate(s) skipped` : ""}`
+          `Live source: ${data.provider}${skipNotes.length > 0 ? ` · skipped ${skipNotes.join(", ")}` : ""}`
         );
       }
       if (data.warning) {
@@ -438,32 +445,33 @@ export function DashboardClient() {
     }
 
     if (params.autoPilot && scrapedLeads.length > 0) {
-      // Prioritize leads that already have a real email so Outreach starts right away
-      const prioritized = [...scrapedLeads].sort(
-        (a, b) => Number(Boolean(b.extractedEmail)) - Number(Boolean(a.extractedEmail))
-      );
-      await runAutoPipelineForLeads(prioritized);
+      const actionable = scrapedLeads.filter((l) => Boolean(l.extractedEmail));
+      if (actionable.length > 0) {
+        await runAutoPipelineForLeads(actionable);
+      }
     }
   };
 
   const handleRunFullAutopilot = async () => {
     const pending = leads.filter(
       (l) =>
-        !l.generatedHtml ||
-        !l.demoUrl ||
-        (l.emailStatus === "NOT_SENT" && Boolean(l.extractedEmail))
+        Boolean(l.extractedEmail) &&
+        (!l.generatedHtml || !l.demoUrl || l.emailStatus === "NOT_SENT")
     );
     if (pending.length === 0) {
-      pushToast("info", "All leads already processed", "No pending builds, deploys, or pitches.");
+      pushToast(
+        "info",
+        "All leads with email are processed",
+        "Leads without an email are skipped automatically to save AI & Vercel quota."
+      );
       return;
     }
 
-    // Priority: (1) already built/live waiting for deploy/email, (2) unbuilt WITH real email, (3) unbuilt without email
+    // Priority: (1) live waiting for email, (2) built waiting for deploy, (3) unbuilt with email
     const sorted = [...pending].sort((a, b) => {
       const score = (l: LeadDTO) => {
-        if (l.demoUrl && l.emailStatus === "NOT_SENT" && l.extractedEmail) return 4;
-        if (l.generatedHtml && !l.demoUrl) return 3;
-        if (!l.generatedHtml && l.extractedEmail) return 2;
+        if (l.demoUrl && l.emailStatus === "NOT_SENT") return 3;
+        if (l.generatedHtml && !l.demoUrl) return 2;
         return 1;
       };
       return score(b) - score(a);

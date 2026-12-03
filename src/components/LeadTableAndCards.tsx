@@ -191,9 +191,8 @@ export function LeadTableAndCards({
 
   const pendingAutoCount = leads.filter(
     (l) =>
-      !l.generatedHtml ||
-      !l.demoUrl ||
-      (l.emailStatus === "NOT_SENT" && Boolean(l.extractedEmail))
+      Boolean(l.extractedEmail) &&
+      (!l.generatedHtml || !l.demoUrl || l.emailStatus === "NOT_SENT")
   ).length;
 
   const renderNextActionButton = (lead: LeadDTO) => {

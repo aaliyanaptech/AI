@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError } from "@/lib/ai-builder";
+import { saveLeadContactName } from "@/lib/contact-name";
 import { LeadDuplicateAnalyzer } from "@/lib/dedup";
 import { serializeLead } from "@/lib/lead-serializer";
 import { prisma } from "@/lib/prisma";
@@ -13,6 +14,7 @@ const scrapeSchema = z.object({
   category: z.string().trim().min(2, "Business category is required").max(80),
   city: z.string().trim().min(2, "City is required").max(80),
   count: z.coerce.number().int().min(1).max(50).default(10),
+  requireEmail: z.boolean().default(true),
 });
 
 export async function POST(req: NextRequest) {
@@ -26,12 +28,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { category, city, count } = parsed.data;
+    const { category, city, count, requireEmail } = parsed.data;
     const [settings, dedupAnalyzer] = await Promise.all([
       getEffectiveSettings(),
       LeadDuplicateAnalyzer.loadFromDatabase(),
     ]);
     const createdLeads: LeadDTO[] = [];
+    let noEmailSkipped = 0;
 
     emitRealtimeEvent({ type: "stage", stage: 1, label: "Find Leads" });
 
@@ -41,6 +44,7 @@ export async function POST(req: NextRequest) {
       count,
       settings,
       dedup: {
+        requireEmail,
         checkPreCrawl: (info) => dedupAnalyzer.check(info),
         checkPostCrawl: (candidate) => dedupAnalyzer.check(candidate),
         onSkipped: (businessName, reason) => {
@@ -53,8 +57,22 @@ export async function POST(req: NextRequest) {
             });
           }
         },
+        onNoEmailSkipped: (businessName) => {
+          noEmailSkipped++;
+          if (noEmailSkipped <= 6) {
+            emitActivityLog({
+              stage: 2,
+              level: "info",
+              message: `Skipped (no public email found): ${businessName}`,
+            });
+          }
+        },
       },
       onCandidate: async (c) => {
+        if (requireEmail && !c.extractedEmail) {
+          noEmailSkipped++;
+          return;
+        }
         // Final safety check & lock-in inside current batch so duplicates are never inserted
         const finalCheck = dedupAnalyzer.check(c);
         if (finalCheck.isDuplicate) {
@@ -89,6 +107,10 @@ export async function POST(req: NextRequest) {
           include: { emails: { orderBy: { createdAt: "asc" } } },
         });
 
+        if (c.contactName) {
+          await saveLeadContactName(created.id, c.contactName).catch(() => {});
+        }
+
         const dto = serializeLead(created);
         createdLeads.push(dto);
         emitRealtimeEvent({ type: "lead:created", lead: dto });
@@ -96,7 +118,7 @@ export async function POST(req: NextRequest) {
           stage: 2,
           level: "success",
           leadId: dto.id,
-          message: `Found ${dto.businessName} (${dto.websiteStatus === "NO_WEBSITE" ? "No Website" : "Needs Redesign"}${dto.extractedEmail ? ` · ${dto.extractedEmail}` : ""})`,
+          message: `Found ${dto.businessName}${c.contactName ? ` (${c.contactName})` : ""} · ${dto.extractedEmail || "No Email"}`,
         });
       },
     });
@@ -104,8 +126,15 @@ export async function POST(req: NextRequest) {
     emitRealtimeEvent({ type: "stage", stage: null });
 
     if (createdLeads.length === 0) {
-      if (dedupAnalyzer.skippedCount > 0) {
-        const msg = `All ${dedupAnalyzer.skippedCount} businesses found for "${category}" in ${city} are already in your pipeline or already emailed. 0 duplicates added — try a new city or category!`;
+      if (dedupAnalyzer.skippedCount > 0 || noEmailSkipped > 0) {
+        const parts: string[] = [];
+        if (dedupAnalyzer.skippedCount > 0) {
+          parts.push(`${dedupAnalyzer.skippedCount} duplicate(s)`);
+        }
+        if (noEmailSkipped > 0) {
+          parts.push(`${noEmailSkipped} without email`);
+        }
+        const msg = `0 new leads added for "${category}" in ${city} (${parts.join(" & ")} skipped). Try another city or business category!`;
         emitActivityLog({
           stage: 1,
           level: "info",
@@ -117,6 +146,7 @@ export async function POST(req: NextRequest) {
           warning: warning ?? null,
           count: 0,
           duplicatesSkipped: dedupAnalyzer.skippedCount,
+          noEmailSkipped,
           allDuplicates: true,
           message: msg,
           leads: [],
@@ -134,16 +164,25 @@ export async function POST(req: NextRequest) {
           provider,
           count: 0,
           duplicatesSkipped: 0,
+          noEmailSkipped: 0,
           leads: [],
         },
         { status: 404 }
       );
     }
 
+    const skipSummaryParts: string[] = [];
+    if (dedupAnalyzer.skippedCount > 0) {
+      skipSummaryParts.push(`${dedupAnalyzer.skippedCount} duplicate(s)`);
+    }
+    if (noEmailSkipped > 0) {
+      skipSummaryParts.push(`${noEmailSkipped} without email`);
+    }
+
     emitActivityLog({
       stage: 2,
       level: "success",
-      message: `Completed live scrape: ${createdLeads.length} NEW business(es) imported via ${provider}${dedupAnalyzer.skippedCount > 0 ? ` (${dedupAnalyzer.skippedCount} duplicate(s) skipped)` : ""}.`,
+      message: `Completed live scrape: ${createdLeads.length} NEW lead(s) imported via ${provider}${skipSummaryParts.length > 0 ? ` (skipped ${skipSummaryParts.join(", ")})` : ""}.`,
     });
 
     return NextResponse.json({
@@ -152,6 +191,7 @@ export async function POST(req: NextRequest) {
       warning: warning ?? null,
       count: createdLeads.length,
       duplicatesSkipped: dedupAnalyzer.skippedCount,
+      noEmailSkipped,
       leads: createdLeads,
     });
   } catch (err) {
