@@ -746,16 +746,31 @@ async function queryOverpassPois(
 function buildOsmSearchTerms(category: string): string[] {
   const lower = category.toLowerCase();
   const terms = [category.trim()];
-  if (/dent/.test(lower)) terms.push("dentist", "dental");
+  if (/dent|orthodont/.test(lower)) terms.push("dentist", "dental");
+  else if (/chiro/.test(lower)) terms.push("chiropractor", "chiropractic");
+  else if (/dermat/.test(lower)) terms.push("dermatologist", "dermatology");
+  else if (/optometr/.test(lower)) terms.push("optometrist", "eye care");
+  else if (/vet/.test(lower)) terms.push("veterinarian", "animal hospital");
+  else if (/physical therapy/.test(lower)) terms.push("physical therapy", "physiotherapy");
   else if (/coffee|cafe/.test(lower)) terms.push("coffee", "cafe");
-  else if (/roof/.test(lower)) terms.push("roofing");
-  else if (/hvac/.test(lower)) terms.push("air conditioning", "heating");
-  else if (/med spa|spa/.test(lower)) terms.push("spa", "medspa");
-  else if (/law/.test(lower)) terms.push("law firm", "attorney");
-  else if (/auto|detail/.test(lower)) terms.push("auto detailing", "car wash");
-  else if (/fit|gym|pilates/.test(lower)) terms.push("gym", "fitness");
+  else if (/roof/.test(lower)) terms.push("roofing", "roofer");
+  else if (/hvac|heating/.test(lower)) terms.push("hvac", "air conditioning", "heating");
+  else if (/plumb/.test(lower)) terms.push("plumber", "plumbing");
+  else if (/electr/.test(lower)) terms.push("electrician", "electrical");
+  else if (/solar/.test(lower)) terms.push("solar", "solar energy");
+  else if (/med spa|spa|massage/.test(lower)) terms.push("spa", "medspa", "beauty");
+  else if (/salon|barber/.test(lower)) terms.push("hair salon", "barber", "beauty salon");
+  else if (/law|attorney|lawyer/.test(lower)) terms.push("law firm", "attorney", "lawyer");
+  else if (/auto|detail|tire/.test(lower)) terms.push("auto repair", "car wash", "auto detailing");
+  else if (/fit|gym|pilates|yoga|crossfit/.test(lower)) terms.push("gym", "fitness", "yoga");
   else if (/bak/.test(lower)) terms.push("bakery");
-  else if (/real estate/.test(lower)) terms.push("real estate");
+  else if (/restaurant|dining/.test(lower)) terms.push("restaurant");
+  else if (/real estate|property/.test(lower)) terms.push("real estate", "realtor");
+  else if (/cpa|account|financial/.test(lower)) terms.push("accountant", "accounting");
+  else if (/insurance/.test(lower)) terms.push("insurance");
+  else if (/landscape|tree/.test(lower)) terms.push("landscaping", "lawn care");
+  else if (/clean/.test(lower)) terms.push("cleaning service");
+  else if (/florist/.test(lower)) terms.push("florist", "flowers");
   return Array.from(new Set(terms));
 }
 

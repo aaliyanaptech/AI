@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import {
   Building2,
   MapPin,
+  Map,
   Minus,
   Plus,
   Sparkles,
@@ -11,31 +12,14 @@ import {
   Loader2,
   ChevronDown,
   MailCheck,
+  Search,
+  Check,
 } from "lucide-react";
-
-const CATEGORY_PRESETS = [
-  "Dental Clinic",
-  "Roofing Contractor",
-  "Specialty Coffee Shop",
-  "HVAC Services",
-  "Med Spa",
-  "Boutique Law Firm",
-  "Auto Detailing",
-  "Fitness Studio",
-  "Artisan Bakery",
-  "Real Estate Agency",
-  "Plumbing & Heating",
-  "Landscaping Company",
-];
-
-const CITY_PRESETS = [
-  "Austin, TX",
-  "Miami, FL",
-  "Denver, CO",
-  "Seattle, WA",
-  "Chicago, IL",
-  "Brooklyn, NY",
-];
+import {
+  TOP_NICHE_GROUPS,
+  US_STATES_AND_CITIES,
+  findStateByCode,
+} from "@/lib/lead-presets";
 
 interface LeadFinderPanelProps {
   isScraping: boolean;
@@ -48,20 +32,96 @@ interface LeadFinderPanelProps {
   }) => Promise<void>;
 }
 
+type OpenMenu = "category" | "state" | "city" | null;
+
 export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanelProps) {
   const [category, setCategory] = useState("Dental Clinic");
-  const [city, setCity] = useState("Austin, TX");
+  const [stateCode, setStateCode] = useState("TX");
+  const [city, setCity] = useState("Austin");
   const [count, setCount] = useState(10);
   const [autoPilot, setAutoPilot] = useState(true);
   const [requireEmail, setRequireEmail] = useState(true);
-  const [showPresetMenu, setShowPresetMenu] = useState(false);
+
+  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [nicheSearch, setNicheSearch] = useState("");
+  const [stateSearch, setStateSearch] = useState("");
+  const [citySearch, setCitySearch] = useState("");
+
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(event.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenu(null);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, []);
+
+  const selectedState = useMemo(
+    () => findStateByCode(stateCode) ?? US_STATES_AND_CITIES.find((s) => s.code === "TX")!,
+    [stateCode]
+  );
+
+  const filteredNicheGroups = useMemo(() => {
+    const q = nicheSearch.trim().toLowerCase();
+    if (!q) return TOP_NICHE_GROUPS;
+    return TOP_NICHE_GROUPS.map((g) => ({
+      group: g.group,
+      items: g.items.filter(
+        (item) => item.toLowerCase().includes(q) || g.group.toLowerCase().includes(q)
+      ),
+    })).filter((g) => g.items.length > 0);
+  }, [nicheSearch]);
+
+  const filteredStates = useMemo(() => {
+    const q = stateSearch.trim().toLowerCase();
+    if (!q) return US_STATES_AND_CITIES;
+    return US_STATES_AND_CITIES.filter(
+      (s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
+    );
+  }, [stateSearch]);
+
+  const filteredCities = useMemo(() => {
+    const q = citySearch.trim().toLowerCase();
+    if (!q) return selectedState.cities;
+    return selectedState.cities.filter((c) => c.toLowerCase().includes(q));
+  }, [selectedState, citySearch]);
+
+  const handleSelectState = (newCode: string) => {
+    setStateCode(newCode);
+    const nextState = findStateByCode(newCode);
+    if (nextState && nextState.cities.length > 0) {
+      setCity(nextState.cities[0]);
+    }
+    setStateSearch("");
+    setCitySearch("");
+    setOpenMenu("city");
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!category.trim() || !city.trim() || isScraping) return;
+    const cleanCategory = category.trim();
+    const cleanCity = city.trim();
+    if (!cleanCategory || !cleanCity || isScraping) return;
+
+    setOpenMenu(null);
+    // Preserve exact "City, ST" format expected by live scrapers (unless user typed custom comma)
+    const formattedLocation = cleanCity.includes(",")
+      ? cleanCity
+      : `${cleanCity}, ${selectedState.code}`;
+
     await onGenerateLeads({
-      category: category.trim(),
-      city: city.trim(),
+      category: cleanCategory,
+      city: formattedLocation,
       count: Math.min(50, Math.max(1, count)),
       autoPilot,
       requireEmail,
@@ -69,9 +129,12 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
   };
 
   return (
-    <section className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
+    <section
+      ref={panelRef}
+      className="relative z-20 overflow-visible rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6"
+    >
       {/* Subtle amber accent hairline */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-[#F97316]/60 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] overflow-hidden rounded-t-2xl bg-gradient-to-r from-transparent via-[#F97316]/60 to-transparent" />
 
       <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -98,7 +161,9 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
               onChange={(e) => setRequireEmail(e.target.checked)}
               className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-900 accent-[#10B981]"
             />
-            <MailCheck className={`h-3.5 w-3.5 ${requireEmail ? "text-[#34D399]" : "text-zinc-500"}`} />
+            <MailCheck
+              className={`h-3.5 w-3.5 ${requireEmail ? "text-[#34D399]" : "text-zinc-500"}`}
+            />
             <span>Email Only (Skip no-email leads)</span>
           </label>
 
@@ -121,9 +186,12 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Business Category Combo Input + Dropdown */}
-        <div className="relative lg:col-span-4">
+      <form
+        onSubmit={handleSubmit}
+        className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-[minmax(200px,1.35fr)_minmax(160px,1fr)_minmax(180px,1.15fr)_132px_185px]"
+      >
+        {/* 1. Business Category (Top 78 Niches + Custom Input) */}
+        <div className="relative">
           <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
             Business Category
           </label>
@@ -133,53 +201,176 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
               type="text"
               required
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              onFocus={() => setShowPresetMenu(true)}
-              onBlur={() => setTimeout(() => setShowPresetMenu(false), 160)}
-              placeholder="e.g., Dental Clinic, Roofing, Coffee Shop"
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setNicheSearch(e.target.value);
+                setOpenMenu("category");
+              }}
+              onFocus={() => {
+                setNicheSearch("");
+                setOpenMenu("category");
+              }}
+              placeholder="Select or type any niche..."
               className="h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] pl-10 pr-9 text-sm text-white placeholder-zinc-600 transition focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/20"
             />
             <button
               type="button"
-              onClick={() => setShowPresetMenu((v) => !v)}
-              aria-label="Toggle category suggestions"
-              className="absolute right-2.5 rounded-md p-1 text-zinc-500 hover:text-zinc-200"
+              onClick={() => {
+                setNicheSearch("");
+                setOpenMenu((prev) => (prev === "category" ? null : "category"));
+              }}
+              aria-label="Toggle business categories"
+              className="absolute right-2 rounded-md p-1 text-zinc-500 transition hover:text-zinc-200"
             >
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${openMenu === "category" ? "rotate-180 text-[#F97316]" : ""}`}
+              />
             </button>
           </div>
 
-          {showPresetMenu && (
-            <div className="absolute z-30 mt-1.5 max-h-56 w-full overflow-y-auto rounded-xl border border-white/[0.1] bg-[#14141B] p-1.5 shadow-2xl">
-              <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                High-Converting Niches
-              </p>
-              {CATEGORY_PRESETS.map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setCategory(preset);
-                    setShowPresetMenu(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition ${
-                    category === preset
-                      ? "bg-[#F97316]/15 text-[#FB923C]"
-                      : "text-zinc-300 hover:bg-white/[0.05] hover:text-white"
-                  }`}
-                >
-                  <span>{preset}</span>
-                </button>
-              ))}
+          {openMenu === "category" && (
+            <div className="absolute left-0 right-0 z-50 mt-1.5 overflow-hidden rounded-xl border border-white/[0.12] bg-[#14141B] shadow-2xl">
+              <div className="border-b border-white/[0.07] bg-[#0F0F15] p-2">
+                <div className="relative flex items-center">
+                  <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                  <input
+                    type="text"
+                    value={nicheSearch}
+                    onChange={(e) => setNicheSearch(e.target.value)}
+                    placeholder="Filter 75+ top niches..."
+                    className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#0B0B0F] pl-8 pr-2.5 text-xs text-white placeholder-zinc-500 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="max-h-72 overflow-y-auto p-1.5">
+                {filteredNicheGroups.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (nicheSearch.trim()) setCategory(nicheSearch.trim());
+                      setOpenMenu(null);
+                    }}
+                    className="w-full rounded-lg px-2.5 py-2 text-left text-xs text-[#FB923C] hover:bg-white/[0.05]"
+                  >
+                    Use custom niche: &ldquo;{nicheSearch.trim()}&rdquo;
+                  </button>
+                ) : (
+                  filteredNicheGroups.map((group) => (
+                    <div key={group.group} className="mb-1.5 last:mb-0">
+                      <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                        {group.group}
+                      </p>
+                      {group.items.map((preset) => {
+                        const active = category.toLowerCase() === preset.toLowerCase();
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => {
+                              setCategory(preset);
+                              setNicheSearch("");
+                              setOpenMenu(null);
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition ${
+                              active
+                                ? "bg-[#F97316]/15 text-[#FB923C]"
+                                : "text-zinc-200 hover:bg-white/[0.06] hover:text-white"
+                            }`}
+                          >
+                            <span>{preset}</span>
+                            {active && <Check className="h-3.5 w-3.5 shrink-0 text-[#F97316]" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           )}
         </div>
 
-        {/* City Input */}
-        <div className="lg:col-span-3">
+        {/* 2. Target State (All 50 US States + DC) */}
+        <div className="relative">
           <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Target City
+            Target State
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              setStateSearch("");
+              setOpenMenu((prev) => (prev === "state" ? null : "state"));
+            }}
+            className={`flex h-11 w-full items-center justify-between rounded-xl border bg-[#0B0B0F] pl-3.5 pr-3 text-left text-sm text-white transition ${
+              openMenu === "state"
+                ? "border-[#F97316] ring-2 ring-[#F97316]/20"
+                : "border-white/[0.09] hover:border-white/20"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Map className="h-4 w-4 shrink-0 text-zinc-500" />
+              <span className="truncate font-medium">{selectedState.name}</span>
+              <span className="shrink-0 rounded bg-white/[0.07] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                {selectedState.code}
+              </span>
+            </span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-zinc-500 transition-transform ${openMenu === "state" ? "rotate-180 text-[#F97316]" : ""}`}
+            />
+          </button>
+
+          {openMenu === "state" && (
+            <div className="absolute left-0 right-0 z-50 mt-1.5 min-w-[220px] overflow-hidden rounded-xl border border-white/[0.12] bg-[#14141B] shadow-2xl">
+              <div className="border-b border-white/[0.07] bg-[#0F0F15] p-2">
+                <div className="relative flex items-center">
+                  <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={stateSearch}
+                    onChange={(e) => setStateSearch(e.target.value)}
+                    placeholder="Search all 50 states..."
+                    className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#0B0B0F] pl-8 pr-2.5 text-xs text-white placeholder-zinc-500 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="max-h-72 overflow-y-auto p-1.5">
+                {filteredStates.length === 0 ? (
+                  <p className="px-2.5 py-2 text-xs text-zinc-500">No matching state</p>
+                ) : (
+                  filteredStates.map((st) => {
+                    const active = st.code === selectedState.code;
+                    return (
+                      <button
+                        key={st.code}
+                        type="button"
+                        onClick={() => handleSelectState(st.code)}
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition ${
+                          active
+                            ? "bg-[#F97316]/15 text-[#FB923C]"
+                            : "text-zinc-200 hover:bg-white/[0.06] hover:text-white"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span>{st.name}</span>
+                          <span className="font-mono text-[10px] text-zinc-500">{st.code}</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-zinc-500">
+                          {st.cities.length} cities
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 3. Target City (Auto-filtered by selected State + Custom Input) */}
+        <div className="relative">
+          <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+            Target City ({selectedState.code})
           </label>
           <div className="relative flex items-center">
             <MapPin className="pointer-events-none absolute left-3.5 h-4 w-4 text-zinc-500" />
@@ -187,35 +378,106 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
               type="text"
               required
               value={city}
-              onChange={(e) => setCity(e.target.value)}
-              placeholder="e.g., Austin, TX"
-              className="h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] pl-10 pr-3.5 text-sm text-white placeholder-zinc-600 transition focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/20"
+              onChange={(e) => {
+                setCity(e.target.value);
+                setCitySearch(e.target.value);
+                setOpenMenu("city");
+              }}
+              onFocus={() => {
+                setCitySearch("");
+                setOpenMenu("city");
+              }}
+              placeholder={`Select city in ${selectedState.name}...`}
+              className="h-11 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] pl-10 pr-9 text-sm text-white placeholder-zinc-600 transition focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/20"
             />
+            <button
+              type="button"
+              onClick={() => {
+                setCitySearch("");
+                setOpenMenu((prev) => (prev === "city" ? null : "city"));
+              }}
+              aria-label="Toggle cities"
+              className="absolute right-2 rounded-md p-1 text-zinc-500 transition hover:text-zinc-200"
+            >
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${openMenu === "city" ? "rotate-180 text-[#F97316]" : ""}`}
+              />
+            </button>
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {CITY_PRESETS.slice(0, 4).map((presetCity) => (
-              <button
-                key={presetCity}
-                type="button"
-                onClick={() => setCity(presetCity)}
-                className="rounded-md bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-zinc-500 transition hover:bg-white/[0.08] hover:text-zinc-200"
-              >
-                {presetCity.split(",")[0]}
-              </button>
-            ))}
-          </div>
+
+          {openMenu === "city" && (
+            <div className="absolute left-0 right-0 z-50 mt-1.5 overflow-hidden rounded-xl border border-white/[0.12] bg-[#14141B] shadow-2xl">
+              <div className="border-b border-white/[0.07] bg-[#0F0F15] p-2">
+                <div className="relative flex items-center">
+                  <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                  <input
+                    type="text"
+                    value={citySearch}
+                    onChange={(e) => setCitySearch(e.target.value)}
+                    placeholder={`Search cities in ${selectedState.name}...`}
+                    className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#0B0B0F] pl-8 pr-2.5 text-xs text-white placeholder-zinc-500 focus:border-[#F97316] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div className="max-h-72 overflow-y-auto p-1.5">
+                <p className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  {selectedState.name} Cities ({filteredCities.length})
+                </p>
+                {filteredCities.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (citySearch.trim()) setCity(citySearch.trim());
+                      setOpenMenu(null);
+                    }}
+                    className="w-full rounded-lg px-2.5 py-2 text-left text-xs text-[#FB923C] hover:bg-white/[0.05]"
+                  >
+                    Use custom city: &ldquo;{citySearch.trim()}, {selectedState.code}&rdquo;
+                  </button>
+                ) : (
+                  filteredCities.map((cityOption) => {
+                    const active = city.toLowerCase() === cityOption.toLowerCase();
+                    return (
+                      <button
+                        key={cityOption}
+                        type="button"
+                        onClick={() => {
+                          setCity(cityOption);
+                          setCitySearch("");
+                          setOpenMenu(null);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition ${
+                          active
+                            ? "bg-[#F97316]/15 text-[#FB923C]"
+                            : "text-zinc-200 hover:bg-white/[0.06] hover:text-white"
+                        }`}
+                      >
+                        <span>
+                          {cityOption},{" "}
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            {selectedState.code}
+                          </span>
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-[#F97316]" />}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* Number of Leads Stepper */}
-        <div className="lg:col-span-2">
+        {/* 4. Number of Leads Stepper */}
+        <div>
           <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Number of Leads
+            Leads
           </label>
-          <div className="flex h-11 items-center rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-1.5">
+          <div className="flex h-11 items-center rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-1">
             <button
               type="button"
               onClick={() => setCount((c) => Math.max(1, c - 1))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/[0.06] hover:text-white"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/[0.06] hover:text-white"
               aria-label="Decrease lead count"
             >
               <Minus className="h-3.5 w-3.5" />
@@ -229,12 +491,12 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
                 const v = Number(e.target.value);
                 if (!Number.isNaN(v)) setCount(Math.min(50, Math.max(1, v)));
               }}
-              className="w-full bg-transparent text-center font-mono text-sm font-bold text-white focus:outline-none"
+              className="w-full min-w-0 bg-transparent text-center font-mono text-sm font-bold text-white focus:outline-none"
             />
             <button
               type="button"
               onClick={() => setCount((c) => Math.min(50, c + 1))}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/[0.06] hover:text-white"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-white/[0.06] hover:text-white"
               aria-label="Increase lead count"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -242,17 +504,17 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
           </div>
         </div>
 
-        {/* Primary CTA */}
-        <div className="flex items-start lg:col-span-3 lg:pt-[22px]">
+        {/* 5. Primary CTA */}
+        <div className="flex items-end md:col-span-2 lg:col-span-1">
           <button
             type="submit"
             disabled={isScraping}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F97316] to-orange-500 px-5 text-xs font-extrabold uppercase tracking-[0.12em] text-white shadow-amber-glow transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+            className="flex h-11 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#F97316] to-orange-500 px-4 text-xs font-extrabold uppercase tracking-[0.1em] text-white shadow-amber-glow transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isScraping ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                <span>SCRAPING LEADS...</span>
+                <span>SCRAPING...</span>
               </>
             ) : (
               <>
