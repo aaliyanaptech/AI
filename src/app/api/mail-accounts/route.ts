@@ -6,7 +6,7 @@ import {
   upsertEmailAccount,
   type EmailAccountRecord,
 } from "@/lib/mail-accounts";
-import { getOAuthRedirectUri, listAllOAuthConfigs } from "@/lib/oauth-mail";
+import { getOAuthRedirectUri, listAllOAuthConfigs, resolvePublicOrigin } from "@/lib/oauth-mail";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings, getIntegrationStatus } from "@/lib/settings";
 
@@ -60,7 +60,7 @@ function sanitizeAccountForClient(acc: EmailAccountRecord) {
 
 export async function GET(req: NextRequest) {
   try {
-    const origin = req.nextUrl.origin || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    const origin = resolvePublicOrigin(req);
     const [accounts, settings, activeMailbox, oauthConfigs] = await Promise.all([
       listEmailAccounts(),
       getEffectiveSettings(),

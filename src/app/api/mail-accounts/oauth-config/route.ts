@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   getOAuthRedirectUri,
   listAllOAuthConfigs,
+  resolvePublicOrigin,
   saveOAuthProviderCredentials,
 } from "@/lib/oauth-mail";
 
@@ -16,7 +17,7 @@ const saveOAuthSchema = z.object({
 
 export async function GET(req: NextRequest) {
   try {
-    const origin = req.nextUrl.origin || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    const origin = resolvePublicOrigin(req);
     const configs = await listAllOAuthConfigs();
     return NextResponse.json({
       configs: configs.map((c) => ({
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const origin = req.nextUrl.origin || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+    const origin = resolvePublicOrigin(req);
     const configs = await listAllOAuthConfigs();
     return NextResponse.json({
       success: true,

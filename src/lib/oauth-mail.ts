@@ -238,6 +238,29 @@ export function getOAuthRedirectUri(origin: string, provider: OAuthProviderKey):
   return `${origin.replace(/\/$/, "")}/api/auth/mail/${provider}/callback`;
 }
 
+export function resolvePublicOrigin(req: {
+  headers: Headers;
+  nextUrl: { origin: string };
+}): string {
+  const fwdHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const fwdProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+  if (fwdHost && !fwdHost.startsWith("0.0.0.0")) {
+    return `${fwdProto}://${fwdHost}`;
+  }
+
+  const hostHeader = req.headers.get("host")?.trim();
+  if (hostHeader && !hostHeader.startsWith("0.0.0.0")) {
+    const isLocal = hostHeader.startsWith("localhost") || hostHeader.startsWith("127.0.0.1");
+    return `${isLocal ? "http" : "https"}://${hostHeader}`;
+  }
+
+  if (process.env.NEXT_PUBLIC_APP_URL?.trim()) {
+    return process.env.NEXT_PUBLIC_APP_URL.trim().replace(/\/$/, "");
+  }
+
+  return req.nextUrl.origin;
+}
+
 export async function buildOAuthAuthorizeUrl(params: {
   provider: OAuthProviderKey;
   origin: string;

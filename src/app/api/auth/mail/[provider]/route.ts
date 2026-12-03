@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ConfigurationError } from "@/lib/ai-builder";
-import { buildOAuthAuthorizeUrl, isOAuthProviderKey } from "@/lib/oauth-mail";
+import { buildOAuthAuthorizeUrl, isOAuthProviderKey, resolvePublicOrigin } from "@/lib/oauth-mail";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +10,7 @@ export async function GET(
   context: { params: Promise<{ provider: string }> }
 ) {
   const { provider } = await context.params;
-  const origin = req.nextUrl.origin || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const origin = resolvePublicOrigin(req);
   const isPopup = req.nextUrl.searchParams.get("mode") === "popup";
 
   if (!isOAuthProviderKey(provider)) {

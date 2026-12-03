@@ -4,6 +4,7 @@ import {
   exchangeOAuthCodeForProfile,
   isOAuthProviderKey,
   OAUTH_PROVIDER_SPECS,
+  resolvePublicOrigin,
 } from "@/lib/oauth-mail";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings, getIntegrationStatus } from "@/lib/settings";
@@ -65,7 +66,7 @@ export async function GET(
   context: { params: Promise<{ provider: string }> }
 ) {
   const { provider } = await context.params;
-  const origin = req.nextUrl.origin || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const origin = resolvePublicOrigin(req);
   const isPopup = req.cookies.get("leadforge_oauth_mode")?.value === "popup";
 
   const fail = (message: string) => {

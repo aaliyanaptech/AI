@@ -7,6 +7,7 @@ const distDirName = ".next-desktop";
 const distDirPath = path.join(root, distDirName);
 const standaloneDir = path.join(distDirPath, "standalone");
 const dirOnly = process.argv.includes("--dir");
+const prepareOnly = process.argv.includes("--prepare-only");
 
 function run(cmd, args, extraEnv = {}) {
   const res = spawnSync(cmd, args, {
@@ -85,6 +86,11 @@ copyDir(
   path.join(root, "node_modules", "@prisma", "client"),
   path.join(standaloneDir, "node_modules", "@prisma", "client")
 );
+
+if (prepareOnly) {
+  console.log("\nStandalone desktop server staged cleanly at .next-desktop/standalone");
+  process.exit(0);
+}
 
 // 4. Package Windows desktop app with electron-builder
 console.log("\n[4/4] Packaging Windows Desktop Application (.exe)...");
