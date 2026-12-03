@@ -138,3 +138,12 @@ model ExtraAiConfig {
   ollamaModel      String   @default("llama3.2")
   updatedAt        DateTime @updatedAt
 }
+
+// Created at runtime by ensureContactedEmailLogTable() in src/lib/dedup.ts.
+// Declared here so `prisma db push` does not try to drop it.
+model ContactedEmailLog {
+  email         String   @id
+  businessKey   String   @default("")
+  websiteDomain String   @default("")
+  sentAt        DateTime @default(now())
+}
