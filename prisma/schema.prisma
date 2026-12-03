@@ -138,3 +138,16 @@ model ExtraAiConfig {
   ollamaModel      String   @default("llama3.2")
   updatedAt        DateTime @updatedAt
 }
+
+model ContactedEmailLog {
+  email         String   @id
+  businessKey   String   @default("")
+  websiteDomain String   @default("")
+  sentAt        DateTime @default(now())
+}
+
+model LeadContactMeta {
+  leadId      String   @id
+  contactName String   @default("")
+  updatedAt   DateTime @default(now())
+}

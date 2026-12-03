@@ -27,4 +27,4 @@ RUN mkdir -p /data
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "npx prisma db push --skip-generate && npx next start -H 0.0.0.0 -p ${PORT:-3000}"]
+CMD ["sh", "-c", "node scripts/ensure-db.mjs && npx next start -H 0.0.0.0 -p ${PORT:-3000}"]
