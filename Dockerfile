@@ -8,16 +8,19 @@ RUN apt-get update -y && apt-get install -y --no-install-recommends openssl ca-c
 # Skip downloading the ~120MB Electron desktop binary on Linux cloud servers
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV NODE_ENV=production
 
-COPY package.json package-lock.json* ./
-RUN npm ci || npm install
+COPY package.json ./
+# Install all dependencies (including TypeScript, Tailwind, Prisma CLI, and Linux x64 SWC binaries)
+RUN npm install --include=dev --no-audit --no-fund
 
 COPY . .
 
 # Generate Prisma client and build Next.js production app
 ENV DATABASE_URL="file:/app/prisma/dev.db"
 RUN npx prisma generate && npx next build
+
+# Switch to production runtime AFTER build finishes
+ENV NODE_ENV=production
 
 # Create optional persistent volume mount point (/data)
 RUN mkdir -p /data
