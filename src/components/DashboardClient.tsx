@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Link from "next/link";
 import {
   Users,
@@ -44,6 +44,14 @@ export function DashboardClient() {
   const [isLoading, setIsLoading] = useState(true);
   const [isScraping, setIsScraping] = useState(false);
   const [isRunningCron, setIsRunningCron] = useState(false);
+  const [isAutoRunning, setIsAutoRunning] = useState(false);
+  const [autoProgress, setAutoProgress] = useState<{
+    done: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
+  const stopAutoRef = useRef(false);
+  const autoCronTriggeredRef = useRef(false);
   const [activeRunningStage, setActiveRunningStage] = useState<number | null>(null);
   const [selectedStageFilter, setSelectedStageFilter] = useState<number | null>(null);
   const [busyLeadIds, setBusyLeadIds] = useState<Record<string, string>>({});
@@ -265,6 +273,107 @@ export function DashboardClient() {
     }
   };
 
+  const runAutoPipelineForLeads = async (targets: LeadDTO[]) => {
+    if (isAutoRunning || targets.length === 0) return;
+
+    stopAutoRef.current = false;
+    setIsAutoRunning(true);
+    let builtCount = 0;
+    let deployedCount = 0;
+    let emailedNow = 0;
+    let skippedNoEmail = 0;
+
+    pushToast(
+      "info",
+      `Full Autopilot Started (${targets.length} lead${targets.length === 1 ? "" : "s"})`,
+      "Running AI Analysis → Build Website → Go Live → Outreach Email automatically."
+    );
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (stopAutoRef.current) {
+          pushToast("info", "Autopilot Stopped", `Processed ${i} of ${targets.length} leads.`);
+          break;
+        }
+
+        let current = targets[i];
+        setAutoProgress({
+          done: i,
+          total: targets.length,
+          currentName: current.businessName,
+        });
+
+        // Stages 3 & 4: AI Analysis + Build Website
+        if (!current.generatedHtml) {
+          const built = await handleBuildLead(current.id);
+          if (!built) {
+            await new Promise((r) => setTimeout(r, 800));
+            continue;
+          }
+          current = built;
+          builtCount++;
+        }
+
+        if (stopAutoRef.current) break;
+
+        // Stage 5: Go Live on Vercel
+        if (!current.demoUrl) {
+          const live = await handleDeployLead(current.id);
+          if (!live) {
+            await new Promise((r) => setTimeout(r, 800));
+            continue;
+          }
+          current = live;
+          deployedCount++;
+        }
+
+        if (stopAutoRef.current) break;
+
+        // Stage 6: Live Outreach Email (only when a real email exists)
+        if (current.emailStatus === "NOT_SENT") {
+          if (current.extractedEmail) {
+            const sent = await handleSendOutreach(current.id);
+            if (sent) emailedNow++;
+          } else {
+            skippedNoEmail++;
+          }
+        }
+
+        setAutoProgress({
+          done: i + 1,
+          total: targets.length,
+          currentName: current.businessName,
+        });
+
+        if (i < targets.length - 1 && !stopAutoRef.current) {
+          await new Promise((r) => setTimeout(r, 600));
+        }
+      }
+
+      if (!stopAutoRef.current) {
+        const parts: string[] = [];
+        if (builtCount > 0) parts.push(`${builtCount} built`);
+        if (deployedCount > 0) parts.push(`${deployedCount} live`);
+        if (emailedNow > 0) parts.push(`${emailedNow} emailed`);
+        if (skippedNoEmail > 0) parts.push(`${skippedNoEmail} without email`);
+        pushToast(
+          "success",
+          "Full Autopilot Complete!",
+          parts.length > 0 ? parts.join(" · ") : "All selected leads are up to date."
+        );
+      }
+    } finally {
+      setIsAutoRunning(false);
+      setAutoProgress(null);
+      stopAutoRef.current = false;
+    }
+  };
+
+  const handleStopAutopilot = () => {
+    stopAutoRef.current = true;
+    pushToast("info", "Stopping Autopilot...", "Finishing the current step safely.");
+  };
+
   const handleGenerateLeads = async (params: {
     category: string;
     city: string;
@@ -272,6 +381,7 @@ export function DashboardClient() {
     autoPilot: boolean;
   }) => {
     setIsScraping(true);
+    let scrapedLeads: LeadDTO[] = [];
     try {
       const res = await fetch("/api/leads/scrape", {
         method: "POST",
@@ -287,36 +397,35 @@ export function DashboardClient() {
         provider?: string;
         warning?: string | null;
         count?: number;
+        duplicatesSkipped?: number;
+        allDuplicates?: boolean;
+        message?: string;
         error?: string;
       };
       if (!res.ok || !data.leads) {
         throw new Error(data.error || "Live scraping failed");
       }
 
+      scrapedLeads = data.leads;
       for (const l of data.leads) {
         upsertLeadInState(l);
       }
 
-      pushToast(
-        "success",
-        `Imported ${data.count} real ${params.category} leads`,
-        `Live source: ${data.provider}`
-      );
+      if (data.allDuplicates) {
+        pushToast(
+          "info",
+          `0 new leads — ${data.duplicatesSkipped ?? 0} duplicate(s) skipped`,
+          data.message || "All businesses found are already in your list or already emailed."
+        );
+      } else {
+        pushToast(
+          "success",
+          `Imported ${data.count} new ${params.category} lead${data.count === 1 ? "" : "s"}`,
+          `Live source: ${data.provider}${data.duplicatesSkipped ? ` · ${data.duplicatesSkipped} duplicate(s) skipped` : ""}`
+        );
+      }
       if (data.warning) {
         pushToast("info", "Google Places / SerpApi Notice", data.warning);
-      }
-
-      if (params.autoPilot && data.leads.length > 0) {
-        const batch = data.leads.slice(0, 3);
-        for (const lead of batch) {
-          const built = await handleBuildLead(lead.id);
-          if (!built) break;
-          const live = await handleDeployLead(built.id);
-          if (!live) break;
-          if (live.extractedEmail) {
-            await handleSendOutreach(live.id);
-          }
-        }
       }
     } catch (err) {
       pushToast(
@@ -327,16 +436,40 @@ export function DashboardClient() {
     } finally {
       setIsScraping(false);
     }
+
+    if (params.autoPilot && scrapedLeads.length > 0) {
+      // Prioritize leads that already have a real email so Outreach starts right away
+      const prioritized = [...scrapedLeads].sort(
+        (a, b) => Number(Boolean(b.extractedEmail)) - Number(Boolean(a.extractedEmail))
+      );
+      await runAutoPipelineForLeads(prioritized);
+    }
   };
 
-  const handleBulkBuildUnbuilt = async () => {
-    const targets = leads.filter((l) => !l.generatedHtml).slice(0, 5);
-    if (targets.length === 0) return;
-    pushToast("info", `Running live AI Builder for ${targets.length} lead(s)...`);
-    for (const t of targets) {
-      const res = await handleBuildLead(t.id);
-      if (!res) break;
+  const handleRunFullAutopilot = async () => {
+    const pending = leads.filter(
+      (l) =>
+        !l.generatedHtml ||
+        !l.demoUrl ||
+        (l.emailStatus === "NOT_SENT" && Boolean(l.extractedEmail))
+    );
+    if (pending.length === 0) {
+      pushToast("info", "All leads already processed", "No pending builds, deploys, or pitches.");
+      return;
     }
+
+    // Priority: (1) already built/live waiting for deploy/email, (2) unbuilt WITH real email, (3) unbuilt without email
+    const sorted = [...pending].sort((a, b) => {
+      const score = (l: LeadDTO) => {
+        if (l.demoUrl && l.emailStatus === "NOT_SENT" && l.extractedEmail) return 4;
+        if (l.generatedHtml && !l.demoUrl) return 3;
+        if (!l.generatedHtml && l.extractedEmail) return 2;
+        return 1;
+      };
+      return score(b) - score(a);
+    });
+
+    await runAutoPipelineForLeads(sorted);
   };
 
   const handleUpdateEmail = async (leadId: string, email: string) => {
@@ -355,26 +488,56 @@ export function DashboardClient() {
     }
   };
 
-  const handleRunFollowUpCron = async () => {
+  const handleRunFollowUpCron = useCallback(async (silent = false) => {
     setIsRunningCron(true);
     try {
       const res = await fetch("/api/cron/follow-up", { method: "POST" });
       const data = (await res.json()) as { processedCount?: number; error?: string };
       if (!res.ok) throw new Error(data.error || "Cron run failed");
       await fetchLeads();
-      pushToast(
-        "success",
-        "24-Hour Follow-Up Sweep Complete",
-        data.processedCount
-          ? `Sent ${data.processedCount} live follow-up email(s).`
-          : "No emailed leads have crossed the 24-hour follow-up threshold yet."
-      );
+      if (!silent || (data.processedCount ?? 0) > 0) {
+        pushToast(
+          "success",
+          "24-Hour Follow-Up Sweep Complete",
+          data.processedCount
+            ? `Sent ${data.processedCount} live follow-up email(s).`
+            : "No emailed leads have crossed the 24-hour follow-up threshold yet."
+        );
+      }
     } catch (err) {
-      pushToast("error", "Follow-Up Cron Error", err instanceof Error ? err.message : "Error");
+      if (!silent) {
+        pushToast("error", "Follow-Up Cron Error", err instanceof Error ? err.message : "Error");
+      }
     } finally {
       setIsRunningCron(false);
     }
-  };
+  }, [fetchLeads, pushToast]);
+
+  // Automatic 24-hour follow-up runner (works in both Desktop App & Web without external cron)
+  useEffect(() => {
+    if (
+      dueFollowUps > 0 &&
+      integrations &&
+      integrations.emailSender !== "unconfigured" &&
+      !isRunningCron &&
+      !autoCronTriggeredRef.current
+    ) {
+      autoCronTriggeredRef.current = true;
+      void handleRunFollowUpCron(true);
+    }
+    if (dueFollowUps === 0) {
+      autoCronTriggeredRef.current = false;
+    }
+  }, [dueFollowUps, integrations, isRunningCron, handleRunFollowUpCron]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (integrations && integrations.emailSender !== "unconfigured") {
+        void handleRunFollowUpCron(true);
+      }
+    }, 15 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [integrations, handleRunFollowUpCron]);
 
   const handleDeleteLead = async (leadId: string) => {
     try {
@@ -604,6 +767,8 @@ export function DashboardClient() {
           busyLeadIds={busyLeadIds}
           dueFollowUps={dueFollowUps}
           isRunningCron={isRunningCron}
+          isAutoRunning={isAutoRunning}
+          autoProgress={autoProgress}
           selectedStageFilter={selectedStageFilter}
           onInspectLead={(lead, tab = "overview") => {
             setInspectedLeadId(lead.id);
@@ -619,8 +784,9 @@ export function DashboardClient() {
             await handleSendOutreach(id);
           }}
           onDeleteLead={handleDeleteLead}
-          onRunFollowUpCron={handleRunFollowUpCron}
-          onBulkBuildUnbuilt={handleBulkBuildUnbuilt}
+          onRunFollowUpCron={() => handleRunFollowUpCron(false)}
+          onRunFullAutopilot={handleRunFullAutopilot}
+          onStopAutopilot={handleStopAutopilot}
         />
       </main>
 

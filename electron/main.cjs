@@ -151,6 +151,7 @@ async function startBackendServer() {
       HOSTNAME: "127.0.0.1",
       PORT: String(activePort),
       DATABASE_URL: dbUrl,
+      LEADFORGE_ENV_PATH: path.join(userDataDir, ".env"),
       NEXT_PUBLIC_APP_URL: `http://localhost:${activePort}`,
     },
     stdio: "pipe",

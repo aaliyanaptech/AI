@@ -225,6 +225,15 @@ export function MailAccountsClient() {
     void loadAccounts();
   }, [loadAccounts]);
 
+  // Refresh mailbox list automatically when returning from external browser OAuth login
+  useEffect(() => {
+    const onFocus = () => {
+      void loadAccounts();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadAccounts]);
+
   // Listen for OAuth popup completion messages
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {

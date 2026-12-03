@@ -19,6 +19,7 @@ import {
   Loader2,
   ShieldCheck,
   ArrowRight,
+  X,
 } from "lucide-react";
 import type { IntegrationStatusSummary, SettingsPayload } from "@/lib/types";
 import { Navbar } from "./Navbar";
@@ -71,16 +72,29 @@ function SecretInput({ label, envName, value, placeholder, onChange }: SecretInp
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           autoComplete="off"
-          className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] pl-3.5 pr-10 font-mono text-xs text-white placeholder-zinc-600 transition focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/20"
+          className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] pl-3.5 pr-16 font-mono text-xs text-white placeholder-zinc-600 transition focus:border-[#F97316] focus:outline-none focus:ring-2 focus:ring-[#F97316]/20"
         />
-        <button
-          type="button"
-          onClick={() => setVisible((v) => !v)}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-zinc-500 hover:text-zinc-200"
-          aria-label={`Toggle ${label} visibility`}
-        >
-          {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-        </button>
+        <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+          {value.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onChange("")}
+              className="rounded p-1 text-zinc-500 hover:bg-white/[0.06] hover:text-red-400"
+              title={`Clear ${label}`}
+              aria-label={`Clear ${label}`}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setVisible((v) => !v)}
+            className="rounded p-1 text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
+            aria-label={`Toggle ${label} visibility`}
+          >
+            {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          </button>
+        </div>
       </div>
     </div>
   );

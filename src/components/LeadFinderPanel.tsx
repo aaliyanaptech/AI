@@ -50,7 +50,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
   const [category, setCategory] = useState("Dental Clinic");
   const [city, setCity] = useState("Austin, TX");
   const [count, setCount] = useState(10);
-  const [autoPilot, setAutoPilot] = useState(false);
+  const [autoPilot, setAutoPilot] = useState(true);
   const [showPresetMenu, setShowPresetMenu] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -80,7 +80,13 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
           </p>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2.5 self-start rounded-xl border border-white/[0.08] bg-[#0B0B0F] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-[#F97316]/40 sm:self-auto">
+        <label
+          className={`inline-flex cursor-pointer items-center gap-2.5 self-start rounded-xl border px-3 py-2 text-xs font-medium transition sm:self-auto ${
+            autoPilot
+              ? "border-[#F97316]/50 bg-[#F97316]/12 text-orange-100"
+              : "border-white/[0.08] bg-[#0B0B0F] text-zinc-300 hover:border-[#F97316]/40"
+          }`}
+        >
           <input
             type="checkbox"
             checked={autoPilot}
@@ -88,7 +94,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
             className="h-3.5 w-3.5 rounded border-zinc-600 bg-zinc-900 accent-[#F97316]"
           />
           <Zap className={`h-3.5 w-3.5 ${autoPilot ? "text-[#F97316]" : "text-zinc-500"}`} />
-          <span>Autopilot (Build + Go Live + Email first 3)</span>
+          <span>Full Autopilot (Auto Build &rarr; Go Live &rarr; Send Email for ALL)</span>
         </label>
       </div>
 

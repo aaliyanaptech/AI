@@ -2,6 +2,8 @@ node_modules/
 .next/
 .next-desktop/
 dist-desktop/
+dist-cloud-desktop/
+electron-builder-cloud.json
 out/
 build/
 .env

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError } from "@/lib/ai-builder";
+import { LeadDuplicateAnalyzer } from "@/lib/dedup";
 import { serializeLead } from "@/lib/lead-serializer";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
@@ -26,7 +27,10 @@ export async function POST(req: NextRequest) {
     }
 
     const { category, city, count } = parsed.data;
-    const settings = await getEffectiveSettings();
+    const [settings, dedupAnalyzer] = await Promise.all([
+      getEffectiveSettings(),
+      LeadDuplicateAnalyzer.loadFromDatabase(),
+    ]);
     const createdLeads: LeadDTO[] = [];
 
     emitRealtimeEvent({ type: "stage", stage: 1, label: "Find Leads" });
@@ -36,7 +40,29 @@ export async function POST(req: NextRequest) {
       city,
       count,
       settings,
+      dedup: {
+        checkPreCrawl: (info) => dedupAnalyzer.check(info),
+        checkPostCrawl: (candidate) => dedupAnalyzer.check(candidate),
+        onSkipped: (businessName, reason) => {
+          dedupAnalyzer.skippedCount++;
+          if (dedupAnalyzer.skippedCount <= 8) {
+            emitActivityLog({
+              stage: 1,
+              level: "warning",
+              message: `Duplicate skipped: ${businessName} (${reason})`,
+            });
+          }
+        },
+      },
       onCandidate: async (c) => {
+        // Final safety check & lock-in inside current batch so duplicates are never inserted
+        const finalCheck = dedupAnalyzer.check(c);
+        if (finalCheck.isDuplicate) {
+          dedupAnalyzer.skippedCount++;
+          return;
+        }
+        dedupAnalyzer.remember(c);
+
         emitRealtimeEvent({ type: "stage", stage: 2, label: "Collect Data" });
         const created = await prisma.lead.create({
           data: {
@@ -78,6 +104,25 @@ export async function POST(req: NextRequest) {
     emitRealtimeEvent({ type: "stage", stage: null });
 
     if (createdLeads.length === 0) {
+      if (dedupAnalyzer.skippedCount > 0) {
+        const msg = `All ${dedupAnalyzer.skippedCount} businesses found for "${category}" in ${city} are already in your pipeline or already emailed. 0 duplicates added — try a new city or category!`;
+        emitActivityLog({
+          stage: 1,
+          level: "info",
+          message: msg,
+        });
+        return NextResponse.json({
+          success: true,
+          provider,
+          warning: warning ?? null,
+          count: 0,
+          duplicatesSkipped: dedupAnalyzer.skippedCount,
+          allDuplicates: true,
+          message: msg,
+          leads: [],
+        });
+      }
+
       emitActivityLog({
         stage: 1,
         level: "warning",
@@ -88,6 +133,7 @@ export async function POST(req: NextRequest) {
           error: `No live businesses found for "${category}" in ${city}. Try a broader category/city or configure Google Places / SerpApi in /settings.`,
           provider,
           count: 0,
+          duplicatesSkipped: 0,
           leads: [],
         },
         { status: 404 }
@@ -97,7 +143,7 @@ export async function POST(req: NextRequest) {
     emitActivityLog({
       stage: 2,
       level: "success",
-      message: `Completed live scrape: ${createdLeads.length} real business(es) imported via ${provider}.`,
+      message: `Completed live scrape: ${createdLeads.length} NEW business(es) imported via ${provider}${dedupAnalyzer.skippedCount > 0 ? ` (${dedupAnalyzer.skippedCount} duplicate(s) skipped)` : ""}.`,
     });
 
     return NextResponse.json({
@@ -105,6 +151,7 @@ export async function POST(req: NextRequest) {
       provider,
       warning: warning ?? null,
       count: createdLeads.length,
+      duplicatesSkipped: dedupAnalyzer.skippedCount,
       leads: createdLeads,
     });
   } catch (err) {

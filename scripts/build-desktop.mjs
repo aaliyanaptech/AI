@@ -63,6 +63,11 @@ if (!fs.existsSync(standaloneDir)) {
 copyDir(path.join(distDirPath, "static"), path.join(standaloneDir, distDirName, "static"));
 copyDir(path.join(root, "public"), path.join(standaloneDir, "public"));
 
+// Remove any developer .env accidentally bundled by Next.js standalone so Desktop App uses %APPDATA% DB & .env cleanly
+for (const envName of [".env", ".env.local", ".env.production", ".env.production.local"]) {
+  fs.rmSync(path.join(standaloneDir, envName), { force: true });
+}
+
 const standalonePrismaDir = path.join(standaloneDir, "prisma");
 fs.mkdirSync(standalonePrismaDir, { recursive: true });
 if (fs.existsSync(path.join(root, "prisma", "schema.prisma"))) {

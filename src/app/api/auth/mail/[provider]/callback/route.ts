@@ -106,6 +106,12 @@ export async function GET(
     const profile = await exchangeOAuthCodeForProfile({ provider, code, origin });
     const spec = OAUTH_PROVIDER_SPECS[provider];
 
+    if (provider === "google" && !profile.scope.includes("gmail.send")) {
+      return fail(
+        'Google login succeeded, but "Send email on your behalf" permission was NOT checked! Click "Connect with Google" again and make sure you TICK the "Send email on your behalf" checkbox on Google\'s consent screen.'
+      );
+    }
+
     const saved = await upsertOAuthEmailAccount({
       provider: spec.mailProvider,
       email: profile.email,

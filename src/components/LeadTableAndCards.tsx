@@ -18,8 +18,9 @@ import {
   Clock,
   Loader2,
   Trash2,
-  Wand2,
   AlertCircle,
+  Zap,
+  Square,
 } from "lucide-react";
 import type { EmailStatus, LeadDTO } from "@/lib/types";
 
@@ -30,6 +31,8 @@ interface LeadTableAndCardsProps {
   busyLeadIds: Record<string, string>;
   dueFollowUps: number;
   isRunningCron: boolean;
+  isAutoRunning: boolean;
+  autoProgress: { done: number; total: number; currentName: string } | null;
   selectedStageFilter: number | null;
   onInspectLead: (lead: LeadDTO, initialTab?: "overview" | "website" | "thread") => void;
   onBuildLead: (leadId: string) => Promise<void>;
@@ -37,7 +40,8 @@ interface LeadTableAndCardsProps {
   onSendOutreach: (leadId: string) => Promise<void>;
   onDeleteLead: (leadId: string) => Promise<void>;
   onRunFollowUpCron: () => Promise<void>;
-  onBulkBuildUnbuilt: () => Promise<void>;
+  onRunFullAutopilot: () => Promise<void>;
+  onStopAutopilot: () => void;
 }
 
 function WebsiteStatusBadge({ status }: { status: LeadDTO["websiteStatus"] }) {
@@ -131,6 +135,8 @@ export function LeadTableAndCards({
   busyLeadIds,
   dueFollowUps,
   isRunningCron,
+  isAutoRunning,
+  autoProgress,
   selectedStageFilter,
   onInspectLead,
   onBuildLead,
@@ -138,7 +144,8 @@ export function LeadTableAndCards({
   onSendOutreach,
   onDeleteLead,
   onRunFollowUpCron,
-  onBulkBuildUnbuilt,
+  onRunFullAutopilot,
+  onStopAutopilot,
 }: LeadTableAndCardsProps) {
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [searchQuery, setSearchQuery] = useState("");
@@ -182,7 +189,12 @@ export function LeadTableAndCards({
     return true;
   });
 
-  const unbuiltCount = leads.filter((l) => !l.generatedHtml).length;
+  const pendingAutoCount = leads.filter(
+    (l) =>
+      !l.generatedHtml ||
+      !l.demoUrl ||
+      (l.emailStatus === "NOT_SENT" && Boolean(l.extractedEmail))
+  ).length;
 
   const renderNextActionButton = (lead: LeadDTO) => {
     const busyLabel = busyLeadIds[lead.id];
@@ -264,15 +276,35 @@ export function LeadTableAndCards({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {unbuiltCount > 0 && (
-              <button
-                type="button"
-                onClick={onBulkBuildUnbuilt}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#F97316]/35 bg-[#F97316]/12 px-3 py-2 text-xs font-semibold text-[#FB923C] transition hover:bg-[#F97316]/20"
-              >
-                <Wand2 className="h-3.5 w-3.5" />
-                <span>AI Build Unbuilt ({unbuiltCount})</span>
-              </button>
+            {isAutoRunning ? (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-[#F97316]/50 bg-[#F97316]/15 px-3 py-1.5 text-xs font-semibold text-orange-100">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FB923C]" />
+                <span className="max-w-[230px] truncate">
+                  Autopilot {autoProgress ? `${autoProgress.done}/${autoProgress.total}` : "..."}
+                  {autoProgress?.currentName ? ` · ${autoProgress.currentName}` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={onStopAutopilot}
+                  className="ml-1 inline-flex items-center gap-1 rounded-lg bg-red-500/20 px-2 py-1 text-[11px] font-bold text-red-300 transition hover:bg-red-500/35"
+                >
+                  <Square className="h-2.5 w-2.5 fill-current" />
+                  <span>Stop</span>
+                </button>
+              </div>
+            ) : (
+              pendingAutoCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onRunFullAutopilot}
+                  disabled={isScraping}
+                  title="Automatically run AI Analysis, Build Website, Go Live on Vercel, and Send Outreach Email for all pending leads"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#F97316] to-orange-500 px-3.5 py-2 text-xs font-bold text-white shadow-amber-glow transition hover:brightness-110 disabled:opacity-50"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Run Full Autopilot ({pendingAutoCount} pending)</span>
+                </button>
+              )
             )}
 
             <button

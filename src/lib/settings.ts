@@ -24,9 +24,15 @@ async function ensureExtraAiConfigTable(): Promise<void> {
   extraAiTableEnsured = true;
 }
 
-function pick(dbVal: string | null | undefined, envKey: string, fallback = ""): string {
+function pick(
+  rowExists: boolean,
+  dbVal: string | null | undefined,
+  envKey: string,
+  fallback = ""
+): string {
   const trimmedDb = (dbVal ?? "").trim();
   if (trimmedDb.length > 0) return trimmedDb;
+  if (rowExists) return fallback;
   const envVal = (process.env[envKey] ?? "").trim();
   if (envVal.length > 0) return envVal;
   return fallback;
@@ -48,7 +54,9 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
       .catch(() => []),
   ]);
 
+  const rowExists = Boolean(row);
   const extra = extraRows[0];
+  const extraExists = Boolean(extra);
   const aiProviderRaw = row?.aiProvider ?? "auto";
   const validProviders: EffectiveSettings["aiProvider"][] = [
     "auto",
@@ -65,29 +73,31 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     : "auto";
 
   return {
-    serpApiKey: pick(row?.serpApiKey, "SERPAPI_KEY"),
-    googlePlacesApiKey: pick(row?.googlePlacesApiKey, "GOOGLE_PLACES_API_KEY"),
-    openaiApiKey: pick(row?.openaiApiKey, "OPENAI_API_KEY"),
-    geminiApiKey: pick(row?.geminiApiKey, "GEMINI_API_KEY"),
-    groqApiKey: pick(extra?.groqApiKey, "GROQ_API_KEY"),
-    openRouterApiKey: pick(extra?.openRouterApiKey, "OPENROUTER_API_KEY"),
-    ollamaBaseUrl: pick(extra?.ollamaBaseUrl, "OLLAMA_BASE_URL"),
-    ollamaModel: pick(extra?.ollamaModel, "OLLAMA_MODEL", "llama3.2"),
+    serpApiKey: pick(rowExists, row?.serpApiKey, "SERPAPI_KEY"),
+    googlePlacesApiKey: pick(rowExists, row?.googlePlacesApiKey, "GOOGLE_PLACES_API_KEY"),
+    openaiApiKey: pick(rowExists, row?.openaiApiKey, "OPENAI_API_KEY"),
+    geminiApiKey: pick(rowExists, row?.geminiApiKey, "GEMINI_API_KEY"),
+    groqApiKey: pick(extraExists, extra?.groqApiKey, "GROQ_API_KEY"),
+    openRouterApiKey: pick(extraExists, extra?.openRouterApiKey, "OPENROUTER_API_KEY"),
+    ollamaBaseUrl: pick(extraExists, extra?.ollamaBaseUrl, "OLLAMA_BASE_URL"),
+    ollamaModel: pick(extraExists, extra?.ollamaModel, "OLLAMA_MODEL", "llama3.2"),
     aiProvider,
-    vercelToken: pick(row?.vercelToken, "VERCEL_TOKEN"),
-    vercelProjectId: pick(row?.vercelProjectId, "VERCEL_PROJECT_ID"),
-    smtpHost: pick(row?.smtpHost, "SMTP_HOST"),
+    vercelToken: pick(rowExists, row?.vercelToken, "VERCEL_TOKEN"),
+    vercelProjectId: pick(rowExists, row?.vercelProjectId, "VERCEL_PROJECT_ID"),
+    smtpHost: pick(rowExists, row?.smtpHost, "SMTP_HOST"),
     smtpPort: row?.smtpPort ?? (Number(process.env.SMTP_PORT) || 587),
-    smtpUser: pick(row?.smtpUser, "SMTP_USER"),
-    smtpPass: pick(row?.smtpPass, "SMTP_PASS"),
-    resendApiKey: pick(row?.resendApiKey, "RESEND_API_KEY"),
-    fromEmail: pick(row?.fromEmail, "FROM_EMAIL"),
-    calendarBookingLink: pick(row?.calendarBookingLink, "CALENDAR_BOOKING_LINK"),
-    agencyName: pick(row?.agencyName, "AGENCY_NAME", "LeadForge Digital"),
-    senderSignature: pick(row?.senderSignature, "SENDER_SIGNATURE", "LeadForge Digital").replace(
-      /\\n/g,
-      "\n"
-    ),
+    smtpUser: pick(rowExists, row?.smtpUser, "SMTP_USER"),
+    smtpPass: pick(rowExists, row?.smtpPass, "SMTP_PASS"),
+    resendApiKey: pick(rowExists, row?.resendApiKey, "RESEND_API_KEY"),
+    fromEmail: pick(rowExists, row?.fromEmail, "FROM_EMAIL"),
+    calendarBookingLink: pick(rowExists, row?.calendarBookingLink, "CALENDAR_BOOKING_LINK"),
+    agencyName: pick(rowExists, row?.agencyName, "AGENCY_NAME", "LeadForge Digital"),
+    senderSignature: pick(
+      rowExists,
+      row?.senderSignature,
+      "SENDER_SIGNATURE",
+      "LeadForge Digital"
+    ).replace(/\\n/g, "\n"),
     syncToEnvFile: row?.syncToEnvFile ?? true,
     updatedAt: row?.updatedAt?.toISOString(),
   };
@@ -143,29 +153,59 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
 }> {
   await ensureExtraAiConfigTable();
   const current = await getEffectiveSettings();
+  const clean = (incoming: string | undefined, fallback: string) =>
+    incoming !== undefined ? incoming.trim() : fallback;
+
   const next: SettingsPayload = {
-    serpApiKey: payload.serpApiKey ?? current.serpApiKey,
-    googlePlacesApiKey: payload.googlePlacesApiKey ?? current.googlePlacesApiKey,
-    openaiApiKey: payload.openaiApiKey ?? current.openaiApiKey,
-    geminiApiKey: payload.geminiApiKey ?? current.geminiApiKey,
-    groqApiKey: payload.groqApiKey ?? current.groqApiKey,
-    openRouterApiKey: payload.openRouterApiKey ?? current.openRouterApiKey,
-    ollamaBaseUrl: payload.ollamaBaseUrl ?? current.ollamaBaseUrl,
-    ollamaModel: payload.ollamaModel ?? current.ollamaModel,
+    serpApiKey: clean(payload.serpApiKey, current.serpApiKey),
+    googlePlacesApiKey: clean(payload.googlePlacesApiKey, current.googlePlacesApiKey),
+    openaiApiKey: clean(payload.openaiApiKey, current.openaiApiKey),
+    geminiApiKey: clean(payload.geminiApiKey, current.geminiApiKey),
+    groqApiKey: clean(payload.groqApiKey, current.groqApiKey),
+    openRouterApiKey: clean(payload.openRouterApiKey, current.openRouterApiKey),
+    ollamaBaseUrl: clean(payload.ollamaBaseUrl, current.ollamaBaseUrl),
+    ollamaModel: clean(payload.ollamaModel, current.ollamaModel),
     aiProvider: payload.aiProvider ?? current.aiProvider,
-    vercelToken: payload.vercelToken ?? current.vercelToken,
-    vercelProjectId: payload.vercelProjectId ?? current.vercelProjectId,
-    smtpHost: payload.smtpHost ?? current.smtpHost,
+    vercelToken: clean(payload.vercelToken, current.vercelToken),
+    vercelProjectId: clean(payload.vercelProjectId, current.vercelProjectId),
+    smtpHost: clean(payload.smtpHost, current.smtpHost),
     smtpPort: Number(payload.smtpPort ?? current.smtpPort) || 587,
-    smtpUser: payload.smtpUser ?? current.smtpUser,
-    smtpPass: payload.smtpPass ?? current.smtpPass,
-    resendApiKey: payload.resendApiKey ?? current.resendApiKey,
-    fromEmail: payload.fromEmail ?? current.fromEmail,
-    calendarBookingLink: payload.calendarBookingLink ?? current.calendarBookingLink,
-    agencyName: payload.agencyName ?? current.agencyName,
-    senderSignature: payload.senderSignature ?? current.senderSignature,
+    smtpUser: clean(payload.smtpUser, current.smtpUser),
+    smtpPass: clean(payload.smtpPass, current.smtpPass),
+    resendApiKey: clean(payload.resendApiKey, current.resendApiKey),
+    fromEmail: clean(payload.fromEmail, current.fromEmail),
+    calendarBookingLink: clean(payload.calendarBookingLink, current.calendarBookingLink),
+    agencyName: clean(payload.agencyName, current.agencyName),
+    senderSignature:
+      payload.senderSignature !== undefined ? payload.senderSignature : current.senderSignature,
     syncToEnvFile: payload.syncToEnvFile ?? current.syncToEnvFile,
   };
+
+  // Sync in-memory process.env immediately so cleared or updated keys never resurrect from stale env
+  const liveEnvMap: Record<string, string> = {
+    SERPAPI_KEY: next.serpApiKey,
+    GOOGLE_PLACES_API_KEY: next.googlePlacesApiKey,
+    OPENAI_API_KEY: next.openaiApiKey,
+    GEMINI_API_KEY: next.geminiApiKey,
+    GROQ_API_KEY: next.groqApiKey,
+    OPENROUTER_API_KEY: next.openRouterApiKey,
+    OLLAMA_BASE_URL: next.ollamaBaseUrl,
+    OLLAMA_MODEL: next.ollamaModel,
+    VERCEL_TOKEN: next.vercelToken,
+    VERCEL_PROJECT_ID: next.vercelProjectId,
+    SMTP_HOST: next.smtpHost,
+    SMTP_PORT: String(next.smtpPort),
+    SMTP_USER: next.smtpUser,
+    SMTP_PASS: next.smtpPass,
+    RESEND_API_KEY: next.resendApiKey,
+    FROM_EMAIL: next.fromEmail,
+    CALENDAR_BOOKING_LINK: next.calendarBookingLink,
+    AGENCY_NAME: next.agencyName,
+    SENDER_SIGNATURE: next.senderSignature,
+  };
+  for (const [k, v] of Object.entries(liveEnvMap)) {
+    process.env[k] = v;
+  }
 
   const prismaFields = {
     serpApiKey: next.serpApiKey,
@@ -229,7 +269,7 @@ function escapeEnvVal(val: string): string {
 }
 
 async function syncEnvFile(settings: SettingsPayload): Promise<void> {
-  const envPath = path.join(process.cwd(), ".env");
+  const envPath = process.env.LEADFORGE_ENV_PATH || path.join(process.cwd(), ".env");
   let existing = "";
   try {
     existing = await fs.readFile(envPath, "utf8");

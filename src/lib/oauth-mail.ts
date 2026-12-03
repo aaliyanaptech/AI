@@ -207,7 +207,7 @@ export async function saveOAuthProviderCredentials(params: {
 }
 
 async function upsertEnvPairs(pairs: Record<string, string>): Promise<void> {
-  const envPath = path.join(process.cwd(), ".env");
+  const envPath = process.env.LEADFORGE_ENV_PATH || path.join(process.cwd(), ".env");
   let content = "";
   try {
     content = await fs.readFile(envPath, "utf8");

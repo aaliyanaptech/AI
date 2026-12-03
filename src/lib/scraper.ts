@@ -2,6 +2,21 @@ import type { EffectiveSettings } from "./settings";
 import { emitActivityLog } from "./realtime";
 import { slugifyBusiness, type ReviewSnippet, type WebsiteStatus } from "./types";
 
+export interface DuplicateCheckHooks {
+  checkPreCrawl?: (info: {
+    businessName: string;
+    city: string;
+    existingWebsite?: string | null;
+    extractedEmail?: string | null;
+    phone?: string | null;
+  }) => { isDuplicate: boolean; reason?: string };
+  checkPostCrawl?: (candidate: ScrapedBusinessCandidate) => {
+    isDuplicate: boolean;
+    reason?: string;
+  };
+  onSkipped?: (businessName: string, reason: string) => void;
+}
+
 export interface ScrapedBusinessCandidate {
   slug: string;
   businessName: string;
@@ -207,7 +222,8 @@ async function scrapeViaGooglePlacesLegacy(
   city: string,
   count: number,
   apiKey: string,
-  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>,
+  dedup?: DuplicateCheckHooks
 ): Promise<ScrapedBusinessCandidate[]> {
   const searchUrl = new URL("https://maps.googleapis.com/maps/api/place/textsearch/json");
   searchUrl.searchParams.set("query", `${category} in ${city}`);
@@ -232,11 +248,17 @@ async function scrapeViaGooglePlacesLegacy(
     );
   }
 
-  const items = (searchData.results ?? []).slice(0, count);
+  const items = searchData.results ?? [];
   const results: ScrapedBusinessCandidate[] = [];
 
   for (const item of items) {
+    if (results.length >= count) break;
     if (!item.name) continue;
+    const preNameCheck = dedup?.checkPreCrawl?.({ businessName: item.name, city });
+    if (preNameCheck?.isDuplicate) {
+      dedup?.onSkipped?.(item.name, preNameCheck.reason || "duplicate business");
+      continue;
+    }
     let existingWebsite: string | null = null;
     let phone: string | null = null;
     let reviewsSummary: ReviewSnippet[] = [];
@@ -274,6 +296,16 @@ async function scrapeViaGooglePlacesLegacy(
     }
 
     const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+    const preSiteCheck = dedup?.checkPreCrawl?.({
+      businessName: item.name,
+      city,
+      existingWebsite,
+      phone,
+    });
+    if (preSiteCheck?.isDuplicate) {
+      dedup?.onSkipped?.(item.name, preSiteCheck.reason || "duplicate website/phone");
+      continue;
+    }
     if (existingWebsite) {
       emitActivityLog({
         stage: 2,
@@ -303,6 +335,12 @@ async function scrapeViaGooglePlacesLegacy(
       sourceProvider: "google_places",
     };
 
+    const postCheck = dedup?.checkPostCrawl?.(candidate);
+    if (postCheck?.isDuplicate) {
+      dedup?.onSkipped?.(item.name, postCheck.reason || "duplicate email");
+      continue;
+    }
+
     results.push(candidate);
     if (onCandidate) await onCandidate(candidate);
   }
@@ -315,7 +353,8 @@ async function scrapeViaGooglePlaces(
   city: string,
   count: number,
   apiKey: string,
-  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>,
+  dedup?: DuplicateCheckHooks
 ): Promise<ScrapedBusinessCandidate[]> {
   const trimmedKey = apiKey.trim();
   if (!trimmedKey.startsWith("AIza")) {
@@ -340,7 +379,7 @@ async function scrapeViaGooglePlaces(
     },
     body: JSON.stringify({
       textQuery: `${category} in ${city}`,
-      maxResultCount: Math.min(Math.max(count, 1), 20),
+      maxResultCount: 20,
     }),
     signal: AbortSignal.timeout(15000),
   });
@@ -355,7 +394,14 @@ async function scrapeViaGooglePlaces(
         message: `Places API (New) returned HTTP ${response.status}; trying Google Maps Legacy Places API...`,
       });
       try {
-        return await scrapeViaGooglePlacesLegacy(category, city, count, trimmedKey, onCandidate);
+        return await scrapeViaGooglePlacesLegacy(
+          category,
+          city,
+          count,
+          trimmedKey,
+          onCandidate,
+          dedup
+        );
       } catch (legacyErr) {
         const legacyMsg = legacyErr instanceof Error ? legacyErr.message : "";
         throw new Error(
@@ -382,14 +428,27 @@ async function scrapeViaGooglePlaces(
   }
 
   const data = (await response.json()) as { places?: GooglePlaceItem[] };
-  const places = (data.places ?? []).slice(0, count);
+  const places = data.places ?? [];
   const results: ScrapedBusinessCandidate[] = [];
 
   for (const p of places) {
+    if (results.length >= count) break;
     const name = p.displayName?.text?.trim();
     if (!name) continue;
 
     const existingWebsite = p.websiteUri?.trim() || null;
+    const phone = p.nationalPhoneNumber ?? null;
+    const preCheck = dedup?.checkPreCrawl?.({
+      businessName: name,
+      city,
+      existingWebsite,
+      phone,
+    });
+    if (preCheck?.isDuplicate) {
+      dedup?.onSkipped?.(name, preCheck.reason || "duplicate business");
+      continue;
+    }
+
     const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
 
     if (existingWebsite) {
@@ -417,7 +476,7 @@ async function scrapeViaGooglePlaces(
       category,
       city,
       address: p.formattedAddress ?? null,
-      phone: p.nationalPhoneNumber ?? null,
+      phone,
       rating: typeof p.rating === "number" ? Number(p.rating.toFixed(1)) : 0,
       reviewCount: p.userRatingCount ?? 0,
       reviewsSummary,
@@ -431,6 +490,12 @@ async function scrapeViaGooglePlaces(
       sourceProvider: "google_places",
     };
 
+    const postCheck = dedup?.checkPostCrawl?.(candidate);
+    if (postCheck?.isDuplicate) {
+      dedup?.onSkipped?.(name, postCheck.reason || "duplicate email");
+      continue;
+    }
+
     results.push(candidate);
     if (onCandidate) await onCandidate(candidate);
   }
@@ -443,7 +508,8 @@ async function scrapeViaSerpApi(
   city: string,
   count: number,
   apiKey: string,
-  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>,
+  dedup?: DuplicateCheckHooks
 ): Promise<ScrapedBusinessCandidate[]> {
   emitActivityLog({
     stage: 1,
@@ -481,14 +547,26 @@ async function scrapeViaSerpApi(
     throw new Error(`SerpApi error: ${data.error}`);
   }
 
-  const items = (data.local_results ?? []).slice(0, count);
+  const items = data.local_results ?? [];
   const results: ScrapedBusinessCandidate[] = [];
 
   for (const item of items) {
+    if (results.length >= count) break;
     const name = item.title?.trim();
     if (!name) continue;
 
     const existingWebsite = item.website?.trim() || null;
+    const preCheck = dedup?.checkPreCrawl?.({
+      businessName: name,
+      city,
+      existingWebsite,
+      phone: item.phone ?? null,
+    });
+    if (preCheck?.isDuplicate) {
+      dedup?.onSkipped?.(name, preCheck.reason || "duplicate business");
+      continue;
+    }
+
     const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
 
     if (existingWebsite) {
@@ -520,6 +598,12 @@ async function scrapeViaSerpApi(
       websiteStatus,
       sourceProvider: "serpapi",
     };
+
+    const postCheck = dedup?.checkPostCrawl?.(candidate);
+    if (postCheck?.isDuplicate) {
+      dedup?.onSkipped?.(name, postCheck.reason || "duplicate email");
+      continue;
+    }
 
     results.push(candidate);
     if (onCandidate) await onCandidate(candidate);
@@ -639,13 +723,17 @@ async function scrapeViaOpenStreetMap(
   category: string,
   city: string,
   count: number,
-  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>,
+  dedup?: DuplicateCheckHooks
 ): Promise<ScrapedBusinessCandidate[]> {
   emitActivityLog({
     stage: 1,
     level: "info",
     message: `Querying OpenStreetMap live directory for "${category}" in ${city}...`,
   });
+
+  // Fetch a deeper pool so skipping already-known/emailed duplicates still yields fresh leads
+  const poolTarget = Math.min(Math.max(count * 5, 50), 120);
 
   const combined: Array<{
     name: string;
@@ -657,14 +745,14 @@ async function scrapeViaOpenStreetMap(
   // 1. Direct Nominatim search across category & synonym terms
   const searchTerms = buildOsmSearchTerms(category);
   for (const term of searchTerms) {
-    if (combined.length >= count) break;
+    if (combined.length >= poolTarget) break;
     try {
       const url = new URL("https://nominatim.openstreetmap.org/search");
       url.searchParams.set("q", `${term} ${city}`);
       url.searchParams.set("format", "jsonv2");
       url.searchParams.set("addressdetails", "1");
       url.searchParams.set("extratags", "1");
-      url.searchParams.set("limit", String(Math.min(Math.max(count * 2, 15), 40)));
+      url.searchParams.set("limit", "40");
 
       const response = await fetch(url.toString(), {
         headers: {
@@ -691,7 +779,7 @@ async function scrapeViaOpenStreetMap(
             address: item.display_name ?? null,
             tags: item.extratags ?? {},
           });
-          if (combined.length >= count) break;
+          if (combined.length >= poolTarget) break;
         }
       }
     } catch {
@@ -699,16 +787,16 @@ async function scrapeViaOpenStreetMap(
     }
   }
 
-  // 2. If Nominatim returned fewer than requested, query Overpass live POI database
-  if (combined.length < count) {
+  // 2. Always query Overpass live POI database if pool is smaller than poolTarget
+  if (combined.length < poolTarget) {
     try {
-      const extra = await queryOverpassPois(category, city, count - combined.length + 4);
+      const extra = await queryOverpassPois(category, city, poolTarget - combined.length + 10);
       for (const item of extra) {
         const key = item.name.toLowerCase();
         if (seenNames.has(key)) continue;
         seenNames.add(key);
         combined.push(item);
-        if (combined.length >= count) break;
+        if (combined.length >= poolTarget) break;
       }
     } catch {
       // Non-fatal
@@ -717,7 +805,8 @@ async function scrapeViaOpenStreetMap(
 
   const results: ScrapedBusinessCandidate[] = [];
 
-  for (const item of combined.slice(0, count)) {
+  for (const item of combined) {
+    if (results.length >= count) break;
     const tags = item.tags;
     const rawSite = (tags.website || tags["contact:website"] || tags.url || "").trim();
     const existingWebsite = rawSite
@@ -730,6 +819,18 @@ async function scrapeViaOpenStreetMap(
     const tagEmail = cleanEmailCandidates(
       [tags.email, tags["contact:email"]].filter((v): v is string => Boolean(v))
     );
+
+    const preCheck = dedup?.checkPreCrawl?.({
+      businessName: item.name,
+      city,
+      existingWebsite,
+      extractedEmail: tagEmail,
+      phone,
+    });
+    if (preCheck?.isDuplicate) {
+      dedup?.onSkipped?.(item.name, preCheck.reason || "already in pipeline");
+      continue;
+    }
 
     if (existingWebsite) {
       emitActivityLog({
@@ -767,6 +868,12 @@ async function scrapeViaOpenStreetMap(
       sourceProvider: "openstreetmap",
     };
 
+    const postCheck = dedup?.checkPostCrawl?.(candidate);
+    if (postCheck?.isDuplicate) {
+      dedup?.onSkipped?.(item.name, postCheck.reason || "duplicate email");
+      continue;
+    }
+
     results.push(candidate);
     if (onCandidate) await onCandidate(candidate);
   }
@@ -780,12 +887,13 @@ export async function scrapeLeadsRealtime(params: {
   count: number;
   settings: EffectiveSettings;
   onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>;
+  dedup?: DuplicateCheckHooks;
 }): Promise<{
   candidates: ScrapedBusinessCandidate[];
   provider: "google_places" | "serpapi" | "openstreetmap";
   warning?: string;
 }> {
-  const { category, city, count, settings, onCandidate } = params;
+  const { category, city, count, settings, onCandidate, dedup } = params;
   let warning: string | undefined;
 
   if (settings.googlePlacesApiKey) {
@@ -795,7 +903,8 @@ export async function scrapeLeadsRealtime(params: {
         city,
         count,
         settings.googlePlacesApiKey,
-        onCandidate
+        onCandidate,
+        dedup
       );
       return { candidates, provider: "google_places" };
     } catch (err) {
@@ -815,7 +924,8 @@ export async function scrapeLeadsRealtime(params: {
         city,
         count,
         settings.serpApiKey,
-        onCandidate
+        onCandidate,
+        dedup
       );
       return { candidates, provider: "serpapi", warning };
     } catch (err) {
@@ -829,6 +939,6 @@ export async function scrapeLeadsRealtime(params: {
     }
   }
 
-  const candidates = await scrapeViaOpenStreetMap(category, city, count, onCandidate);
+  const candidates = await scrapeViaOpenStreetMap(category, city, count, onCandidate, dedup);
   return { candidates, provider: "openstreetmap", warning };
 }

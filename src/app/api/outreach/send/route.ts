@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateColdOutreachEmail } from "@/lib/ai-builder";
+import { hasEmailAlreadyBeenSent, recordContactedEmail } from "@/lib/dedup";
 import { sendTransactionalEmail } from "@/lib/email-sender";
 import { serializeLead } from "@/lib/lead-serializer";
 import { prisma } from "@/lib/prisma";
@@ -55,6 +56,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const alreadySent = await hasEmailAlreadyBeenSent(recipient);
+    if (alreadySent) {
+      emitActivityLog({
+        stage: 6,
+        level: "warning",
+        leadId: lead.id,
+        message: `Blocked duplicate outreach to ${recipient} (already emailed previously).`,
+      });
+      return NextResponse.json(
+        {
+          error: `Duplicate email blocked: ${recipient} has already been emailed previously.`,
+        },
+        { status: 409 }
+      );
+    }
+
     const settings = await getEffectiveSettings();
     emitRealtimeEvent({ type: "stage", stage: 6, label: "Outreach Email" });
     emitActivityLog({
@@ -97,6 +114,13 @@ export async function POST(req: NextRequest) {
       text: draft.body,
       settings,
     });
+
+    await recordContactedEmail({
+      email: recipient,
+      businessName: lead.businessName,
+      city: lead.city,
+      website: lead.existingWebsite,
+    }).catch(() => {});
 
     const followUpDueAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
