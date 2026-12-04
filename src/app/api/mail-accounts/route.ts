@@ -40,6 +40,7 @@ const accountSchema = z.object({
   sigCompany: z.string().optional().default(""),
   sigPhone: z.string().optional().default(""),
   sigWebsite: z.string().optional().default(""),
+  sigLinkedin: z.string().optional().default(""),
   sigCustomNote: z.string().optional().default(""),
   sigIncludeHtml: z.boolean().optional().default(true),
   isDefault: z.boolean().optional().default(false),

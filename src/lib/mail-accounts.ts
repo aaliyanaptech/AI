@@ -29,6 +29,7 @@ export interface EmailAccountRecord {
   sigCompany: string;
   sigPhone: string;
   sigWebsite: string;
+  sigLinkedin: string;
   sigCustomNote: string;
   sigIncludeHtml: boolean;
   isDefault: boolean;
@@ -58,6 +59,7 @@ export interface UpsertEmailAccountInput {
   sigCompany?: string;
   sigPhone?: string;
   sigWebsite?: string;
+  sigLinkedin?: string;
   sigCustomNote?: string;
   sigIncludeHtml?: boolean;
   isDefault?: boolean;
@@ -86,6 +88,7 @@ interface RawRow {
   sigCompany: string | null;
   sigPhone: string | null;
   sigWebsite: string | null;
+  sigLinkedin?: string | null;
   sigCustomNote: string | null;
   sigIncludeHtml: number | boolean;
   isDefault: number | boolean;
@@ -124,6 +127,7 @@ export async function ensureEmailAccountTable(): Promise<void> {
       "sigCompany" TEXT NOT NULL DEFAULT '',
       "sigPhone" TEXT NOT NULL DEFAULT '',
       "sigWebsite" TEXT NOT NULL DEFAULT '',
+      "sigLinkedin" TEXT NOT NULL DEFAULT '',
       "sigCustomNote" TEXT NOT NULL DEFAULT '',
       "sigIncludeHtml" BOOLEAN NOT NULL DEFAULT true,
       "isDefault" BOOLEAN NOT NULL DEFAULT false,
@@ -146,6 +150,7 @@ export async function ensureEmailAccountTable(): Promise<void> {
     ["oauthRefreshToken", `ALTER TABLE "EmailAccount" ADD COLUMN "oauthRefreshToken" TEXT`],
     ["oauthTokenExpiresAt", `ALTER TABLE "EmailAccount" ADD COLUMN "oauthTokenExpiresAt" DATETIME`],
     ["oauthScope", `ALTER TABLE "EmailAccount" ADD COLUMN "oauthScope" TEXT`],
+    ["sigLinkedin", `ALTER TABLE "EmailAccount" ADD COLUMN "sigLinkedin" TEXT NOT NULL DEFAULT ''`],
   ];
   for (const [col, sql] of migrations) {
     if (!colNames.has(col)) {
@@ -198,6 +203,7 @@ function mapRow(r: RawRow): EmailAccountRecord {
     sigCompany: r.sigCompany ?? "",
     sigPhone: r.sigPhone ?? "",
     sigWebsite: r.sigWebsite ?? "",
+    sigLinkedin: r.sigLinkedin ?? "",
     sigCustomNote: r.sigCustomNote ?? "",
     sigIncludeHtml: toBool(r.sigIncludeHtml),
     isDefault: toBool(r.isDefault),
@@ -216,6 +222,7 @@ export function extractSignatureConfig(account: EmailAccountRecord): SignatureCo
     company: account.sigCompany,
     phone: account.sigPhone,
     website: account.sigWebsite,
+    linkedin: account.sigLinkedin,
     customNote: account.sigCustomNote,
     includeHtml: account.sigIncludeHtml,
   };
@@ -316,7 +323,7 @@ export async function upsertEmailAccount(
         "label" = ?, "provider" = ?, "authType" = ?, "displayName" = ?, "email" = ?, "replyTo" = ?,
         "smtpHost" = ?, "smtpPort" = ?, "smtpSecure" = ?, "smtpUser" = ?, "smtpPass" = ?,
         "resendApiKey" = ?, "sigFullName" = ?, "sigTitle" = ?, "sigCompany" = ?,
-        "sigPhone" = ?, "sigWebsite" = ?, "sigCustomNote" = ?, "sigIncludeHtml" = ?,
+        "sigPhone" = ?, "sigWebsite" = ?, "sigLinkedin" = ?, "sigCustomNote" = ?, "sigIncludeHtml" = ?,
         "isDefault" = ?, "updatedAt" = ?
       WHERE "id" = ?`,
       input.label.trim(),
@@ -336,6 +343,7 @@ export async function upsertEmailAccount(
       input.sigCompany?.trim() ?? "",
       input.sigPhone?.trim() ?? "",
       input.sigWebsite?.trim() ?? "",
+      input.sigLinkedin?.trim() ?? "",
       input.sigCustomNote?.trim() ?? "",
       input.sigIncludeHtml === false ? 0 : 1,
       shouldBeDefault ? 1 : 0,
@@ -355,9 +363,9 @@ export async function upsertEmailAccount(
     `INSERT INTO "EmailAccount" (
       "id", "label", "provider", "authType", "displayName", "email", "replyTo",
       "smtpHost", "smtpPort", "smtpSecure", "smtpUser", "smtpPass", "resendApiKey",
-      "sigFullName", "sigTitle", "sigCompany", "sigPhone", "sigWebsite", "sigCustomNote",
+      "sigFullName", "sigTitle", "sigCompany", "sigPhone", "sigWebsite", "sigLinkedin", "sigCustomNote",
       "sigIncludeHtml", "isDefault", "isVerified", "createdAt", "updatedAt"
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     input.label.trim(),
     input.provider,
@@ -376,6 +384,7 @@ export async function upsertEmailAccount(
     input.sigCompany?.trim() ?? "",
     input.sigPhone?.trim() ?? "",
     input.sigWebsite?.trim() ?? "",
+    input.sigLinkedin?.trim() ?? "",
     input.sigCustomNote?.trim() ?? "",
     input.sigIncludeHtml === false ? 0 : 1,
     shouldBeDefault ? 1 : 0,

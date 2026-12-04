@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS: SettingsPayload = {
   ollamaBaseUrl: "",
   ollamaModel: "llama3.2",
   aiProvider: "auto",
+  outreachStyle: "permission_first",
   vercelToken: "",
   vercelProjectId: "",
   smtpHost: "",
@@ -520,6 +521,29 @@ export function SettingsClient() {
                   <span>Open Mailboxes &amp; Signature Studio</span>
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
+              </div>
+
+              <div className="mb-4 rounded-xl border border-[#10B981]/25 bg-[#0B0B0F] p-3.5">
+                <label className="mb-1.5 block text-xs font-bold text-emerald-200">
+                  High-Reply Cold Outreach Strategy (Email #1)
+                </label>
+                <select
+                  value={form.outreachStyle}
+                  onChange={(e) =>
+                    updateField(
+                      "outreachStyle",
+                      e.target.value as SettingsPayload["outreachStyle"]
+                    )
+                  }
+                  className="h-10 w-full rounded-xl border border-white/[0.1] bg-[#14141B] px-3 text-xs text-white focus:border-[#10B981] focus:outline-none"
+                >
+                  <option value="permission_first">
+                    Permission-First — Zero Links in Email #1 (Highest Primary Inbox &amp; 3x Reply Rate · Demo Link Sent on Reply or 24h Follow-Up)
+                  </option>
+                  <option value="direct_demo">
+                    Direct Live Demo — Include Tracked Vercel Preview Link Immediately in Email #1 (65–95 words · Non-Spammy Human Copy)
+                  </option>
+                </select>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">

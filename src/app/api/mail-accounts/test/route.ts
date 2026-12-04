@@ -33,6 +33,7 @@ const testSchema = z.object({
   sigCompany: z.string().optional(),
   sigPhone: z.string().optional(),
   sigWebsite: z.string().optional(),
+  sigLinkedin: z.string().optional(),
   sigCustomNote: z.string().optional(),
   sigIncludeHtml: z.boolean().optional(),
 });
@@ -65,13 +66,17 @@ export async function POST(req: NextRequest) {
       smtpPass: (d.smtpPass && d.smtpPass.trim()) || stored?.smtpPass || "",
       resendApiKey: (d.resendApiKey && d.resendApiKey.trim()) || stored?.resendApiKey || "",
       signature:
-        d.sigFullName !== undefined || d.sigCompany !== undefined || d.sigCustomNote !== undefined
+        d.sigFullName !== undefined ||
+        d.sigCompany !== undefined ||
+        d.sigLinkedin !== undefined ||
+        d.sigCustomNote !== undefined
           ? {
               fullName: d.sigFullName ?? "",
               title: d.sigTitle ?? "",
               company: d.sigCompany ?? "",
               phone: d.sigPhone ?? "",
               website: d.sigWebsite ?? "",
+              linkedin: d.sigLinkedin ?? "",
               customNote: d.sigCustomNote ?? "",
               includeHtml: d.sigIncludeHtml ?? true,
             }

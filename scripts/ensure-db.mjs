@@ -155,6 +155,7 @@ async function main() {
       ["oauthRefreshToken", "TEXT"],
       ["oauthTokenExpiresAt", "DATETIME"],
       ["oauthScope", "TEXT"],
+      ["sigLinkedin", "TEXT NOT NULL DEFAULT ''"],
     ]);
 
     await prisma.$executeRawUnsafe(`
@@ -179,6 +180,7 @@ async function main() {
     `);
     await ensureColumns(prisma, "ExtraAiConfig", [
       ["serperApiKey", "TEXT NOT NULL DEFAULT ''"],
+      ["outreachStyle", "TEXT NOT NULL DEFAULT 'permission_first'"],
     ]);
 
     await prisma.$executeRawUnsafe(`

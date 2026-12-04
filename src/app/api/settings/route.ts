@@ -21,6 +21,7 @@ const settingsSchema = z.object({
   ollamaBaseUrl: z.string().optional(),
   ollamaModel: z.string().optional(),
   aiProvider: z.enum(["auto", "groq", "gemini", "openrouter", "ollama", "openai"]).optional(),
+  outreachStyle: z.enum(["permission_first", "direct_demo"]).optional(),
   vercelToken: z.string().optional(),
   vercelProjectId: z.string().optional(),
   smtpHost: z.string().optional(),

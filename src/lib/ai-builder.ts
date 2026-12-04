@@ -448,6 +448,7 @@ export async function generateColdOutreachEmail(params: {
 }): Promise<{ subject: string; body: string }> {
   const { lead, demoUrl, audit, settings } = params;
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
+  const isPermissionFirst = settings.outreachStyle !== "direct_demo";
   const recipient = resolveOutreachRecipient({
     storedContactName: lead.contactName,
     businessName: lead.businessName,
@@ -458,23 +459,36 @@ export async function generateColdOutreachEmail(params: {
     scrapedMetaDescription: lead.scrapedMetaDescription,
   });
 
+  const styleInstructions = isPermissionFirst
+    ? `STRATEGY: PERMISSION-FIRST (HIGHEST PRIMARY INBOX & REPLY RATE):
+- Write an ultra-short, warm, human email of ONLY 38-55 words total (excluding signature).
+- DO NOT include ANY URLs, links, http://, https://, or domain links in the body (zero links keeps the email in Primary Inbox instead of Promotions/Spam).
+- Mention one specific observation about ${lead.businessName} (${isRedesign ? "their current website conversion/mobile experience" : "helping local searchers find & book them online"}) and tell them you already mocked up a custom live homepage preview for them.
+- End with a soft, zero-pressure question like: "Mind if I send the preview link over to take a quick look?"`
+    : `STRATEGY: DIRECT LIVE DEMO PREVIEW:
+- Write a super crisp, human email of 65-95 words total (excluding signature).
+- Mention one specific observation about ${lead.businessName} and share the custom live demo link directly: ${demoUrl}
+- End with a soft question asking if they'd like a quick 10-minute walkthrough (or ${settings.calendarBookingLink || "to reply if they'd like tweaks"}).`;
+
   const llm = await runLiveTextGeneration({
     systemInstruction:
-      'You are an elite B2B outbound copywriter for a web design agency. Write concise, human-sounding cold emails (under 140 words) with zero fluff. NEVER use square brackets, curly braces, or placeholders like [Name], [Last Name], [First Name], or [Clinic]. Always use the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
-    prompt: `Write a personalized cold outreach email to ${lead.businessName} (${lead.category} in ${lead.city}).
-EXACT Opening Greeting Line (MUST start the email body with this exact line — DO NOT change it or insert [Last Name] or any placeholders):
+      'You are an elite B2B outbound copywriter who maximizes cold email reply rates. Rules: (1) Subject line MUST be boring, natural, lowercase-friendly, 3-6 words (e.g. "quick question about Acme Dental" or "Acme Dental homepage idea") — NEVER use ALL CAPS, emojis, exclamation marks, or spam words like FREE, OFFER, GUARANTEED, 100%, CLICK HERE. (2) NEVER use square brackets, curly braces, or placeholders like [Name], [Last Name], [First Name], or [Clinic]. (3) Start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
+    prompt: `Write a high-reply cold outreach email to ${lead.businessName} (${lead.category} in ${lead.city}).
+EXACT Opening Greeting Line (MUST start the email body with this exact line — DO NOT change it):
 ${recipient.greetingLine}
+
+${styleInstructions}
 
 Recipient Context: ${recipient.usedRealName ? `Verified contact person name: ${recipient.contactName}` : `No individual contact name found — address them naturally as the ${lead.businessName} team.`}
 Website Situation: ${isRedesign ? `Has an existing website (${lead.existingWebsite}) that can be modernized` : "Currently has no website"}.
 Rating Info: ${lead.rating > 0 ? `${lead.rating} stars across ${lead.reviewCount} reviews` : "Local business listing"}.
 Audit Highlight: ${audit?.headlineRecommendation ?? "Custom responsive website preview ready"}.
-Live Custom Demo Built For Them: ${demoUrl}
-Discovery Call Link: ${settings.calendarBookingLink || "Ask them to reply to schedule a 15-minute call"}
-Sender Signature:
-${settings.senderSignature}
+Sender Signature (keep minimal, signature card is appended automatically):
+${settings.agencyName}
 
-STRICT RULE: Never output brackets like [Last Name], [First Name], [Name], or {name} anywhere in subject or body.
+STRICT RULES:
+- Never output brackets like [Last Name], [First Name], [Name], or {name}.
+- No exclamation marks in subject, no emojis, no spam words.
 Return strict JSON with keys "subject" and "body".`,
     settings,
     jsonMode: true,
@@ -484,9 +498,21 @@ Return strict JSON with keys "subject" and "body".`,
   if (!parsed.subject || !parsed.body) {
     throw new Error("AI model returned incomplete cold email draft.");
   }
+
+  let bodyText = parsed.body;
+  if (isPermissionFirst) {
+    // Enforce zero URLs in Email #1 body so Primary Inbox deliverability stays maximal
+    bodyText = bodyText.replace(/https?:\/\/\S+/gi, "").replace(/[ \t]{2,}/g, " ");
+  }
+
+  const cleanSubject = parsed.subject
+    .replace(/[!🚀🔥✨💥🎉]+/g, "")
+    .replace(/\bFREE\b/g, "quick")
+    .trim();
+
   return sanitizeOutreachDraft({
-    subject: parsed.subject,
-    body: parsed.body,
+    subject: cleanSubject || `quick question about ${lead.businessName}`,
+    body: bodyText,
     recipient,
     businessName: lead.businessName,
     city: lead.city,
@@ -512,15 +538,15 @@ export async function generateFollowUpEmail(params: {
 
   const llm = await runLiveTextGeneration({
     systemInstruction:
-      'You write polite, ultra-concise 24-hour follow-up emails (under 85 words). Never be pushy. NEVER use placeholders like [Name] or [Last Name]. Always start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
-    prompt: `Write a friendly 24-hour follow-up email bumping the live custom demo website we built for ${lead.businessName} (${lead.category} in ${lead.city}).
+      'You write polite, ultra-short 24-hour follow-up bump emails (35-60 words max). Never be pushy, no spam words, no exclamation marks in subject, NEVER use placeholders like [Name] or [Last Name]. Always start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
+    prompt: `Write a friendly, low-pressure 24-hour follow-up bump for ${lead.businessName} (${lead.category} in ${lead.city}).
 EXACT Opening Greeting Line (MUST start the body with this exact line):
 ${recipient.greetingLine}
 
+Goal: Briefly bump yesterday's note and share the live custom demo preview link directly so they can take a quick 10-second peek whenever convenient:
 Demo URL: ${demoUrl}
-Booking Link: ${settings.calendarBookingLink || "Invite them to reply with a preferred time"}
-Signature:
-${settings.senderSignature}
+Soft CTA: Ask if they'd like any tweaks or a quick 10-min chat (${settings.calendarBookingLink || "just reply to this email"}).
+Subject style: natural & short (e.g., "Re: quick question about ${lead.businessName}" or "${lead.businessName} preview link").
 Return strict JSON { "subject": string, "body": string }.`,
     settings,
     jsonMode: true,
@@ -531,7 +557,7 @@ Return strict JSON { "subject": string, "body": string }.`,
     throw new Error("AI model returned incomplete follow-up email draft.");
   }
   return sanitizeOutreachDraft({
-    subject: parsed.subject,
+    subject: parsed.subject.replace(/[!🚀🔥✨]+/g, "").trim(),
     body: parsed.body,
     recipient,
     businessName: lead.businessName,

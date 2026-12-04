@@ -55,6 +55,7 @@ interface ClientMailAccount {
   sigCompany: string;
   sigPhone: string;
   sigWebsite: string;
+  sigLinkedin?: string;
   sigCustomNote: string;
   sigIncludeHtml: boolean;
   isDefault: boolean;
@@ -93,6 +94,7 @@ interface MailboxFormState {
   sigCompany: string;
   sigPhone: string;
   sigWebsite: string;
+  sigLinkedin: string;
   sigCustomNote: string;
   sigIncludeHtml: boolean;
   isDefault: boolean;
@@ -119,6 +121,7 @@ function makeBlankForm(provider: MailProviderId = "hostinger"): MailboxFormState
     sigCompany: "",
     sigPhone: "",
     sigWebsite: "",
+    sigLinkedin: "",
     sigCustomNote: "",
     sigIncludeHtml: true,
     isDefault: true,
@@ -438,6 +441,7 @@ export function MailAccountsClient() {
       sigCompany: acc.sigCompany,
       sigPhone: acc.sigPhone,
       sigWebsite: acc.sigWebsite,
+      sigLinkedin: acc.sigLinkedin ?? "",
       sigCustomNote: acc.sigCustomNote,
       sigIncludeHtml: acc.sigIncludeHtml,
       isDefault: acc.isDefault,
@@ -507,6 +511,7 @@ export function MailAccountsClient() {
           sigCompany: form.sigCompany || agencyName,
           sigPhone: form.sigPhone,
           sigWebsite: form.sigWebsite,
+          sigLinkedin: form.sigLinkedin,
           sigCustomNote: form.sigCustomNote,
           sigIncludeHtml: form.sigIncludeHtml,
           isDefault: form.isDefault,
@@ -594,6 +599,7 @@ export function MailAccountsClient() {
             sigCompany: form.sigCompany,
             sigPhone: form.sigPhone,
             sigWebsite: form.sigWebsite,
+            sigLinkedin: form.sigLinkedin,
             sigCustomNote: form.sigCustomNote,
             sigIncludeHtml: form.sigIncludeHtml,
           };
@@ -679,9 +685,27 @@ export function MailAccountsClient() {
     company: form.sigCompany,
     phone: form.sigPhone,
     website: form.sigWebsite,
+    linkedin: form.sigLinkedin,
     customNote: form.sigCustomNote,
     includeHtml: form.sigIncludeHtml,
   });
+
+  useEffect(() => {
+    if (activeTab === "signature" && !form.id && accounts.length > 0) {
+      const target = accounts.find((a) => a.isDefault) ?? accounts[0];
+      loadAccountIntoForm(target, "signature");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, accounts]);
+
+  const openSignatureTab = () => {
+    if (!form.id && accounts.length > 0) {
+      const target = accounts.find((a) => a.isDefault) ?? accounts[0];
+      loadAccountIntoForm(target, "signature");
+      return;
+    }
+    setActiveTab("signature");
+  };
 
   return (
     <div className="obsidian-grid min-h-screen bg-[#0B0B0F]">
@@ -741,7 +765,7 @@ export function MailAccountsClient() {
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab("signature")}
+                onClick={openSignatureTab}
                 className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
                   activeTab === "signature"
                     ? "bg-white/[0.1] text-white"
@@ -1051,6 +1075,29 @@ export function MailAccountsClient() {
             /* SIGNATURE & TEST EMAIL TAB */
             <form onSubmit={handleSave} className="grid gap-6 lg:grid-cols-12">
               <div className="space-y-3.5 lg:col-span-6">
+                {accounts.length > 0 && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-zinc-300">
+                      Mailbox for This Signature
+                    </label>
+                    <select
+                      value={form.id ?? ""}
+                      onChange={(e) => {
+                        const chosen = accounts.find((a) => a.id === e.target.value);
+                        if (chosen) loadAccountIntoForm(chosen, "signature");
+                      }}
+                      className="h-9 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
+                    >
+                      {accounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.email} ({acc.provider.toUpperCase()}
+                          {acc.isDefault ? " · Active" : ""})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-zinc-300">
@@ -1100,7 +1147,7 @@ export function MailAccountsClient() {
                       className="h-9 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
                     />
                   </div>
-                  <div className="sm:col-span-2">
+                  <div>
                     <label className="mb-1 block text-[11px] font-semibold text-zinc-300">
                       Website / Portfolio URL
                     </label>
@@ -1108,8 +1155,20 @@ export function MailAccountsClient() {
                       type="text"
                       value={form.sigWebsite}
                       onChange={(e) => setForm((f) => ({ ...f, sigWebsite: e.target.value }))}
-                      placeholder="https://smartsoftlabs.com"
+                      placeholder="https://smartsoftlabs.org"
                       className="h-9 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-zinc-300">
+                      LinkedIn Profile URL
+                    </label>
+                    <input
+                      type="text"
+                      value={form.sigLinkedin}
+                      onChange={(e) => setForm((f) => ({ ...f, sigLinkedin: e.target.value }))}
+                      placeholder="https://linkedin.com/in/yourprofile"
+                      className="h-9 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 font-mono text-xs text-white focus:border-[#0A66C2] focus:outline-none"
                     />
                   </div>
                   <div className="sm:col-span-2">
@@ -1172,14 +1231,25 @@ export function MailAccountsClient() {
                             {[form.sigTitle, form.sigCompany].filter(Boolean).join(" · ")}
                           </p>
                         )}
-                        {(form.sigPhone || form.sigWebsite) && (
-                          <p className="mt-1 text-[11px] font-semibold text-[#EA580C]">
-                            {[
-                              form.sigPhone,
-                              form.sigWebsite.replace(/^https?:\/\//i, "").replace(/\/$/, ""),
-                            ]
-                              .filter(Boolean)
-                              .join("  ·  ")}
+                        {(form.sigPhone || form.sigWebsite || form.sigLinkedin) && (
+                          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-semibold">
+                            {form.sigPhone && (
+                              <span className="text-[#EA580C]">{form.sigPhone}</span>
+                            )}
+                            {form.sigPhone && (form.sigWebsite || form.sigLinkedin) && (
+                              <span className="text-slate-300">·</span>
+                            )}
+                            {form.sigWebsite && (
+                              <span className="text-[#EA580C]">
+                                {form.sigWebsite.replace(/^https?:\/\//i, "").replace(/\/$/, "")}
+                              </span>
+                            )}
+                            {form.sigWebsite && form.sigLinkedin && (
+                              <span className="text-slate-300">·</span>
+                            )}
+                            {form.sigLinkedin && (
+                              <span className="text-[#0A66C2]">LinkedIn</span>
+                            )}
                           </p>
                         )}
                         {form.sigCustomNote && (

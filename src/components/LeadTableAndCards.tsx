@@ -22,6 +22,8 @@ import {
   Zap,
   Square,
   MousePointerClick,
+  Copy,
+  Check,
 } from "lucide-react";
 import type { EmailStatus, LeadDTO } from "@/lib/types";
 
@@ -151,6 +153,26 @@ export function LeadTableAndCards({
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [copiedDmLeadId, setCopiedDmLeadId] = useState<string | null>(null);
+
+  const handleCopyLinkedInDm = async (lead: LeadDTO) => {
+    const firstName = lead.contactName?.replace(/^Dr\.\s+/i, "").split(/\s+/)[0];
+    const greet = lead.contactName
+      ? lead.contactName.startsWith("Dr.")
+        ? `Hi ${lead.contactName}`
+        : `Hi ${firstName}`
+      : `Hi ${lead.businessName} team`;
+    const dm = lead.demoUrl
+      ? `${greet} — I put together a quick live homepage concept for ${lead.businessName} and emailed it over. Thought I'd drop the preview link here too in case it got buried: ${lead.demoUrl}`
+      : `${greet} — I noticed a couple quick mobile/booking wins for ${lead.businessName} and mocked up a fresh homepage idea for you. Mind if I share the preview link here?`;
+    try {
+      await navigator.clipboard.writeText(dm);
+      setCopiedDmLeadId(lead.id);
+      setTimeout(() => setCopiedDmLeadId(null), 1800);
+    } catch {
+      // Clipboard fallback ignored
+    }
+  };
 
   const filteredLeads = leads.filter((lead) => {
     if (selectedStageFilter !== null) {
@@ -474,20 +496,40 @@ export function LeadTableAndCards({
                         {lead.category} · {lead.city}
                       </span>
                       {(lead.contactName || lead.linkedinUrl) && (
-                        <div className="mt-1 flex items-center gap-1.5">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           {lead.linkedinUrl ? (
-                            <a
-                              href={lead.linkedinUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#0A66C2]/40 bg-[#0A66C2]/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 transition hover:bg-[#0A66C2]/30"
-                            >
-                              <span className="font-bold">in</span>
-                              <span className="max-w-[165px] truncate">
-                                {lead.contactName || "LinkedIn Profile"}
-                                {lead.contactTitle ? ` · ${lead.contactTitle}` : ""}
-                              </span>
-                            </a>
+                            <>
+                              <a
+                                href={lead.linkedinUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#0A66C2]/40 bg-[#0A66C2]/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 transition hover:bg-[#0A66C2]/30"
+                              >
+                                <span className="font-bold">in</span>
+                                <span className="max-w-[155px] truncate">
+                                  {lead.contactName || "LinkedIn Profile"}
+                                  {lead.contactTitle ? ` · ${lead.contactTitle}` : ""}
+                                </span>
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyLinkedInDm(lead)}
+                                title="Copy short human LinkedIn DM for multi-channel double-touch"
+                                className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300 transition hover:border-sky-400/40 hover:text-white"
+                              >
+                                {copiedDmLeadId === lead.id ? (
+                                  <>
+                                    <Check className="h-2.5 w-2.5 text-[#34D399]" />
+                                    <span className="text-[#34D399]">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-2.5 w-2.5" />
+                                    <span>Copy DM</span>
+                                  </>
+                                )}
+                              </button>
+                            </>
                           ) : (
                             <span className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
                               {lead.contactName}

@@ -113,6 +113,7 @@ model EmailAccount {
   sigCompany          String    @default("")
   sigPhone            String    @default("")
   sigWebsite          String    @default("")
+  sigLinkedin         String    @default("")
   sigCustomNote       String    @default("")
   sigIncludeHtml      Boolean   @default(true)
   isDefault           Boolean   @default(false)
@@ -137,14 +138,10 @@ model ExtraAiConfig {
   ollamaBaseUrl    String   @default("")
   ollamaModel      String   @default("llama3.2")
   serperApiKey     String   @default("")
+  outreachStyle    String   @default("permission_first")
   updatedAt        DateTime @updatedAt
 }
 
-<<<<<<< HEAD
-=======
-// Created at runtime by ensureContactedEmailLogTable() in src/lib/dedup.ts.
-// Declared here so `prisma db push` does not try to drop it.
->>>>>>> a1b3e5dc2589daf908614f0c572324057e007b22
 model ContactedEmailLog {
   email         String   @id
   businessKey   String   @default("")

@@ -4,6 +4,7 @@ export interface SignatureConfig {
   company: string;
   phone: string;
   website: string;
+  linkedin?: string;
   customNote: string;
   includeHtml: boolean;
 }
@@ -32,6 +33,7 @@ export function hasSignatureContent(sig: SignatureConfig): boolean {
       sig.company.trim() ||
       sig.phone.trim() ||
       sig.website.trim() ||
+      (sig.linkedin ?? "").trim() ||
       sig.customNote.trim()
   );
 }
@@ -41,7 +43,11 @@ export function buildPlainTextSignature(sig: SignatureConfig): string {
   if (sig.fullName.trim()) lines.push(sig.fullName.trim());
   const roleParts = [sig.title.trim(), sig.company.trim()].filter(Boolean);
   if (roleParts.length > 0) lines.push(roleParts.join(" | "));
-  const contactParts = [sig.phone.trim(), sig.website.trim()].filter(Boolean);
+  const contactParts = [
+    sig.phone.trim(),
+    sig.website.trim(),
+    (sig.linkedin ?? "").trim(),
+  ].filter(Boolean);
   if (contactParts.length > 0) lines.push(contactParts.join(" · "));
   if (sig.customNote.trim()) lines.push(sig.customNote.trim());
   return lines.join("\n");
@@ -72,6 +78,12 @@ export function buildHtmlSignature(sig: SignatureConfig): string {
     const display = sig.website.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "");
     contactBits.push(
       `<a href="${escapeHtml(href)}" style="color:#ea580c;text-decoration:none;font-weight:600;">${escapeHtml(display)}</a>`
+    );
+  }
+  if ((sig.linkedin ?? "").trim()) {
+    const href = normalizeUrl(sig.linkedin!);
+    contactBits.push(
+      `<a href="${escapeHtml(href)}" style="color:#0a66c2;text-decoration:none;font-weight:600;">LinkedIn</a>`
     );
   }
 

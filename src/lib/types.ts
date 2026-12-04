@@ -176,6 +176,7 @@ export interface SettingsPayload {
   ollamaBaseUrl: string;
   ollamaModel: string;
   aiProvider: "auto" | "groq" | "gemini" | "openrouter" | "ollama" | "openai";
+  outreachStyle: "permission_first" | "direct_demo";
   vercelToken: string;
   vercelProjectId: string;
   smtpHost: string;
