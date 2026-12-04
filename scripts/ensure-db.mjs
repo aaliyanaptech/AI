@@ -173,9 +173,13 @@ async function main() {
         "openRouterApiKey" TEXT NOT NULL DEFAULT '',
         "ollamaBaseUrl" TEXT NOT NULL DEFAULT '',
         "ollamaModel" TEXT NOT NULL DEFAULT 'llama3.2',
+        "serperApiKey" TEXT NOT NULL DEFAULT '',
         "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     `);
+    await ensureColumns(prisma, "ExtraAiConfig", [
+      ["serperApiKey", "TEXT NOT NULL DEFAULT ''"],
+    ]);
 
     await prisma.$executeRawUnsafe(`
       CREATE TABLE IF NOT EXISTS "ContactedEmailLog" (

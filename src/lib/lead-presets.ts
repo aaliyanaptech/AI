@@ -114,6 +114,7 @@ export const TOP_NICHE_GROUPS: NicheGroup[] = [
       "Daycare & Preschool",
       "Photography Studio",
       "Printing & Signage Shop",
+      "Embroidery & Custom Apparel",
     ],
   },
 ];

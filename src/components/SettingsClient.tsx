@@ -25,6 +25,7 @@ import type { IntegrationStatusSummary, SettingsPayload } from "@/lib/types";
 import { Navbar } from "./Navbar";
 
 const DEFAULT_SETTINGS: SettingsPayload = {
+  serperApiKey: "",
   serpApiKey: "",
   googlePlacesApiKey: "",
   openaiApiKey: "",
@@ -274,24 +275,53 @@ export function SettingsClient() {
                   <KeyRound className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="text-sm font-bold text-white">1. Live Lead Discovery</h2>
+                  <h2 className="text-sm font-bold text-white">
+                    1. Live Lead Discovery (Google Maps Powered)
+                  </h2>
                   <p className="text-xs text-zinc-500">
-                    Add Google Places API or SerpApi for Google Maps ratings &amp; reviews. When
-                    blank, uses live OpenStreetMap Nominatim real business search + live website
-                    email crawling.
+                    Add a FREE Serper.dev key (2,500 real Google Maps searches, no card) to find
+                    ANY niche like Embroidery, Roofing, Med Spa, etc. When blank, falls back to
+                    OpenStreetMap live directory + website email crawling.
                   </p>
                 </div>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
+
+              <div className="mb-4 flex flex-wrap gap-2 text-[11px]">
+                <a
+                  href="https://serper.dev"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 font-semibold text-[#34D399] hover:bg-[#10B981]/20"
+                >
+                  Get FREE Serper Google Maps Key (No Card · 2,500 Searches) &rarr;
+                </a>
+                <a
+                  href="https://serpapi.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-lg border border-sky-400/30 bg-sky-400/10 px-2.5 py-1 font-semibold text-sky-300 hover:bg-sky-400/20"
+                >
+                  SerpApi (100/mo Free) &rarr;
+                </a>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
                 <SecretInput
-                  label="Google Places API Key"
+                  label="Serper.dev Key (2,500 Free Google Maps)"
+                  envName="SERPER_API_KEY"
+                  value={form.serperApiKey}
+                  placeholder="Paste Serper API key..."
+                  onChange={(v) => updateField("serperApiKey", v)}
+                />
+                <SecretInput
+                  label="Google Places API Key (Optional)"
                   envName="GOOGLE_PLACES_API_KEY"
                   value={form.googlePlacesApiKey}
                   placeholder="AIzaSy..."
                   onChange={(v) => updateField("googlePlacesApiKey", v)}
                 />
                 <SecretInput
-                  label="SerpApi Key"
+                  label="SerpApi Key (Optional)"
                   envName="SERPAPI_KEY"
                   value={form.serpApiKey}
                   placeholder="serpapi_live_..."

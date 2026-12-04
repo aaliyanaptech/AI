@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json(
         {
-          error: `No live businesses found for "${category}" in ${city}. Try a broader category/city or configure Google Places / SerpApi in /settings.`,
+          error: `No live businesses found for "${category}" in ${city} via ${provider}. For niche/custom categories like "${category}", add a FREE Serper.dev Google Maps API Key (2,500 free searches, no credit card) in /settings!`,
           provider,
           count: 0,
           duplicatesSkipped: 0,

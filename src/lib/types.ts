@@ -159,6 +159,7 @@ export const PIPELINE_STAGES: PipelineStageDefinition[] = [
 ];
 
 export interface SettingsPayload {
+  serperApiKey: string;
   serpApiKey: string;
   googlePlacesApiKey: string;
   openaiApiKey: string;
@@ -183,7 +184,7 @@ export interface SettingsPayload {
 }
 
 export interface IntegrationStatusSummary {
-  leadScraper: "google_places" | "serpapi" | "openstreetmap";
+  leadScraper: "serper" | "google_places" | "serpapi" | "openstreetmap";
   aiModel: "groq" | "gemini" | "openrouter" | "ollama" | "openai" | "unconfigured";
   deployment: "vercel" | "unconfigured";
   emailSender:

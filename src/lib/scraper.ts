@@ -38,7 +38,7 @@ export interface ScrapedBusinessCandidate {
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
   websiteStatus: WebsiteStatus;
-  sourceProvider: "google_places" | "serpapi" | "openstreetmap";
+  sourceProvider: "serper" | "google_places" | "serpapi" | "openstreetmap";
 }
 
 interface WebsiteEnrichment {
@@ -652,22 +652,68 @@ async function scrapeViaSerpApi(
   return results;
 }
 
-function buildOverpassTagFilter(category: string): string {
+function buildOverpassQueryFragments(category: string): string[] {
   const lower = category.toLowerCase();
-  if (/dent/.test(lower)) return '["amenity"~"dentist|clinic"]';
-  if (/clinic|medic|doctor|hospital/.test(lower)) return '["amenity"~"clinic|doctors|hospital"]';
-  if (/coffee|cafe/.test(lower)) return '["amenity"~"cafe"]';
-  if (/bak/.test(lower)) return '["shop"~"bakery|pastry"]';
-  if (/restaur|food|pizza|bistro|sushi/.test(lower)) return '["amenity"~"restaurant|fast_food|cafe"]';
-  if (/law|attorney|legal/.test(lower)) return '["office"~"lawyer|notary"]';
-  if (/real estate|property|realt/.test(lower)) return '["office"~"estate_agent"]';
-  if (/gym|fit|pilates|yoga/.test(lower)) return '["leisure"~"fitness_centre|sports_centre"]';
-  if (/spa|salon|beauty|barber/.test(lower)) return '["shop"~"beauty|hairdresser|massage"]';
-  if (/auto|car|detail|mechanic/.test(lower)) return '["shop"~"car_repair|car"]';
-  if (/roof|hvac|plumb|electr|construct|landscap/.test(lower))
-    return '["craft"~"roofer|hvac|plumber|electrician|carpenter|gardener|builder"]';
-  const safeKw = category.replace(/[^a-zA-Z0-9 ]/g, "").trim().split(/\s+/)[0] || "shop";
-  return `["name"~"${safeKw}",i]`;
+  const fragments: string[] = [];
+
+  if (/dent|orthodont/.test(lower)) fragments.push('["amenity"~"dentist|clinic"]');
+  else if (/clinic|medic|doctor|hospital|urgent|chiro|dermat|therap|fertility|hearing/.test(lower))
+    fragments.push('["amenity"~"clinic|doctors|hospital"]', '["healthcare"]');
+  else if (/optometr|eye|vision/.test(lower)) fragments.push('["shop"~"optician"]');
+  else if (/vet|animal/.test(lower)) fragments.push('["amenity"~"veterinary"]');
+  else if (/coffee|cafe/.test(lower)) fragments.push('["amenity"~"cafe"]');
+  else if (/bak/.test(lower)) fragments.push('["shop"~"bakery|pastry"]');
+  else if (/restaur|food|pizza|bistro|sushi|cater/.test(lower))
+    fragments.push('["amenity"~"restaurant|fast_food|cafe"]');
+  else if (/law|attorney|legal/.test(lower)) fragments.push('["office"~"lawyer|notary"]');
+  else if (/real estate|property|realt|mortgage/.test(lower))
+    fragments.push('["office"~"estate_agent|property_management"]');
+  else if (/cpa|account|financ|tax|insur/.test(lower))
+    fragments.push('["office"~"accountant|financial|tax_advisor|insurance"]');
+  else if (/gym|fit|pilates|yoga|crossfit|martial/.test(lower))
+    fragments.push('["leisure"~"fitness_centre|sports_centre"]');
+  else if (/spa|salon|beauty|barber|nail|massage/.test(lower))
+    fragments.push('["shop"~"beauty|hairdresser|massage|cosmetics"]');
+  else if (/pet/.test(lower)) fragments.push('["shop"~"pet|pet_grooming"]');
+  else if (/auto|car|detail|mechanic|tire|tow/.test(lower))
+    fragments.push('["shop"~"car_repair|car|tyres"]');
+  else if (/embroider|sew|tailor|alteration|apparel|screen\s*print|monogram/.test(lower))
+    fragments.push(
+      '["shop"~"tailor|sewing|fabric|clothes|craft|copyshop"]',
+      '["craft"~"tailor|embroiderer|dressmaker|printmaker|signmaker"]'
+    );
+  else if (/print|sign/.test(lower))
+    fragments.push('["shop"~"copyshop|stationery"]', '["craft"~"signmaker|printer"]');
+  else if (/florist|flower/.test(lower)) fragments.push('["shop"~"florist"]');
+  else if (/hotel|motel|inn/.test(lower)) fragments.push('["tourism"~"hotel|motel"]');
+  else if (/photo|wedding|event/.test(lower))
+    fragments.push('["craft"~"photographer"]', '["shop"~"photo"]');
+  else if (/architect|interior|market|it |tech|agency/.test(lower))
+    fragments.push('["office"~"architect|company|it|advertising_agency|consulting"]');
+  else if (
+    /roof|hvac|plumb|electr|solar|construct|remodel|landscap|tree|pest|pool|paint|floor|garage|window|door|clean|mov|junk|fenc/.test(
+      lower
+    )
+  ) {
+    fragments.push(
+      '["craft"~"roofer|hvac|plumber|electrician|carpenter|gardener|builder|painter|floorer|window_construction|cleaning"]',
+      '["shop"~"hardware|doityourself|flooring|paint|swimming_pool|trade"]'
+    );
+  }
+
+  // Always include case-insensitive keyword name match so custom niches like "Embroidery" match by name too
+  const stopWords = new Set(["and", "the", "for", "with", "shop", "store", "company", "services", "service", "clinic", "studio", "agency", "contractor"]);
+  const keywords = category
+    .replace(/[^a-zA-Z0-9 ]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !stopWords.has(w.toLowerCase()));
+  const primaryKw = keywords[0] || category.replace(/[^a-zA-Z0-9]/g, "").slice(0, 18);
+  if (primaryKw && primaryKw.length >= 3) {
+    fragments.push(`["name"~"${primaryKw}",i]`);
+  }
+
+  return Array.from(new Set(fragments));
 }
 
 async function queryOverpassPois(
@@ -690,9 +736,21 @@ async function queryOverpassPois(
   const bbox = geoItems[0]?.boundingbox;
   if (!bbox) return [];
 
-  const [south, north, west, east] = bbox.map(Number);
-  const tagFilter = buildOverpassTagFilter(category);
-  const query = `[out:json][timeout:15];(node${tagFilter}["name"](${south},${west},${north},${east});way${tagFilter}["name"](${south},${west},${north},${east}););out tags center ${Math.min(limit * 2, 45)};`;
+  // Expand bounding box slightly (~14km metro radius) so border cities like Kansas City, KS capture the full metro area
+  const pad = 0.14;
+  const south = Number(bbox[0]) - pad;
+  const north = Number(bbox[1]) + pad;
+  const west = Number(bbox[2]) - pad;
+  const east = Number(bbox[3]) + pad;
+
+  const fragments = buildOverpassQueryFragments(category);
+  const unionClauses = fragments
+    .map(
+      (f) =>
+        `node${f}["name"](${south},${west},${north},${east});way${f}["name"](${south},${west},${north},${east});`
+    )
+    .join("");
+  const query = `[out:json][timeout:18];(${unionClauses});out tags center ${Math.min(limit * 2, 120)};`;
 
   const mirrors = [
     "https://overpass-api.de/api/interpreter",
@@ -709,7 +767,7 @@ async function queryOverpassPois(
           "User-Agent": "LeadForgeAI/1.0 (Live Business Discovery)",
         },
         body: `data=${encodeURIComponent(query)}`,
-        signal: AbortSignal.timeout(15000),
+        signal: AbortSignal.timeout(18000),
       });
       if (ovRes.ok) {
         ovData = (await ovRes.json()) as {
@@ -758,6 +816,9 @@ function buildOsmSearchTerms(category: string): string[] {
   else if (/plumb/.test(lower)) terms.push("plumber", "plumbing");
   else if (/electr/.test(lower)) terms.push("electrician", "electrical");
   else if (/solar/.test(lower)) terms.push("solar", "solar energy");
+  else if (/embroider|monogram/.test(lower))
+    terms.push("embroidery", "screen printing", "tailor", "sewing", "custom apparel");
+  else if (/print|sign/.test(lower)) terms.push("printing", "sign shop", "copy shop");
   else if (/med spa|spa|massage/.test(lower)) terms.push("spa", "medspa", "beauty");
   else if (/salon|barber/.test(lower)) terms.push("hair salon", "barber", "beauty salon");
   else if (/law|attorney|lawyer/.test(lower)) terms.push("law firm", "attorney", "lawyer");
@@ -771,6 +832,12 @@ function buildOsmSearchTerms(category: string): string[] {
   else if (/landscape|tree/.test(lower)) terms.push("landscaping", "lawn care");
   else if (/clean/.test(lower)) terms.push("cleaning service");
   else if (/florist/.test(lower)) terms.push("florist", "flowers");
+  else if (/remodel|construct|contractor/.test(lower)) terms.push("remodeling", "construction");
+  else if (/pest/.test(lower)) terms.push("pest control");
+  else if (/pool/.test(lower)) terms.push("pool service", "swimming pool");
+  else if (/paint/.test(lower)) terms.push("painting contractor", "painter");
+  else if (/floor/.test(lower)) terms.push("flooring");
+  else if (/mov/.test(lower)) terms.push("moving company", "movers");
   return Array.from(new Set(terms));
 }
 
@@ -959,6 +1026,151 @@ async function scrapeViaOpenStreetMap(
   return results;
 }
 
+async function scrapeViaSerper(
+  category: string,
+  city: string,
+  count: number,
+  apiKey: string,
+  onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>,
+  dedup?: DuplicateCheckHooks
+): Promise<ScrapedBusinessCandidate[]> {
+  const trimmedKey = apiKey.trim();
+  emitActivityLog({
+    stage: 1,
+    level: "info",
+    message: `Querying Serper.dev Google Maps live for "${category}" in ${city}...`,
+  });
+
+  interface SerperPlaceItem {
+    title?: string;
+    address?: string;
+    phoneNumber?: string;
+    rating?: number;
+    ratingCount?: number;
+    category?: string;
+    website?: string;
+    description?: string;
+  }
+
+  const results: ScrapedBusinessCandidate[] = [];
+  const seenTitles = new Set<string>();
+  const maxPages = dedup?.requireEmail ? 4 : 2;
+
+  for (let page = 1; page <= maxPages; page++) {
+    if (results.length >= count) break;
+
+    const response = await fetch("https://google.serper.dev/places", {
+      method: "POST",
+      headers: {
+        "X-API-KEY": trimmedKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        q: `${category} in ${city}`,
+        gl: "us",
+        hl: "en",
+        page,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      if (page === 1) {
+        throw new Error(
+          `Serper.dev Places API error (HTTP ${response.status}): ${errText.slice(0, 200)}`
+        );
+      }
+      break;
+    }
+
+    const data = (await response.json()) as { places?: SerperPlaceItem[]; message?: string };
+    const places = data.places ?? [];
+    if (places.length === 0) break;
+
+    for (const p of places) {
+      if (results.length >= count) break;
+      const name = p.title?.trim();
+      if (!name) continue;
+      const titleKey = name.toLowerCase();
+      if (seenTitles.has(titleKey)) continue;
+      seenTitles.add(titleKey);
+
+      const rawSite = p.website?.trim() || "";
+      const existingWebsite = rawSite
+        ? rawSite.startsWith("http")
+          ? rawSite
+          : `https://${rawSite}`
+        : null;
+      const phone = p.phoneNumber?.trim() || null;
+
+      if (dedup?.requireEmail && !existingWebsite) {
+        dedup.onNoEmailSkipped?.(name);
+        continue;
+      }
+
+      const preCheck = dedup?.checkPreCrawl?.({
+        businessName: name,
+        city,
+        existingWebsite,
+        phone,
+      });
+      if (preCheck?.isDuplicate) {
+        dedup?.onSkipped?.(name, preCheck.reason || "duplicate business");
+        continue;
+      }
+
+      const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+
+      if (existingWebsite) {
+        emitActivityLog({
+          stage: 2,
+          level: "info",
+          message: `Crawling live site for ${name} (${existingWebsite})...`,
+        });
+      }
+
+      const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+      if (dedup?.requireEmail && !siteData?.extractedEmail) {
+        dedup.onNoEmailSkipped?.(name);
+        continue;
+      }
+
+      const candidate: ScrapedBusinessCandidate = {
+        slug: slugifyBusiness(name, city),
+        businessName: name,
+        category,
+        city,
+        address: p.address ?? null,
+        phone,
+        rating: typeof p.rating === "number" ? Number(p.rating.toFixed(1)) : 0,
+        reviewCount: p.ratingCount ?? 0,
+        reviewsSummary: [],
+        existingWebsite,
+        extractedEmail: siteData?.extractedEmail ?? null,
+        emailSource: siteData?.emailSource ?? null,
+        contactName: siteData?.contactName ?? null,
+        businessDescription: siteData?.businessDescription ?? p.description ?? p.category ?? null,
+        scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+        scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+        websiteStatus,
+        sourceProvider: "serper",
+      };
+
+      const postCheck = dedup?.checkPostCrawl?.(candidate);
+      if (postCheck?.isDuplicate) {
+        dedup?.onSkipped?.(name, postCheck.reason || "duplicate email");
+        continue;
+      }
+
+      results.push(candidate);
+      if (onCandidate) await onCandidate(candidate);
+    }
+  }
+
+  return results;
+}
+
 export async function scrapeLeadsRealtime(params: {
   category: string;
   city: string;
@@ -968,11 +1180,32 @@ export async function scrapeLeadsRealtime(params: {
   dedup?: DuplicateCheckHooks;
 }): Promise<{
   candidates: ScrapedBusinessCandidate[];
-  provider: "google_places" | "serpapi" | "openstreetmap";
+  provider: "serper" | "google_places" | "serpapi" | "openstreetmap";
   warning?: string;
 }> {
   const { category, city, count, settings, onCandidate, dedup } = params;
   let warning: string | undefined;
+
+  if (settings.serperApiKey) {
+    try {
+      const candidates = await scrapeViaSerper(
+        category,
+        city,
+        count,
+        settings.serperApiKey,
+        onCandidate,
+        dedup
+      );
+      return { candidates, provider: "serper" };
+    } catch (err) {
+      warning = err instanceof Error ? err.message : "Serper.dev API failed";
+      emitActivityLog({
+        stage: 1,
+        level: "warning",
+        message: `${warning} — switching automatically to next live directory...`,
+      });
+    }
+  }
 
   if (settings.googlePlacesApiKey) {
     try {
@@ -984,13 +1217,14 @@ export async function scrapeLeadsRealtime(params: {
         onCandidate,
         dedup
       );
-      return { candidates, provider: "google_places" };
+      return { candidates, provider: "google_places", warning };
     } catch (err) {
-      warning = err instanceof Error ? err.message : "Google Places API failed";
+      const gErr = err instanceof Error ? err.message : "Google Places API failed";
+      warning = warning ? `${warning} | ${gErr}` : gErr;
       emitActivityLog({
         stage: 1,
         level: "warning",
-        message: `${warning} — switching automatically to next live real-time directory...`,
+        message: `${gErr} — switching automatically to next live real-time directory...`,
       });
     }
   }

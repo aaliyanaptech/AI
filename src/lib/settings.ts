@@ -18,9 +18,20 @@ async function ensureExtraAiConfigTable(): Promise<void> {
       "openRouterApiKey" TEXT NOT NULL DEFAULT '',
       "ollamaBaseUrl" TEXT NOT NULL DEFAULT '',
       "ollamaModel" TEXT NOT NULL DEFAULT 'llama3.2',
+      "serperApiKey" TEXT NOT NULL DEFAULT '',
       "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  const cols = await prisma
+    .$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("ExtraAiConfig")`)
+    .catch(() => []);
+  if (!cols.some((c) => c.name === "serperApiKey")) {
+    await prisma
+      .$executeRawUnsafe(
+        `ALTER TABLE "ExtraAiConfig" ADD COLUMN "serperApiKey" TEXT NOT NULL DEFAULT ''`
+      )
+      .catch(() => {});
+  }
   extraAiTableEnsured = true;
 }
 
@@ -49,6 +60,7 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
           openRouterApiKey: string;
           ollamaBaseUrl: string;
           ollamaModel: string;
+          serperApiKey?: string;
         }>
       >(`SELECT * FROM "ExtraAiConfig" WHERE "id" = 'default' LIMIT 1`)
       .catch(() => []),
@@ -73,6 +85,7 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     : "auto";
 
   return {
+    serperApiKey: pick(extraExists, extra?.serperApiKey, "SERPER_API_KEY"),
     serpApiKey: pick(rowExists, row?.serpApiKey, "SERPAPI_KEY"),
     googlePlacesApiKey: pick(rowExists, row?.googlePlacesApiKey, "GOOGLE_PLACES_API_KEY"),
     openaiApiKey: pick(rowExists, row?.openaiApiKey, "OPENAI_API_KEY"),
@@ -107,11 +120,13 @@ export function getIntegrationStatus(
   settings: EffectiveSettings,
   activeMailbox?: { authType: string; provider: string } | null
 ): IntegrationStatusSummary {
-  const leadScraper: IntegrationStatusSummary["leadScraper"] = settings.googlePlacesApiKey
-    ? "google_places"
-    : settings.serpApiKey
-      ? "serpapi"
-      : "openstreetmap";
+  const leadScraper: IntegrationStatusSummary["leadScraper"] = settings.serperApiKey
+    ? "serper"
+    : settings.googlePlacesApiKey
+      ? "google_places"
+      : settings.serpApiKey
+        ? "serpapi"
+        : "openstreetmap";
 
   let aiModel: IntegrationStatusSummary["aiModel"] = "unconfigured";
   if (settings.aiProvider === "groq" && settings.groqApiKey) aiModel = "groq";
@@ -157,6 +172,7 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     incoming !== undefined ? incoming.trim() : fallback;
 
   const next: SettingsPayload = {
+    serperApiKey: clean(payload.serperApiKey, current.serperApiKey),
     serpApiKey: clean(payload.serpApiKey, current.serpApiKey),
     googlePlacesApiKey: clean(payload.googlePlacesApiKey, current.googlePlacesApiKey),
     openaiApiKey: clean(payload.openaiApiKey, current.openaiApiKey),
@@ -183,6 +199,7 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
 
   // Sync in-memory process.env immediately so cleared or updated keys never resurrect from stale env
   const liveEnvMap: Record<string, string> = {
+    SERPER_API_KEY: next.serperApiKey,
     SERPAPI_KEY: next.serpApiKey,
     GOOGLE_PLACES_API_KEY: next.googlePlacesApiKey,
     OPENAI_API_KEY: next.openaiApiKey,
@@ -235,18 +252,20 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
 
   const nowIso = new Date().toISOString();
   await prisma.$executeRawUnsafe(
-    `INSERT INTO "ExtraAiConfig" ("id", "groqApiKey", "openRouterApiKey", "ollamaBaseUrl", "ollamaModel", "updatedAt")
-     VALUES ('default', ?, ?, ?, ?, ?)
+    `INSERT INTO "ExtraAiConfig" ("id", "groqApiKey", "openRouterApiKey", "ollamaBaseUrl", "ollamaModel", "serperApiKey", "updatedAt")
+     VALUES ('default', ?, ?, ?, ?, ?, ?)
      ON CONFLICT("id") DO UPDATE SET
        "groqApiKey" = excluded."groqApiKey",
        "openRouterApiKey" = excluded."openRouterApiKey",
        "ollamaBaseUrl" = excluded."ollamaBaseUrl",
        "ollamaModel" = excluded."ollamaModel",
+       "serperApiKey" = excluded."serperApiKey",
        "updatedAt" = excluded."updatedAt"`,
     next.groqApiKey,
     next.openRouterApiKey,
     next.ollamaBaseUrl,
     next.ollamaModel || "llama3.2",
+    next.serperApiKey,
     nowIso
   );
 
@@ -278,6 +297,7 @@ async function syncEnvFile(settings: SettingsPayload): Promise<void> {
   }
 
   const updates: Record<string, string> = {
+    SERPER_API_KEY: settings.serperApiKey,
     SERPAPI_KEY: settings.serpApiKey,
     GOOGLE_PLACES_API_KEY: settings.googlePlacesApiKey,
     OPENAI_API_KEY: settings.openaiApiKey,

@@ -11,6 +11,7 @@ import {
 export const dynamic = "force-dynamic";
 
 const settingsSchema = z.object({
+  serperApiKey: z.string().optional(),
   serpApiKey: z.string().optional(),
   googlePlacesApiKey: z.string().optional(),
   openaiApiKey: z.string().optional(),

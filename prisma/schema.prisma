@@ -136,26 +136,19 @@ model ExtraAiConfig {
   openRouterApiKey String   @default("")
   ollamaBaseUrl    String   @default("")
   ollamaModel      String   @default("llama3.2")
+  serperApiKey     String   @default("")
   updatedAt        DateTime @updatedAt
 }
 
-<<<<<<< HEAD
-=======
-// Created at runtime by ensureContactedEmailLogTable() in src/lib/dedup.ts.
-// Declared here so `prisma db push` does not try to drop it.
->>>>>>> 129f71c19addc16ae9efbd0b455ee51c6d4d8e21
 model ContactedEmailLog {
   email         String   @id
   businessKey   String   @default("")
   websiteDomain String   @default("")
   sentAt        DateTime @default(now())
 }
-<<<<<<< HEAD
 
 model LeadContactMeta {
   leadId      String   @id
   contactName String   @default("")
   updatedAt   DateTime @default(now())
 }
-=======
->>>>>>> 129f71c19addc16ae9efbd0b455ee51c6d4d8e21
