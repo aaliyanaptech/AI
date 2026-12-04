@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { ConfigurationError, generateFollowUpEmail } from "@/lib/ai-builder";
 import { getLeadContactName } from "@/lib/contact-name";
 import { sendTransactionalEmail } from "@/lib/email-sender";
+import { createEmailTrackingRecord } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
@@ -96,11 +98,25 @@ async function runFollowUpSweep(req: NextRequest) {
       settings,
     });
 
+    const trackingLinks = await createEmailTrackingRecord({
+      leadId: lead.id,
+      recipient: lead.extractedEmail,
+      targetUrl: lead.demoUrl,
+      publicOrigin: resolvePublicOrigin(req),
+    }).catch(() => null);
+
     const delivery = await sendTransactionalEmail({
       to: lead.extractedEmail,
       subject: draft.subject,
       text: draft.body,
       settings,
+      tracking: trackingLinks
+        ? {
+            openPixelUrl: trackingLinks.openPixelUrl,
+            clickTrackUrl: trackingLinks.clickTrackUrl,
+            trackedTargetUrl: lead.demoUrl,
+          }
+        : undefined,
     });
 
     await prisma.emailThread.create({

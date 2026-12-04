@@ -21,6 +21,7 @@ import {
   AlertCircle,
   Zap,
   Square,
+  MousePointerClick,
 } from "lucide-react";
 import type { EmailStatus, LeadDTO } from "@/lib/types";
 
@@ -175,6 +176,8 @@ export function LeadTableAndCards({
     if (statusFilter === "NO_WEBSITE" && lead.websiteStatus !== "NO_WEBSITE") return false;
     if (statusFilter === "NEEDS_REDESIGN" && lead.websiteStatus !== "NEEDS_REDESIGN") return false;
     if (statusFilter === "DEMO_LIVE" && !lead.demoUrl) return false;
+    if (statusFilter === "OPENED" && (lead.openCount ?? 0) === 0) return false;
+    if (statusFilter === "CLICKED" && (lead.clickCount ?? 0) === 0) return false;
     if (statusFilter === "EMAILED" && lead.emailStatus !== "EMAILED") return false;
     if (statusFilter === "REPLIED" && lead.emailStatus !== "REPLIED") return false;
     if (statusFilter === "MEETING_BOOKED" && lead.emailStatus !== "MEETING_BOOKED") return false;
@@ -344,6 +347,14 @@ export function LeadTableAndCards({
               {
                 id: "DEMO_LIVE",
                 label: `Live on Vercel (${leads.filter((l) => Boolean(l.demoUrl)).length})`,
+              },
+              {
+                id: "OPENED",
+                label: `Opened (${leads.filter((l) => (l.openCount ?? 0) > 0).length})`,
+              },
+              {
+                id: "CLICKED",
+                label: `Clicked (${leads.filter((l) => (l.clickCount ?? 0) > 0).length})`,
               },
               {
                 id: "REPLIED",
@@ -593,6 +604,32 @@ export function LeadTableAndCards({
                   <td className="px-4 py-4">
                     <div className="flex flex-col items-start gap-1">
                       <EmailStatusBadge status={lead.emailStatus} />
+                      {(lead.openCount ?? 0) > 0 && (
+                        <span
+                          title={
+                            lead.lastOpenedAt
+                              ? `Opened ${lead.openCount}x · Last opened ${new Date(lead.lastOpenedAt).toLocaleString()}`
+                              : `Opened ${lead.openCount}x`
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 text-[10px] font-semibold text-cyan-300"
+                        >
+                          <Eye className="h-2.5 w-2.5" />
+                          <span>Opened {lead.openCount}x</span>
+                        </span>
+                      )}
+                      {(lead.clickCount ?? 0) > 0 && (
+                        <span
+                          title={
+                            lead.lastClickedAt
+                              ? `Demo clicked ${lead.clickCount}x · Last clicked ${new Date(lead.lastClickedAt).toLocaleString()}`
+                              : `Demo clicked ${lead.clickCount}x`
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-[#F97316]/45 bg-[#F97316]/15 px-2 py-0.5 text-[10px] font-bold text-[#FB923C]"
+                        >
+                          <MousePointerClick className="h-2.5 w-2.5" />
+                          <span>Demo Clicked {lead.clickCount}x</span>
+                        </span>
+                      )}
                       {lead.emailStatus === "EMAILED" && lead.followUpDueAt && (
                         <span className="font-mono text-[10px] text-zinc-500">
                           {new Date(lead.followUpDueAt).getTime() <= Date.now()
@@ -689,6 +726,18 @@ export function LeadTableAndCards({
                 <div className="flex flex-wrap items-center gap-2">
                   <WebsiteStatusBadge status={lead.websiteStatus} />
                   <EmailStatusBadge status={lead.emailStatus} />
+                  {(lead.openCount ?? 0) > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                      <Eye className="h-2.5 w-2.5" />
+                      <span>Opened {lead.openCount}x</span>
+                    </span>
+                  )}
+                  {(lead.clickCount ?? 0) > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#F97316]/45 bg-[#F97316]/15 px-2 py-0.5 text-[10px] font-bold text-[#FB923C]">
+                      <MousePointerClick className="h-2.5 w-2.5" />
+                      <span>Clicked {lead.clickCount}x</span>
+                    </span>
+                  )}
                 </div>
 
                 <div className="space-y-1 rounded-xl border border-white/[0.05] bg-[#14141B] p-3 text-xs">

@@ -14,6 +14,12 @@ import {
   type SignatureConfig,
 } from "./signature";
 
+export interface EmailTrackingOptions {
+  openPixelUrl?: string | null;
+  clickTrackUrl?: string | null;
+  trackedTargetUrl?: string | null;
+}
+
 export interface SendEmailInput {
   to: string;
   subject: string;
@@ -21,6 +27,7 @@ export interface SendEmailInput {
   replyTo?: string;
   settings: EffectiveSettings;
   accountOverride?: EmailAccountRecord | null;
+  tracking?: EmailTrackingOptions;
 }
 
 export interface SendEmailResult {
@@ -52,7 +59,11 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function buildFinalEmailBodies(rawText: string, sig?: SignatureConfig): {
+export function buildFinalEmailBodies(
+  rawText: string,
+  sig?: SignatureConfig,
+  tracking?: EmailTrackingOptions
+): {
   finalText: string;
   finalHtml: string;
 } {
@@ -65,11 +76,28 @@ export function buildFinalEmailBodies(rawText: string, sig?: SignatureConfig): {
 
   const finalText = plainSig ? `${bodyOnly}\n\n--\n${plainSig}` : bodyOnly;
 
+  const normalizedTrackedTarget = (tracking?.trackedTargetUrl ?? "")
+    .trim()
+    .replace(/\/+$/, "")
+    .toLowerCase();
+
   const escapedBody = escapeHtml(bodyOnly)
-    .replace(
-      /(https?:\/\/[^\s<]+)/g,
-      '<a href="$1" style="color:#ea580c;text-decoration:underline;font-weight:600;">$1</a>'
-    )
+    .replace(/(https?:\/\/[^\s<]+)/g, (rawMatch) => {
+      // Preserve trailing sentence punctuation outside the anchor
+      const punctMatch = rawMatch.match(/[.,;!?)]+$/);
+      const trailingPunct = punctMatch ? punctMatch[0] : "";
+      const cleanUrl = trailingPunct ? rawMatch.slice(0, -trailingPunct.length) : rawMatch;
+      const comparable = cleanUrl.replace(/&amp;/g, "&").replace(/\/+$/, "").toLowerCase();
+
+      const href =
+        tracking?.clickTrackUrl &&
+        normalizedTrackedTarget &&
+        comparable === normalizedTrackedTarget
+          ? escapeHtml(tracking.clickTrackUrl)
+          : cleanUrl;
+
+      return `<a href="${href}" style="color:#ea580c;text-decoration:underline;font-weight:600;">${cleanUrl}</a>${trailingPunct}`;
+    })
     .replace(/\n/g, "<br />");
 
   const sigHtml =
@@ -79,9 +107,14 @@ export function buildFinalEmailBodies(rawText: string, sig?: SignatureConfig): {
         ? `<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:13px;color:#4b5563;white-space:pre-line;">${escapeHtml(plainSig)}</div>`
         : "";
 
+  const openPixelHtml = tracking?.openPixelUrl
+    ? `<img src="${escapeHtml(tracking.openPixelUrl)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;opacity:0;" />`
+    : "";
+
   const finalHtml = `<div style="font-family:Inter,system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.65;color:#111827;max-width:620px;">
   <div>${escapedBody}</div>
   ${sigHtml}
+  ${openPixelHtml}
 </div>`;
 
   return { finalText, finalHtml };
@@ -185,9 +218,10 @@ export async function sendViaConnection(params: {
   text: string;
   replyTo?: string;
   storedAccount?: EmailAccountRecord | null;
+  tracking?: EmailTrackingOptions;
 }): Promise<SendEmailResult> {
-  const { conn, to, subject, text, storedAccount } = params;
-  const { finalText, finalHtml } = buildFinalEmailBodies(text, conn.signature);
+  const { conn, to, subject, text, storedAccount, tracking } = params;
+  const { finalText, finalHtml } = buildFinalEmailBodies(text, conn.signature, tracking);
 
   if (storedAccount?.authType === "oauth2") {
     const res = await sendViaOAuthAccount({
@@ -272,7 +306,7 @@ export async function sendViaConnection(params: {
 }
 
 export async function sendTransactionalEmail(input: SendEmailInput): Promise<SendEmailResult> {
-  const { to, subject, text, replyTo, settings, accountOverride } = input;
+  const { to, subject, text, replyTo, settings, accountOverride, tracking } = input;
 
   const activeAccount =
     accountOverride !== undefined ? accountOverride : await getDefaultEmailAccount();
@@ -297,6 +331,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       subject,
       text,
       replyTo,
+      tracking,
     });
   }
 
@@ -319,6 +354,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       subject,
       text,
       replyTo,
+      tracking,
     });
   }
 
@@ -338,6 +374,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       subject,
       text,
       replyTo,
+      tracking,
     });
   }
 

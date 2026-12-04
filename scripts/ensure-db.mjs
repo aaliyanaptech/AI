@@ -204,6 +204,26 @@ async function main() {
       ["linkedinUrl", "TEXT NOT NULL DEFAULT ''"],
     ]);
 
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "EmailTracking" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "leadId" TEXT NOT NULL,
+        "recipient" TEXT NOT NULL,
+        "targetUrl" TEXT NOT NULL DEFAULT '',
+        "sentAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "openCount" INTEGER NOT NULL DEFAULT 0,
+        "firstOpenAt" DATETIME,
+        "lastOpenAt" DATETIME,
+        "clickCount" INTEGER NOT NULL DEFAULT 0,
+        "firstClickAt" DATETIME,
+        "lastClickAt" DATETIME,
+        "lastUserAgent" TEXT NOT NULL DEFAULT ''
+      )
+    `);
+    await prisma.$executeRawUnsafe(
+      `CREATE INDEX IF NOT EXISTS "EmailTracking_leadId_idx" ON "EmailTracking"("leadId")`
+    );
+
     console.log("[ensure-db] All database tables verified safely (zero data loss).");
   } finally {
     await prisma.$disconnect();

@@ -4,7 +4,9 @@ import { ConfigurationError, generateColdOutreachEmail } from "@/lib/ai-builder"
 import { getLeadContactName, saveLeadContactName } from "@/lib/contact-name";
 import { hasEmailAlreadyBeenSent, recordContactedEmail } from "@/lib/dedup";
 import { sendTransactionalEmail } from "@/lib/email-sender";
+import { createEmailTrackingRecord } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { enrichFromWebsiteUrl } from "@/lib/scraper";
@@ -120,11 +122,26 @@ export async function POST(req: NextRequest) {
       settings,
     });
 
+    const publicOrigin = resolvePublicOrigin(req);
+    const trackingLinks = await createEmailTrackingRecord({
+      leadId: lead.id,
+      recipient,
+      targetUrl: lead.demoUrl,
+      publicOrigin,
+    }).catch(() => null);
+
     const delivery = await sendTransactionalEmail({
       to: recipient,
       subject: draft.subject,
       text: draft.body,
       settings,
+      tracking: trackingLinks
+        ? {
+            openPixelUrl: trackingLinks.openPixelUrl,
+            clickTrackUrl: trackingLinks.clickTrackUrl,
+            trackedTargetUrl: lead.demoUrl,
+          }
+        : undefined,
     });
 
     await recordContactedEmail({

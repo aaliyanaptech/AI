@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getLeadContactMetaMap } from "@/lib/contact-name";
+import { getLeadTrackingSummaryMap } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
 import { getDefaultEmailAccount } from "@/lib/mail-accounts";
 import { prisma } from "@/lib/prisma";
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const [leads, settings, activeMailbox, contactMetaMap] = await Promise.all([
+    const [leads, settings, activeMailbox, contactMetaMap, trackingMap] = await Promise.all([
       prisma.lead.findMany({
         include: {
           emails: {
@@ -22,6 +23,7 @@ export async function GET() {
       getEffectiveSettings(),
       getDefaultEmailAccount(),
       getLeadContactMetaMap().catch(() => new Map()),
+      getLeadTrackingSummaryMap().catch(() => new Map()),
     ]);
 
     const serialized = leads.map((lead) => {
@@ -32,6 +34,11 @@ export async function GET() {
         dto.contactTitle = meta.contactTitle || null;
         dto.linkedinUrl = meta.linkedinUrl || null;
       }
+      const track = trackingMap.get(lead.id);
+      dto.openCount = track?.openCount ?? 0;
+      dto.lastOpenedAt = track?.lastOpenedAt ?? null;
+      dto.clickCount = track?.clickCount ?? 0;
+      dto.lastClickedAt = track?.lastClickedAt ?? null;
       return dto;
     });
     const now = Date.now();

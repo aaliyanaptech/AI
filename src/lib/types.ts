@@ -72,6 +72,10 @@ export interface LeadDTO {
   contactName?: string | null;
   contactTitle?: string | null;
   linkedinUrl?: string | null;
+  openCount?: number;
+  lastOpenedAt?: string | null;
+  clickCount?: number;
+  lastClickedAt?: string | null;
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;

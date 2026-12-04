@@ -14,6 +14,7 @@ import {
   Terminal,
   ArrowRight,
   KeyRound,
+  Eye,
 } from "lucide-react";
 import type {
   ActivityLogItem,
@@ -83,6 +84,10 @@ export function DashboardClient() {
           contactName: updated.contactName ?? existing.contactName ?? null,
           contactTitle: updated.contactTitle ?? existing.contactTitle ?? null,
           linkedinUrl: updated.linkedinUrl ?? existing.linkedinUrl ?? null,
+          openCount: updated.openCount ?? existing.openCount ?? 0,
+          lastOpenedAt: updated.lastOpenedAt ?? existing.lastOpenedAt ?? null,
+          clickCount: updated.clickCount ?? existing.clickCount ?? 0,
+          lastClickedAt: updated.lastClickedAt ?? existing.lastClickedAt ?? null,
         };
         return prev.map((l) => (l.id === updated.id ? merged : l));
       }
@@ -581,6 +586,8 @@ export function DashboardClient() {
 
   const liveDemosCount = leads.filter((l) => Boolean(l.demoUrl)).length;
   const emailedCount = leads.filter((l) => l.emailStatus !== "NOT_SENT").length;
+  const openedLeadsCount = leads.filter((l) => (l.openCount ?? 0) > 0).length;
+  const clickedLeadsCount = leads.filter((l) => (l.clickCount ?? 0) > 0).length;
   const repliedCount = leads.filter(
     (l) => l.replied || l.emailStatus === "REPLIED" || l.emailStatus === "MEETING_BOOKED"
   ).length;
@@ -649,7 +656,7 @@ export function DashboardClient() {
         <LeadFinderPanel isScraping={isScraping} onGenerateLeads={handleGenerateLeads} />
 
         {/* Agency Telemetry KPI Strip */}
-        <section className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-5">
+        <section className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
           {[
             {
               label: "Live Leads",
@@ -671,6 +678,13 @@ export function DashboardClient() {
               sub: `${dueFollowUps} due for 24h bump`,
               icon: Mail,
               accent: "text-blue-400",
+            },
+            {
+              label: "Emails Opened",
+              value: openedLeadsCount,
+              sub: `${emailedCount > 0 ? Math.round((openedLeadsCount / emailedCount) * 100) : 0}% open · ${clickedLeadsCount} clicked`,
+              icon: Eye,
+              accent: "text-cyan-400",
             },
             {
               label: "Client Replies",
