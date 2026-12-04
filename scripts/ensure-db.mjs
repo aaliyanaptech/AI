@@ -194,9 +194,15 @@ async function main() {
       CREATE TABLE IF NOT EXISTS "LeadContactMeta" (
         "leadId" TEXT NOT NULL PRIMARY KEY,
         "contactName" TEXT NOT NULL DEFAULT '',
+        "contactTitle" TEXT NOT NULL DEFAULT '',
+        "linkedinUrl" TEXT NOT NULL DEFAULT '',
         "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     `);
+    await ensureColumns(prisma, "LeadContactMeta", [
+      ["contactTitle", "TEXT NOT NULL DEFAULT ''"],
+      ["linkedinUrl", "TEXT NOT NULL DEFAULT ''"],
+    ]);
 
     console.log("[ensure-db] All database tables verified safely (zero data loss).");
   } finally {

@@ -69,6 +69,9 @@ export interface LeadDTO {
   existingWebsite: string | null;
   extractedEmail: string | null;
   emailSource: string | null;
+  contactName?: string | null;
+  contactTitle?: string | null;
+  linkedinUrl?: string | null;
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;

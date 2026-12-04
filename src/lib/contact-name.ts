@@ -2,32 +2,98 @@ import { prisma } from "./prisma";
 
 let contactMetaTableEnsured = false;
 
+export interface LeadContactMetaRecord {
+  leadId: string;
+  contactName: string;
+  contactTitle: string;
+  linkedinUrl: string;
+}
+
 export async function ensureLeadContactMetaTable(): Promise<void> {
   if (contactMetaTableEnsured) return;
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "LeadContactMeta" (
       "leadId" TEXT NOT NULL PRIMARY KEY,
       "contactName" TEXT NOT NULL DEFAULT '',
+      "contactTitle" TEXT NOT NULL DEFAULT '',
+      "linkedinUrl" TEXT NOT NULL DEFAULT '',
       "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     )
   `);
+  const cols = await prisma
+    .$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("LeadContactMeta")`)
+    .catch(() => []);
+  const names = new Set(cols.map((c) => c.name));
+  if (!names.has("contactTitle")) {
+    await prisma
+      .$executeRawUnsafe(
+        `ALTER TABLE "LeadContactMeta" ADD COLUMN "contactTitle" TEXT NOT NULL DEFAULT ''`
+      )
+      .catch(() => {});
+  }
+  if (!names.has("linkedinUrl")) {
+    await prisma
+      .$executeRawUnsafe(
+        `ALTER TABLE "LeadContactMeta" ADD COLUMN "linkedinUrl" TEXT NOT NULL DEFAULT ''`
+      )
+      .catch(() => {});
+  }
   contactMetaTableEnsured = true;
 }
 
-export async function saveLeadContactName(leadId: string, contactName: string): Promise<void> {
-  const clean = contactName.trim();
-  if (!leadId || !clean) return;
+export async function saveLeadContactMeta(params: {
+  leadId: string;
+  contactName?: string | null;
+  contactTitle?: string | null;
+  linkedinUrl?: string | null;
+}): Promise<void> {
+  const cleanName = (params.contactName ?? "").trim();
+  const cleanTitle = (params.contactTitle ?? "").trim();
+  const cleanUrl = (params.linkedinUrl ?? "").trim();
+  if (!params.leadId || (!cleanName && !cleanTitle && !cleanUrl)) return;
   await ensureLeadContactMetaTable();
   await prisma.$executeRawUnsafe(
-    `INSERT INTO "LeadContactMeta" ("leadId", "contactName", "updatedAt")
-     VALUES (?, ?, ?)
+    `INSERT INTO "LeadContactMeta" ("leadId", "contactName", "contactTitle", "linkedinUrl", "updatedAt")
+     VALUES (?, ?, ?, ?, ?)
      ON CONFLICT("leadId") DO UPDATE SET
-       "contactName" = excluded."contactName",
+       "contactName" = CASE WHEN excluded."contactName" <> '' THEN excluded."contactName" ELSE "LeadContactMeta"."contactName" END,
+       "contactTitle" = CASE WHEN excluded."contactTitle" <> '' THEN excluded."contactTitle" ELSE "LeadContactMeta"."contactTitle" END,
+       "linkedinUrl" = CASE WHEN excluded."linkedinUrl" <> '' THEN excluded."linkedinUrl" ELSE "LeadContactMeta"."linkedinUrl" END,
        "updatedAt" = excluded."updatedAt"`,
-    leadId,
-    clean,
+    params.leadId,
+    cleanName,
+    cleanTitle,
+    cleanUrl,
     new Date().toISOString()
   );
+}
+
+export async function saveLeadContactName(leadId: string, contactName: string): Promise<void> {
+  await saveLeadContactMeta({ leadId, contactName });
+}
+
+export async function getLeadContactMetaMap(): Promise<Map<string, LeadContactMetaRecord>> {
+  await ensureLeadContactMetaTable();
+  const rows = await prisma
+    .$queryRawUnsafe<
+      Array<{
+        leadId: string;
+        contactName: string;
+        contactTitle?: string;
+        linkedinUrl?: string;
+      }>
+    >(`SELECT "leadId", "contactName", "contactTitle", "linkedinUrl" FROM "LeadContactMeta"`)
+    .catch(() => []);
+  const map = new Map<string, LeadContactMetaRecord>();
+  for (const r of rows) {
+    map.set(r.leadId, {
+      leadId: r.leadId,
+      contactName: (r.contactName ?? "").trim(),
+      contactTitle: (r.contactTitle ?? "").trim(),
+      linkedinUrl: (r.linkedinUrl ?? "").trim(),
+    });
+  }
+  return map;
 }
 
 export async function getLeadContactName(leadId: string): Promise<string | null> {

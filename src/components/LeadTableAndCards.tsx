@@ -182,7 +182,7 @@ export function LeadTableAndCards({
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const hay =
-        `${lead.businessName} ${lead.category} ${lead.city} ${lead.extractedEmail ?? ""}`.toLowerCase();
+        `${lead.businessName} ${lead.category} ${lead.city} ${lead.extractedEmail ?? ""} ${lead.contactName ?? ""}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
 
@@ -462,6 +462,28 @@ export function LeadTableAndCards({
                       <span className="mt-0.5 text-xs text-zinc-500">
                         {lead.category} · {lead.city}
                       </span>
+                      {(lead.contactName || lead.linkedinUrl) && (
+                        <div className="mt-1 flex items-center gap-1.5">
+                          {lead.linkedinUrl ? (
+                            <a
+                              href={lead.linkedinUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-[#0A66C2]/40 bg-[#0A66C2]/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 transition hover:bg-[#0A66C2]/30"
+                            >
+                              <span className="font-bold">in</span>
+                              <span className="max-w-[165px] truncate">
+                                {lead.contactName || "LinkedIn Profile"}
+                                {lead.contactTitle ? ` · ${lead.contactTitle}` : ""}
+                              </span>
+                            </a>
+                          ) : (
+                            <span className="inline-flex items-center rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                              {lead.contactName}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {lead.existingWebsite && (
                         <a
                           href={lead.existingWebsite}
@@ -492,7 +514,11 @@ export function LeadTableAndCards({
                       </div>
                     ) : (
                       <span className="font-mono text-[11px] text-zinc-500">
-                        {lead.sourceProvider === "openstreetmap" ? "OSM Live" : "No rating"}
+                        {lead.sourceProvider === "linkedin_serper"
+                          ? "LinkedIn Live"
+                          : lead.sourceProvider === "openstreetmap"
+                            ? "OSM Live"
+                            : "No rating"}
                       </span>
                     )}
                     {lead.aiAudit && (
@@ -628,6 +654,26 @@ export function LeadTableAndCards({
                     <p className="text-xs text-zinc-500">
                       {lead.category} · {lead.city}
                     </p>
+                    {(lead.contactName || lead.linkedinUrl) && (
+                      <div className="mt-1">
+                        {lead.linkedinUrl ? (
+                          <a
+                            href={lead.linkedinUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-[#0A66C2]/40 bg-[#0A66C2]/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-[#0A66C2]/30"
+                          >
+                            <span className="font-bold">in</span>
+                            <span className="max-w-[180px] truncate">
+                              {lead.contactName || "LinkedIn"}
+                              {lead.contactTitle ? ` · ${lead.contactTitle}` : ""}
+                            </span>
+                          </a>
+                        ) : (
+                          <span className="text-[11px] text-zinc-400">{lead.contactName}</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   {lead.rating > 0 && (
                     <div className="flex items-center gap-1 rounded-lg bg-white/[0.04] px-2 py-1">

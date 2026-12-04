@@ -34,11 +34,13 @@ export interface ScrapedBusinessCandidate {
   extractedEmail: string | null;
   emailSource: string | null;
   contactName: string | null;
+  contactTitle?: string | null;
+  linkedinUrl?: string | null;
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
   websiteStatus: WebsiteStatus;
-  sourceProvider: "serper" | "google_places" | "serpapi" | "openstreetmap";
+  sourceProvider: "serper" | "google_places" | "serpapi" | "openstreetmap" | "linkedin_serper";
 }
 
 interface WebsiteEnrichment {

@@ -76,8 +76,16 @@ export function DashboardClient() {
 
   const upsertLeadInState = useCallback((updated: LeadDTO) => {
     setLeads((prev) => {
-      const exists = prev.some((l) => l.id === updated.id);
-      if (exists) return prev.map((l) => (l.id === updated.id ? updated : l));
+      const existing = prev.find((l) => l.id === updated.id);
+      if (existing) {
+        const merged: LeadDTO = {
+          ...updated,
+          contactName: updated.contactName ?? existing.contactName ?? null,
+          contactTitle: updated.contactTitle ?? existing.contactTitle ?? null,
+          linkedinUrl: updated.linkedinUrl ?? existing.linkedinUrl ?? null,
+        };
+        return prev.map((l) => (l.id === updated.id ? merged : l));
+      }
       return [updated, ...prev];
     });
   }, []);
@@ -380,6 +388,8 @@ export function DashboardClient() {
     count: number;
     autoPilot: boolean;
     requireEmail: boolean;
+    source: "google_maps" | "linkedin";
+    roleFilter: "all" | "founder_owner" | "ceo_president" | "doctor_practice" | "partner_director";
   }) => {
     setIsScraping(true);
     let scrapedLeads: LeadDTO[] = [];
@@ -392,6 +402,8 @@ export function DashboardClient() {
           city: params.city,
           count: params.count,
           requireEmail: params.requireEmail,
+          source: params.source,
+          roleFilter: params.roleFilter,
         }),
       });
       const data = (await res.json()) as {

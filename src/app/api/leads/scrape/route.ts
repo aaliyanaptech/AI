@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError } from "@/lib/ai-builder";
-import { saveLeadContactName } from "@/lib/contact-name";
+import { saveLeadContactMeta } from "@/lib/contact-name";
 import { LeadDuplicateAnalyzer } from "@/lib/dedup";
 import { serializeLead } from "@/lib/lead-serializer";
+import { scrapeViaLinkedInSerper } from "@/lib/linkedin-scraper";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
-import { scrapeLeadsRealtime } from "@/lib/scraper";
+import { scrapeLeadsRealtime, type ScrapedBusinessCandidate } from "@/lib/scraper";
 import { getEffectiveSettings } from "@/lib/settings";
 import type { LeadDTO } from "@/lib/types";
 
@@ -15,6 +16,10 @@ const scrapeSchema = z.object({
   city: z.string().trim().min(2, "City is required").max(80),
   count: z.coerce.number().int().min(1).max(50).default(10),
   requireEmail: z.boolean().default(true),
+  source: z.enum(["google_maps", "linkedin"]).default("google_maps"),
+  roleFilter: z
+    .enum(["all", "founder_owner", "ceo_president", "doctor_practice", "partner_director"])
+    .default("all"),
 });
 
 export async function POST(req: NextRequest) {
@@ -28,7 +33,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { category, city, count, requireEmail } = parsed.data;
+    const { category, city, count, requireEmail, source, roleFilter } = parsed.data;
     const [settings, dedupAnalyzer] = await Promise.all([
       getEffectiveSettings(),
       LeadDuplicateAnalyzer.loadFromDatabase(),
@@ -38,90 +43,126 @@ export async function POST(req: NextRequest) {
 
     emitRealtimeEvent({ type: "stage", stage: 1, label: "Find Leads" });
 
-    const { provider, warning } = await scrapeLeadsRealtime({
-      category,
-      city,
-      count,
-      settings,
-      dedup: {
-        requireEmail,
-        checkPreCrawl: (info) => dedupAnalyzer.check(info),
-        checkPostCrawl: (candidate) => dedupAnalyzer.check(candidate),
-        onSkipped: (businessName, reason) => {
-          dedupAnalyzer.skippedCount++;
-          if (dedupAnalyzer.skippedCount <= 8) {
-            emitActivityLog({
-              stage: 1,
-              level: "warning",
-              message: `Duplicate skipped: ${businessName} (${reason})`,
-            });
-          }
-        },
-        onNoEmailSkipped: (businessName) => {
-          noEmailSkipped++;
-          if (noEmailSkipped <= 6) {
-            emitActivityLog({
-              stage: 2,
-              level: "info",
-              message: `Skipped (no public email found): ${businessName}`,
-            });
-          }
-        },
+    const dedupHooks = {
+      requireEmail,
+      checkPreCrawl: (info: {
+        businessName: string;
+        city: string;
+        existingWebsite?: string | null;
+        extractedEmail?: string | null;
+        phone?: string | null;
+      }) => dedupAnalyzer.check(info),
+      checkPostCrawl: (candidate: ScrapedBusinessCandidate) => dedupAnalyzer.check(candidate),
+      onSkipped: (businessName: string, reason: string) => {
+        dedupAnalyzer.skippedCount++;
+        if (dedupAnalyzer.skippedCount <= 8) {
+          emitActivityLog({
+            stage: 1,
+            level: "warning",
+            message: `Duplicate skipped: ${businessName} (${reason})`,
+          });
+        }
       },
-      onCandidate: async (c) => {
-        if (requireEmail && !c.extractedEmail) {
-          noEmailSkipped++;
-          return;
+      onNoEmailSkipped: (businessName: string) => {
+        noEmailSkipped++;
+        if (noEmailSkipped <= 6) {
+          emitActivityLog({
+            stage: 2,
+            level: "info",
+            message: `Skipped (no public email found): ${businessName}`,
+          });
         }
-        // Final safety check & lock-in inside current batch so duplicates are never inserted
-        const finalCheck = dedupAnalyzer.check(c);
-        if (finalCheck.isDuplicate) {
-          dedupAnalyzer.skippedCount++;
-          return;
-        }
-        dedupAnalyzer.remember(c);
-
-        emitRealtimeEvent({ type: "stage", stage: 2, label: "Collect Data" });
-        const created = await prisma.lead.create({
-          data: {
-            slug: c.slug,
-            businessName: c.businessName,
-            category: c.category,
-            city: c.city,
-            address: c.address,
-            phone: c.phone,
-            rating: c.rating,
-            reviewCount: c.reviewCount,
-            reviewsSummary: JSON.stringify(c.reviewsSummary),
-            existingWebsite: c.existingWebsite,
-            extractedEmail: c.extractedEmail,
-            emailSource: c.emailSource,
-            businessDescription: c.businessDescription,
-            scrapedPageTitle: c.scrapedPageTitle,
-            scrapedMetaDescription: c.scrapedMetaDescription,
-            websiteStatus: c.websiteStatus,
-            pipelineStage: 2,
-            emailStatus: "NOT_SENT",
-            sourceProvider: c.sourceProvider,
-          },
-          include: { emails: { orderBy: { createdAt: "asc" } } },
-        });
-
-        if (c.contactName) {
-          await saveLeadContactName(created.id, c.contactName).catch(() => {});
-        }
-
-        const dto = serializeLead(created);
-        createdLeads.push(dto);
-        emitRealtimeEvent({ type: "lead:created", lead: dto });
-        emitActivityLog({
-          stage: 2,
-          level: "success",
-          leadId: dto.id,
-          message: `Found ${dto.businessName}${c.contactName ? ` (${c.contactName})` : ""} · ${dto.extractedEmail || "No Email"}`,
-        });
       },
-    });
+    };
+
+    const handleCandidate = async (c: ScrapedBusinessCandidate) => {
+      if (requireEmail && !c.extractedEmail) {
+        noEmailSkipped++;
+        return;
+      }
+      const finalCheck = dedupAnalyzer.check(c);
+      if (finalCheck.isDuplicate) {
+        dedupAnalyzer.skippedCount++;
+        return;
+      }
+      dedupAnalyzer.remember(c);
+
+      emitRealtimeEvent({ type: "stage", stage: 2, label: "Collect Data" });
+      const created = await prisma.lead.create({
+        data: {
+          slug: c.slug,
+          businessName: c.businessName,
+          category: c.category,
+          city: c.city,
+          address: c.address,
+          phone: c.phone,
+          rating: c.rating,
+          reviewCount: c.reviewCount,
+          reviewsSummary: JSON.stringify(c.reviewsSummary),
+          existingWebsite: c.existingWebsite,
+          extractedEmail: c.extractedEmail,
+          emailSource: c.emailSource,
+          businessDescription: c.businessDescription,
+          scrapedPageTitle: c.scrapedPageTitle,
+          scrapedMetaDescription: c.scrapedMetaDescription,
+          websiteStatus: c.websiteStatus,
+          pipelineStage: 2,
+          emailStatus: "NOT_SENT",
+          sourceProvider: c.sourceProvider,
+        },
+        include: { emails: { orderBy: { createdAt: "asc" } } },
+      });
+
+      if (c.contactName || c.contactTitle || c.linkedinUrl) {
+        await saveLeadContactMeta({
+          leadId: created.id,
+          contactName: c.contactName,
+          contactTitle: c.contactTitle,
+          linkedinUrl: c.linkedinUrl,
+        }).catch(() => {});
+      }
+
+      const dto = serializeLead(created);
+      dto.contactName = c.contactName ?? null;
+      dto.contactTitle = c.contactTitle ?? null;
+      dto.linkedinUrl = c.linkedinUrl ?? null;
+
+      createdLeads.push(dto);
+      emitRealtimeEvent({ type: "lead:created", lead: dto });
+      emitActivityLog({
+        stage: 2,
+        level: "success",
+        leadId: dto.id,
+        message: `Found ${dto.businessName}${c.contactName ? ` (${c.contactName}${c.contactTitle ? ` · ${c.contactTitle}` : ""})` : ""} · ${dto.extractedEmail || "No Email"}`,
+      });
+    };
+
+    let provider: string;
+    let warning: string | undefined;
+
+    if (source === "linkedin") {
+      await scrapeViaLinkedInSerper({
+        category,
+        city,
+        count,
+        roleFilter,
+        apiKey: settings.serperApiKey,
+        onCandidate: handleCandidate,
+        dedup: dedupHooks,
+      });
+      provider = "linkedin_serper";
+    } else {
+      const res = await scrapeLeadsRealtime({
+        category,
+        city,
+        count,
+        settings,
+        onCandidate: handleCandidate,
+        dedup: dedupHooks,
+      });
+      provider = res.provider;
+      warning = res.warning;
+    }
 
     emitRealtimeEvent({ type: "stage", stage: null });
 

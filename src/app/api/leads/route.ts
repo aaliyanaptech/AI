@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getLeadContactMetaMap } from "@/lib/contact-name";
 import { serializeLead } from "@/lib/lead-serializer";
 import { getDefaultEmailAccount } from "@/lib/mail-accounts";
 import { prisma } from "@/lib/prisma";
@@ -9,7 +10,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const [leads, settings, activeMailbox] = await Promise.all([
+    const [leads, settings, activeMailbox, contactMetaMap] = await Promise.all([
       prisma.lead.findMany({
         include: {
           emails: {
@@ -20,9 +21,19 @@ export async function GET() {
       }),
       getEffectiveSettings(),
       getDefaultEmailAccount(),
+      getLeadContactMetaMap().catch(() => new Map()),
     ]);
 
-    const serialized = leads.map(serializeLead);
+    const serialized = leads.map((lead) => {
+      const dto = serializeLead(lead);
+      const meta = contactMetaMap.get(lead.id);
+      if (meta) {
+        dto.contactName = meta.contactName || null;
+        dto.contactTitle = meta.contactTitle || null;
+        dto.linkedinUrl = meta.linkedinUrl || null;
+      }
+      return dto;
+    });
     const now = Date.now();
     const dueFollowUps = serialized.filter(
       (l) =>

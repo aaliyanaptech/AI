@@ -140,11 +140,6 @@ model ExtraAiConfig {
   updatedAt        DateTime @updatedAt
 }
 
-<<<<<<< HEAD
-=======
-// Created at runtime by ensureContactedEmailLogTable() in src/lib/dedup.ts.
-// Declared here so `prisma db push` does not try to drop it.
->>>>>>> 91cd61e9fe63051bb93e0943f6e9694f65908bbe
 model ContactedEmailLog {
   email         String   @id
   businessKey   String   @default("")
@@ -153,7 +148,9 @@ model ContactedEmailLog {
 }
 
 model LeadContactMeta {
-  leadId      String   @id
-  contactName String   @default("")
-  updatedAt   DateTime @default(now())
+  leadId       String   @id
+  contactName  String   @default("")
+  contactTitle String   @default("")
+  linkedinUrl  String   @default("")
+  updatedAt    DateTime @default(now())
 }

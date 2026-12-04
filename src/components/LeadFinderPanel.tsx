@@ -14,12 +14,24 @@ import {
   MailCheck,
   Search,
   Check,
+  Briefcase,
 } from "lucide-react";
 import {
   TOP_NICHE_GROUPS,
   US_STATES_AND_CITIES,
   findStateByCode,
 } from "@/lib/lead-presets";
+import type { LinkedInRolePreset } from "@/lib/linkedin-scraper";
+
+type DiscoverySource = "google_maps" | "linkedin";
+
+const LINKEDIN_ROLE_OPTIONS: Array<{ id: LinkedInRolePreset; label: string }> = [
+  { id: "all", label: "All Decision Makers (Founder / Owner / CEO)" },
+  { id: "founder_owner", label: "Founders & Owners" },
+  { id: "ceo_president", label: "CEOs & Presidents" },
+  { id: "doctor_practice", label: "Doctors & Practice Owners" },
+  { id: "partner_director", label: "Partners & Directors" },
+];
 
 interface LeadFinderPanelProps {
   isScraping: boolean;
@@ -29,12 +41,16 @@ interface LeadFinderPanelProps {
     count: number;
     autoPilot: boolean;
     requireEmail: boolean;
+    source: DiscoverySource;
+    roleFilter: LinkedInRolePreset;
   }) => Promise<void>;
 }
 
 type OpenMenu = "category" | "state" | "city" | null;
 
 export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanelProps) {
+  const [source, setSource] = useState<DiscoverySource>("google_maps");
+  const [roleFilter, setRoleFilter] = useState<LinkedInRolePreset>("all");
   const [category, setCategory] = useState("Dental Clinic");
   const [stateCode, setStateCode] = useState("TX");
   const [city, setCity] = useState("Austin");
@@ -125,6 +141,8 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
       count: Math.min(50, Math.max(1, count)),
       autoPilot,
       requireEmail,
+      source,
+      roleFilter,
     });
   };
 
@@ -136,14 +154,14 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
       {/* Subtle amber accent hairline */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] overflow-hidden rounded-t-2xl bg-gradient-to-r from-transparent via-[#F97316]/60 to-transparent" />
 
-      <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">
             Lead Finder Control Panel
           </h1>
           <p className="text-xs text-zinc-400 sm:text-sm">
-            Discover local businesses without modern websites, extract emails, generate tailored AI
-            demos, and launch autonomous outreach.
+            Discover local businesses &amp; LinkedIn decision-makers, extract verified emails, build
+            tailored AI demos, and launch autonomous outreach.
           </p>
         </div>
 
@@ -184,6 +202,55 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
             <span>Full Autopilot (Build &rarr; Live &rarr; Email)</span>
           </label>
         </div>
+      </div>
+
+      {/* Discovery Source Mode Switch (Google Maps vs LinkedIn Founders & Owners) */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0F] p-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSource("google_maps")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              source === "google_maps"
+                ? "bg-[#F97316] text-white shadow-amber-glow"
+                : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+            }`}
+          >
+            <MapPin className="h-3.5 w-3.5" />
+            <span>Google Maps (Local Businesses)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSource("linkedin")}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+              source === "linkedin"
+                ? "bg-[#0A66C2] text-white shadow-[0_0_20px_rgba(10,102,194,0.35)]"
+                : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5" />
+            <span>LinkedIn (Founders &amp; Owners)</span>
+          </button>
+        </div>
+
+        {source === "linkedin" && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              Target Role:
+            </span>
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value as LinkedInRolePreset)}
+              className="h-8 rounded-lg border border-white/[0.1] bg-[#14141B] px-2.5 text-xs font-medium text-sky-200 focus:border-[#0A66C2] focus:outline-none"
+            >
+              {LINKEDIN_ROLE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       <form
