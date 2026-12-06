@@ -2,7 +2,8 @@ const { app, BrowserWindow, shell, Menu, session, dialog } = require("electron")
 const fs = require("node:fs");
 const path = require("node:path");
 
-const DEFAULT_CLOUD_URL = "https://ai-production-2de88a00.up.railway.app";
+const LEGACY_RAILWAY_URL = "https://ai-production-2de88a00.up.railway.app";
+const DEFAULT_CLOUD_URL = "https://ai-bice-chi-26.vercel.app";
 let mainWindow = null;
 let activeCloudUrl = DEFAULT_CLOUD_URL;
 let pendingOAuthRefresh = false;
@@ -16,10 +17,15 @@ function loadCloudUrl() {
     const raw = fs.readFileSync(getConfigPath(), "utf8");
     const parsed = JSON.parse(raw);
     if (typeof parsed.cloudUrl === "string" && /^https?:\/\//i.test(parsed.cloudUrl.trim())) {
-      return parsed.cloudUrl.trim().replace(/\/$/, "");
+      const normalized = parsed.cloudUrl.trim().replace(/\/$/, "");
+      if (normalized.toLowerCase() === LEGACY_RAILWAY_URL.toLowerCase()) {
+        saveCloudUrl(DEFAULT_CLOUD_URL);
+        return DEFAULT_CLOUD_URL;
+      }
+      return normalized;
     }
   } catch {
-    // Use default Railway production URL
+    // Use default Vercel Cloud production URL
   }
   return DEFAULT_CLOUD_URL;
 }
@@ -42,7 +48,7 @@ function shouldOpenExternally(targetUrl, cloudOrigin) {
     const parsed = new URL(targetUrl);
 
     // Google, Microsoft, and Yahoo block OAuth inside Electron webviews (disallowed_useragent).
-    // Open OAuth flows in the user's real Chrome/Edge browser; Railway saves tokens and syncs back live.
+    // Open OAuth flows in the user's real Chrome/Edge browser; Vercel Cloud saves tokens and syncs back live.
     if (
       parsed.pathname.startsWith("/api/auth/mail/") ||
       parsed.hostname.includes("accounts.google.com") ||
@@ -92,7 +98,7 @@ function createOfflineHtml(targetUrl, reason) {
     <div style="width:52px;height:52px;margin:0 auto 16px;border-radius:14px;background:rgba(249,115,22,0.15);color:#FB923C;display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;">!</div>
     <h2 style="margin:0 0 8px;font-size:18px;font-weight:800;">Connecting to LeadForge AI Cloud...</h2>
     <p style="margin:0 0 14px;font-size:12px;color:#A1A1AA;line-height:1.5;">
-      Railway server may be deploying a fresh update or your internet connection is offline. Retrying automatically in <span id="cd">5</span>s.
+      Vercel Cloud server may be deploying a fresh update or your internet connection is offline. Retrying automatically in <span id="cd">5</span>s.
     </p>
     <p style="margin:0 0 18px;padding:8px 10px;border-radius:10px;background:#0B0B0F;font-size:11px;color:#F87171;font-family:monospace;word-break:break-word;">${reason || "Connection failed"}</p>
     <button onclick="window.location.href='${targetUrl}'" style="cursor:pointer;border:0;border-radius:10px;background:#F97316;color:#fff;font-weight:700;font-size:12px;padding:10px 20px;">Retry Now</button>
@@ -157,7 +163,7 @@ function buildAppMenu() {
           click: () => shell.openExternal(activeCloudUrl),
         },
         {
-          label: "Reset to Default Railway URL",
+          label: "Reset to Default Vercel Cloud URL",
           click: () => {
             activeCloudUrl = DEFAULT_CLOUD_URL;
             saveCloudUrl(activeCloudUrl);
