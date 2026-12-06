@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateSalesAgentReply } from "@/lib/ai-builder";
+import { sendHotLeadAlertEmail } from "@/lib/alerts";
 import { getLeadContactName } from "@/lib/contact-name";
 import { sendTransactionalEmail } from "@/lib/email-sender";
 import { serializeLead } from "@/lib/lead-serializer";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
@@ -193,6 +195,14 @@ export async function POST(req: NextRequest) {
         ? `MEETING BOOKED autonomously with ${dto.businessName}!`
         : `AI Sales Agent replied to ${dto.businessName} (${agentOutput.intent}) via ${delivery.provider}.`,
     });
+
+    await sendHotLeadAlertEmail({
+      eventType: "CLIENT_REPLIED",
+      lead: dto,
+      detail: `Subject: ${inboundSubject}\n\n${inboundText.slice(0, 600)}`,
+      appOrigin: resolvePublicOrigin(req),
+      settings,
+    }).catch(() => {});
 
     return NextResponse.json({
       success: true,

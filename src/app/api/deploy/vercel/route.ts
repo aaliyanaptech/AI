@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError } from "@/lib/ai-builder";
 import { serializeLead } from "@/lib/lead-serializer";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
@@ -50,6 +51,7 @@ export async function POST(req: NextRequest) {
       businessName: lead.businessName,
       html: lead.generatedHtml,
       settings,
+      appOrigin: resolvePublicOrigin(req),
     });
 
     const updated = await prisma.lead.update({

@@ -1,4 +1,5 @@
 import { ConfigurationError } from "./ai-builder";
+import { injectClaimBannerIntoHtml } from "./demo-banner";
 import type { EffectiveSettings } from "./settings";
 
 export interface DeployResult {
@@ -12,14 +13,27 @@ export async function deployHtmlToVercel(params: {
   businessName: string;
   html: string;
   settings: EffectiveSettings;
+  appOrigin?: string;
 }): Promise<DeployResult> {
-  const { slug, html, settings } = params;
+  const { slug, businessName, html, settings, appOrigin } = params;
 
   if (!settings.vercelToken) {
     throw new ConfigurationError(
       "VERCEL_TOKEN is not configured. Add your Vercel Personal Access Token in /settings to deploy live demo websites."
     );
   }
+
+  const finalHtml =
+    appOrigin && appOrigin.startsWith("http")
+      ? injectClaimBannerIntoHtml({
+          html,
+          slug,
+          businessName,
+          agencyName: settings.agencyName,
+          bookingLink: settings.calendarBookingLink,
+          appOrigin,
+        })
+      : html;
 
   const safeProjectName =
     `demo-${slug}`
@@ -38,7 +52,7 @@ export async function deployHtmlToVercel(params: {
     files: [
       {
         file: "index.html",
-        data: html,
+        data: finalHtml,
       },
     ],
     projectSettings: {

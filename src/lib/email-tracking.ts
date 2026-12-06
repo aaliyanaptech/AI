@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
+import { sendHotLeadAlertEmail } from "./alerts";
 import { getLeadContactMetaMap } from "./contact-name";
 import { serializeLead } from "./lead-serializer";
 import { prisma } from "./prisma";
 import { emitActivityLog, emitRealtimeEvent } from "./realtime";
+import type { LeadDTO } from "./types";
 
 export interface LeadTrackingSummary {
   leadId: string;
@@ -119,7 +121,10 @@ function isLikelySecurityScanner(userAgent: string): boolean {
   return SECURITY_SCANNER_UA_RX.test(userAgent);
 }
 
-async function broadcastTrackedLeadUpdate(leadId: string, logMessage: string): Promise<void> {
+async function broadcastTrackedLeadUpdate(
+  leadId: string,
+  logMessage: string
+): Promise<LeadDTO | null> {
   try {
     const [lead, tracking, metaMap] = await Promise.all([
       prisma.lead.findUnique({
@@ -130,7 +135,7 @@ async function broadcastTrackedLeadUpdate(leadId: string, logMessage: string): P
       getLeadContactMetaMap().catch(() => new Map()),
     ]);
 
-    if (!lead) return;
+    if (!lead) return null;
     const dto = serializeLead(lead);
     const meta = metaMap.get(lead.id);
     if (meta) {
@@ -150,14 +155,16 @@ async function broadcastTrackedLeadUpdate(leadId: string, logMessage: string): P
       leadId: lead.id,
       message: logMessage.replace("{business}", lead.businessName),
     });
+    return dto;
   } catch {
-    // Non-fatal
+    return null;
   }
 }
 
 export async function recordEmailOpen(params: {
   trackingId: string;
   userAgent: string;
+  appOrigin?: string;
 }): Promise<{ recorded: boolean; openCount: number }> {
   const row = await prisma.emailTracking
     .findUnique({
@@ -189,10 +196,20 @@ export async function recordEmailOpen(params: {
     },
   });
 
-  await broadcastTrackedLeadUpdate(
+  const updatedDto = await broadcastTrackedLeadUpdate(
     row.leadId,
     `Email OPENED by {business} (${nextCount}x)!`
   );
+
+  // Notify user on repeat open (2x = prospect came back & re-read your note)
+  if (nextCount === 2 && updatedDto) {
+    await sendHotLeadAlertEmail({
+      eventType: "HOT_OPENER",
+      lead: updatedDto,
+      detail: `Opened ${nextCount} times — great moment to send Step 2/4 or follow up.`,
+      appOrigin: params.appOrigin,
+    }).catch(() => {});
+  }
 
   return { recorded: true, openCount: nextCount };
 }
@@ -200,6 +217,7 @@ export async function recordEmailOpen(params: {
 export async function recordEmailClick(params: {
   trackingId: string;
   userAgent: string;
+  appOrigin?: string;
 }): Promise<{ targetUrl: string | null; clickCount: number }> {
   const row = await prisma.emailTracking
     .findUnique({
@@ -246,10 +264,19 @@ export async function recordEmailClick(params: {
       },
     });
 
-    await broadcastTrackedLeadUpdate(
+    const updatedDto = await broadcastTrackedLeadUpdate(
       row.leadId,
       `HOT LEAD: {business} CLICKED your live demo website (${nextClicks}x)!`
     );
+
+    if ((nextClicks === 1 || nextClicks === 3) && updatedDto) {
+      await sendHotLeadAlertEmail({
+        eventType: "DEMO_CLICKED",
+        lead: updatedDto,
+        detail: `Prospect clicked their live demo URL (${nextClicks}x). Follow up within 5 minutes for highest close rate!`,
+        appOrigin: params.appOrigin,
+      }).catch(() => {});
+    }
 
     return { targetUrl: safeUrl, clickCount: nextClicks };
   }

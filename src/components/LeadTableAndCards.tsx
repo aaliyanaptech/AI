@@ -26,8 +26,11 @@ import {
   Check,
   Flame,
   RefreshCw,
+  BarChart3,
+  Download,
 } from "lucide-react";
 import type { EmailStatus, LeadDTO } from "@/lib/types";
+import { CampaignAnalyticsPanel, exportLeadsToCsv } from "./CampaignAnalyticsPanel";
 
 interface LeadTableAndCardsProps {
   leads: LeadDTO[];
@@ -161,6 +164,7 @@ export function LeadTableAndCards({
   onStopAutopilot,
 }: LeadTableAndCardsProps) {
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+  const [showAnalytics, setShowAnalytics] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [copiedDmLeadId, setCopiedDmLeadId] = useState<string | null>(null);
@@ -434,6 +438,32 @@ export function LeadTableAndCards({
                 </span>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAnalytics((v) => !v)}
+              title="View Niche Winner & Funnel Analytics"
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                showAnalytics
+                  ? "border-[#F97316]/50 bg-[#F97316]/18 text-[#FB923C]"
+                  : "border-white/10 bg-white/[0.04] text-zinc-200 hover:border-white/25"
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              <span>Analytics</span>
+            </button>
+
+            {leads.length > 0 && (
+              <button
+                type="button"
+                onClick={() => exportLeadsToCsv(filteredLeads)}
+                title="Export visible leads to CSV / Excel"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:border-white/25"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -533,6 +563,13 @@ export function LeadTableAndCards({
       </div>
 
       {/* Loading / Live Scraping Skeleton */}
+      {showAnalytics && leads.length > 0 && (
+        <CampaignAnalyticsPanel
+          leads={leads}
+          onSelectQuery={(q) => setSearchQuery(q)}
+        />
+      )}
+
       {(isLoading || (isScraping && filteredLeads.length === 0)) && <SkeletonRows />}
 
       {/* Empty State — 100% Real-Time, Zero Fake Data */}

@@ -39,6 +39,8 @@ const DEFAULT_SETTINGS: SettingsPayload = {
   enableMailboxRotation: false,
   sendDelaySeconds: 25,
   autoSyncReplies: true,
+  alertEmail: "",
+  enableEmailAlerts: true,
   vercelToken: "",
   vercelProjectId: "",
   smtpHost: "",
@@ -606,6 +608,46 @@ export function SettingsClient() {
                     </span>
                   </span>
                 </label>
+              </div>
+
+              {/* Instant Hot-Lead Email Alerts (Mobile Gmail / Inbox — Zero Telegram Needed) */}
+              <div className="mb-4 grid gap-4 rounded-xl border border-amber-500/25 bg-[#0B0B0F] p-4 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.06] bg-[#14141B] p-3 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={form.enableEmailAlerts}
+                    onChange={(e) => updateField("enableEmailAlerts", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-[#F97316]"
+                  />
+                  <span>
+                    <strong className="block text-amber-200">
+                      Instant Hot-Lead Email Alerts
+                    </strong>
+                    <span className="text-[11px] text-zinc-400">
+                      Email your phone inbox immediately when a prospect clicks your Demo, submits
+                      &ldquo;Claim This Website&rdquo;, opens 2x, or replies.
+                    </span>
+                  </span>
+                </label>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">
+                      Alert Destination Email (Mobile Gmail / Inbox)
+                    </label>
+                    <span className="font-mono text-[10px] text-zinc-500">ALERT_EMAIL</span>
+                  </div>
+                  <input
+                    type="email"
+                    value={form.alertEmail}
+                    onChange={(e) => updateField("alertEmail", e.target.value)}
+                    placeholder="smartsoftlabs7@gmail.com (defaults to active mailbox)"
+                    className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#14141B] px-3 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                  <p className="mt-1 text-[10px] text-zinc-500">
+                    Leave blank to receive alerts on your active /mail inbox.
+                  </p>
+                </div>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">

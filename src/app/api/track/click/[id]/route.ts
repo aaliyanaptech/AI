@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordEmailClick } from "@/lib/email-tracking";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -13,7 +14,11 @@ export async function GET(
   const userAgent = req.headers.get("user-agent") ?? "";
 
   if (id && /^[a-f0-9]{12,48}$/i.test(id)) {
-    const result = await recordEmailClick({ trackingId: id, userAgent }).catch(() => ({
+    const result = await recordEmailClick({
+      trackingId: id,
+      userAgent,
+      appOrigin: resolvePublicOrigin(req),
+    }).catch(() => ({
       targetUrl: null,
       clickCount: 0,
     }));

@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   RefreshCw,
   Webhook,
+  FileText,
 } from "lucide-react";
 import { PIPELINE_STAGES, type LeadDTO } from "@/lib/types";
 import { EmailStatusBadge } from "./LeadTableAndCards";
@@ -47,6 +48,10 @@ interface LeadInspectorDrawerProps {
     body: string,
     markMeetingBooked?: boolean
   ) => Promise<void>;
+  onGenerateProposal: (
+    leadId: string,
+    regenerate?: boolean
+  ) => Promise<{ proposalUrl: string; lead: LeadDTO } | null>;
   onUpdateEmail: (leadId: string, email: string) => Promise<void>;
 }
 
@@ -61,6 +66,7 @@ export function LeadInspectorDrawer({
   onSendOutreach,
   onSendNextStep,
   onSendDraftReply,
+  onGenerateProposal,
   onUpdateEmail,
 }: LeadInspectorDrawerProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "website" | "thread">(initialTab);
@@ -68,6 +74,7 @@ export function LeadInspectorDrawer({
   const [viewport, setViewport] = useState<"desktop" | "mobile">("desktop");
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [copiedProposal, setCopiedProposal] = useState(false);
   const [editEmail, setEditEmail] = useState("");
   const [savingEmail, setSavingEmail] = useState(false);
   const [draftSubject, setDraftSubject] = useState("");
@@ -223,6 +230,45 @@ export function LeadInspectorDrawer({
                   >
                     <Rocket className="h-3.5 w-3.5" />
                     <span>{lead.demoUrl ? "Redeploy Vercel" : "Deploy to Vercel"}</span>
+                  </button>
+                )}
+                {lead.proposal ? (
+                  <div className="inline-flex items-center gap-1">
+                    <a
+                      href={`/proposal/${lead.slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/40 bg-violet-500/15 px-2.5 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>Open Proposal</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const url = `${window.location.origin}/proposal/${lead.slug}`;
+                        await navigator.clipboard.writeText(url);
+                        setCopiedProposal(true);
+                        setTimeout(() => setCopiedProposal(false), 1800);
+                      }}
+                      title="Copy client proposal link"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#14141B] px-2 py-1.5 text-xs font-medium text-zinc-300 hover:text-white"
+                    >
+                      {copiedProposal ? (
+                        <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onGenerateProposal(lead.id, false)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/35 bg-violet-500/12 px-2.5 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/22"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>1-Click Proposal</span>
                   </button>
                 )}
                 {lead.demoUrl && lead.emailStatus === "NOT_SENT" && (
@@ -705,15 +751,37 @@ export function LeadInspectorDrawer({
                     className="w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] p-3 text-xs leading-relaxed text-zinc-100 focus:border-violet-400 focus:outline-none"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
-                      <input
-                        type="checkbox"
-                        checked={markBooked}
-                        onChange={(e) => setMarkBooked(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded accent-[#10B981]"
-                      />
-                      <span>Mark as Meeting Booked</span>
-                    </label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                        <input
+                          type="checkbox"
+                          checked={markBooked}
+                          onChange={(e) => setMarkBooked(e.target.checked)}
+                          className="h-3.5 w-3.5 rounded accent-[#10B981]"
+                        />
+                        <span>Mark as Meeting Booked</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={Boolean(busyLabel)}
+                        onClick={async () => {
+                          let url = `${window.location.origin}/proposal/${lead.slug}`;
+                          if (!lead.proposal) {
+                            const res = await onGenerateProposal(lead.id, false);
+                            if (res?.proposalUrl) url = res.proposalUrl;
+                          }
+                          setDraftBody((prev) =>
+                            prev.includes(url)
+                              ? prev
+                              : `${prev.trimEnd()}\n\nYou can also view tailored pricing & 48-hour launch options here: ${url}`
+                          );
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                      >
+                        <FileText className="h-3 w-3" />
+                        <span>Insert Proposal Link</span>
+                      </button>
+                    </div>
                     <button
                       type="button"
                       disabled={sendingDraft || !draftBody.trim()}

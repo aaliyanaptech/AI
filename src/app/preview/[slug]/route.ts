@@ -1,8 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { injectClaimBannerIntoHtml } from "@/lib/demo-banner";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
+import { getEffectiveSettings } from "@/lib/settings";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
@@ -29,7 +34,17 @@ export async function GET(
       );
     }
 
-    return new NextResponse(lead.generatedHtml, {
+    const settings = await getEffectiveSettings();
+    const enhancedHtml = injectClaimBannerIntoHtml({
+      html: lead.generatedHtml,
+      slug: lead.slug,
+      businessName: lead.businessName,
+      agencyName: settings.agencyName,
+      bookingLink: settings.calendarBookingLink,
+      appOrigin: resolvePublicOrigin(req),
+    });
+
+    return new NextResponse(enhancedHtml, {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordEmailOpen, TRANSPARENT_1X1_GIF } from "@/lib/email-tracking";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -13,7 +14,11 @@ export async function GET(
   const userAgent = req.headers.get("user-agent") ?? "";
 
   if (id && /^[a-f0-9]{12,48}$/i.test(id)) {
-    await recordEmailOpen({ trackingId: id, userAgent }).catch(() => {});
+    await recordEmailOpen({
+      trackingId: id,
+      userAgent,
+      appOrigin: resolvePublicOrigin(req),
+    }).catch(() => {});
   }
 
   return new NextResponse(TRANSPARENT_1X1_GIF, {

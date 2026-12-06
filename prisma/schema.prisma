@@ -38,6 +38,7 @@ model Lead {
   websitePainPoints      String?       // JSON WebsitePainPointAudit measured from live site
   draftReplySubject      String?       // AI-generated reply draft when inbound reply detected
   draftReplyBody         String?       // AI-generated reply body ready for 1-click Approve & Send
+  proposalJson           String?       // JSON LeadProposal generated on demand for /proposal/[slug]
   followUpDueAt          DateTime?
   followUpSentAt         DateTime?
   meetingBookedAt        DateTime?
@@ -148,6 +149,8 @@ model ExtraAiConfig {
   enableMailboxRotation Boolean  @default(false)
   sendDelaySeconds      Int      @default(25)
   autoSyncReplies       Boolean  @default(true)
+  alertEmail            String   @default("")
+  enableEmailAlerts     Boolean  @default(true)
   updatedAt             DateTime @updatedAt
 }
 

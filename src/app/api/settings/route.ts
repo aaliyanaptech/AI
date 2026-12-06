@@ -25,6 +25,8 @@ const settingsSchema = z.object({
   enableMailboxRotation: z.boolean().optional(),
   sendDelaySeconds: z.coerce.number().int().min(0).max(180).optional(),
   autoSyncReplies: z.boolean().optional(),
+  alertEmail: z.string().optional(),
+  enableEmailAlerts: z.boolean().optional(),
   vercelToken: z.string().optional(),
   vercelProjectId: z.string().optional(),
   smtpHost: z.string().optional(),

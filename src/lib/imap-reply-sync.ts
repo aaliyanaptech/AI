@@ -1,5 +1,6 @@
 import tls from "node:tls";
 import { generateSalesAgentReply } from "./ai-builder";
+import { sendHotLeadAlertEmail } from "./alerts";
 import { getLeadContactMetaMap } from "./contact-name";
 import { getLeadTrackingSummary } from "./email-tracking";
 import { resolveImapHostForSentSync } from "./imap-sent-sync";
@@ -633,6 +634,13 @@ export async function syncAllImapReplies(
           leadId: dto.id,
           message: `New reply synced from ${dto.businessName} (${senderEmail}) via ${imapHost}! Auto follow-ups stopped & AI reply draft ready.`,
         });
+
+        await sendHotLeadAlertEmail({
+          eventType: "CLIENT_REPLIED",
+          lead: dto,
+          detail: `From: ${senderEmail}\nSubject: ${parsedMsg.subject}\n\n${parsedMsg.body.slice(0, 600)}`,
+          settings,
+        }).catch(() => {});
       }
 
       client.close();

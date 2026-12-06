@@ -81,6 +81,24 @@ export function DashboardClient() {
     setLeads((prev) => {
       const existing = prev.find((l) => l.id === updated.id);
       if (existing) {
+        // Trigger lightweight Windows / Browser desktop notification on high-intent buyer events
+        if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+          const prevClicks = existing.clickCount ?? 0;
+          const nextClicks = updated.clickCount ?? 0;
+          if (nextClicks > prevClicks) {
+            new Notification(`HOT LEAD: ${updated.businessName}`, {
+              body: `Clicked your live Vercel website demo (${nextClicks}x)!`,
+            });
+          } else if (!existing.replied && updated.replied) {
+            new Notification(`NEW BUYER SIGNAL: ${updated.businessName}`, {
+              body:
+                updated.emailStatus === "MEETING_BOOKED"
+                  ? "Claimed website / booked a call!"
+                  : "Replied to your outreach email!",
+            });
+          }
+        }
+
         const merged: LeadDTO = {
           ...updated,
           contactName: updated.contactName ?? existing.contactName ?? null,
@@ -94,6 +112,7 @@ export function DashboardClient() {
           sequenceStep: updated.sequenceStep ?? existing.sequenceStep ?? 0,
           draftReplySubject: updated.draftReplySubject ?? existing.draftReplySubject ?? null,
           draftReplyBody: updated.draftReplyBody ?? existing.draftReplyBody ?? null,
+          proposal: updated.proposal ?? existing.proposal ?? null,
         };
         return prev.map((l) => (l.id === updated.id ? merged : l));
       }
@@ -627,6 +646,13 @@ export function DashboardClient() {
   }, [integrations, handleRunFollowUpCron]);
 
   const handleSyncReplies = async () => {
+    if (
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "default"
+    ) {
+      void Notification.requestPermission().catch(() => {});
+    }
     setIsSyncingReplies(true);
     try {
       const res = await fetch("/api/mail-accounts/sync-replies", { method: "POST" });
@@ -792,6 +818,40 @@ export function DashboardClient() {
       );
     } catch (err) {
       pushToast("error", "Send Reply Failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setLeadBusy(leadId, null);
+    }
+  };
+
+  const handleGenerateProposal = async (
+    leadId: string,
+    regenerate = false
+  ): Promise<{ proposalUrl: string; lead: LeadDTO } | null> => {
+    setLeadBusy(leadId, "Building Proposal...");
+    try {
+      const res = await fetch("/api/leads/proposal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId, regenerate }),
+      });
+      const data = (await res.json()) as {
+        lead?: LeadDTO;
+        proposalUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.lead || !data.proposalUrl) {
+        throw new Error(data.error || "Proposal generation failed");
+      }
+      upsertLeadInState(data.lead);
+      pushToast(
+        "success",
+        `Custom Proposal Ready for ${data.lead.businessName}`,
+        data.proposalUrl
+      );
+      return { proposalUrl: data.proposalUrl, lead: data.lead };
+    } catch (err) {
+      pushToast("error", "Proposal Error", err instanceof Error ? err.message : "Unknown error");
+      return null;
     } finally {
       setLeadBusy(leadId, null);
     }
@@ -1083,6 +1143,7 @@ export function DashboardClient() {
           await handleSendNextStep(id);
         }}
         onSendDraftReply={handleSendDraftReply}
+        onGenerateProposal={handleGenerateProposal}
         onUpdateEmail={handleUpdateEmail}
       />
 

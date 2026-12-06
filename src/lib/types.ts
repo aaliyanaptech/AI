@@ -41,6 +41,28 @@ export interface WebsitePainPointAudit {
   primaryHook: string;
 }
 
+export interface ProposalPackage {
+  id: string;
+  name: string;
+  price: string;
+  badge?: string;
+  tagline: string;
+  deliverables: string[];
+  turnaround: string;
+  recommended?: boolean;
+}
+
+export interface LeadProposal {
+  headline: string;
+  summary: string;
+  painPointsSolved: string[];
+  packages: ProposalPackage[];
+  timelineSteps: Array<{ day: string; title: string; detail: string }>;
+  guarantee: string;
+  generatedAt: string;
+  modelUsed: string;
+}
+
 export interface AiWebsiteAudit {
   opportunityScore: number; // 0-100
   statusLabel: string;
@@ -105,6 +127,7 @@ export interface LeadDTO {
   websitePainPoints: WebsitePainPointAudit | null;
   draftReplySubject: string | null;
   draftReplyBody: string | null;
+  proposal: LeadProposal | null;
   followUpDueAt: string | null;
   followUpSentAt: string | null;
   meetingBookedAt: string | null;
@@ -197,6 +220,8 @@ export interface SettingsPayload {
   enableMailboxRotation: boolean;
   sendDelaySeconds: number;
   autoSyncReplies: boolean;
+  alertEmail: string;
+  enableEmailAlerts: boolean;
   vercelToken: string;
   vercelProjectId: string;
   smtpHost: string;

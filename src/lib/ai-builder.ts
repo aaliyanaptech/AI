@@ -6,6 +6,7 @@ import type { EffectiveSettings } from "./settings";
 import type {
   AiWebsiteAudit,
   EmailThreadDTO,
+  LeadProposal,
   ReviewSnippet,
   SalesIntent,
   WebsitePainPointAudit,
@@ -735,4 +736,165 @@ Return strict JSON.`,
     replyBody: sanitized.body,
     meetingNotes: parsed.meetingNotes ?? null,
   };
+}
+
+export async function generateLeadProposal(params: {
+  lead: LeadAiContext;
+  demoUrl: string | null;
+  audit: AiWebsiteAudit | null;
+  settings: EffectiveSettings;
+}): Promise<LeadProposal> {
+  const { lead, demoUrl, audit, settings } = params;
+  const fallbackPainPoints =
+    lead.websitePainPoints?.hooks && lead.websitePainPoints.hooks.length > 0
+      ? lead.websitePainPoints.hooks
+      : audit?.issues && audit.issues.length > 0
+        ? audit.issues
+        : [
+            `Turn mobile local searchers in ${lead.city} into instant quote & call leads`,
+            `Highlight your ${lead.reviewCount > 0 ? `${lead.reviewCount} Google reviews` : "local reputation"} above the fold`,
+            "Sub-1s loading speed + click-to-call & lead capture form",
+          ];
+
+  const defaultPackages: LeadProposal["packages"] = [
+    {
+      id: "starter",
+      name: "Launch Website",
+      price: "$499",
+      tagline: `Launch your custom ${lead.businessName} site on your domain in 48 hours`,
+      deliverables: [
+        "Complete responsive landing page tailored for " + lead.category,
+        "Connected to your custom domain + free SSL",
+        "1-tap Click-to-Call & Quote Request Email Alerts",
+        "Mobile speed optimization & basic Google SEO tags",
+      ],
+      turnaround: "48 Hours",
+      recommended: false,
+    },
+    {
+      id: "growth",
+      name: "Growth + Local SEO",
+      price: "$999",
+      badge: "Most Popular",
+      tagline: `Built to rank higher in ${lead.city} and convert more callers`,
+      deliverables: [
+        "Everything in Launch Website + multi-section service showcase",
+        "Live Google Reviews integration & trust conversion blocks",
+        "Local SEO schema markup + Google Business Profile sync",
+        "Booking calendar + SMS/Email lead instant routing",
+        "30 days priority copy & photo updates",
+      ],
+      turnaround: "3–4 Days",
+      recommended: true,
+    },
+    {
+      id: "partner",
+      name: "Full Digital Partner",
+      price: "$1,499",
+      tagline: "Complete website, ongoing updates, hosting & conversion tracking",
+      deliverables: [
+        "Full custom multi-page web experience for " + lead.businessName,
+        "Dedicated high-speed hosting, backups & uptime monitoring",
+        "Monthly conversion & speed tune-ups + unlimited small edits",
+        "Priority WhatsApp/Email support directly with our senior team",
+      ],
+      turnaround: "5 Days",
+      recommended: false,
+    },
+  ];
+
+  const defaultTimeline = [
+    {
+      day: "Day 1",
+      title: "Quick 10-Min Kickoff & Brand Check",
+      detail: "Confirm your logo, service list, phone number, and any copy tweaks you want.",
+    },
+    {
+      day: "Day 2",
+      title: "Domain, Quote Form & Review Integration",
+      detail: `Connect your custom domain, SSL security, and wire instant lead notifications for ${lead.businessName}.`,
+    },
+    {
+      day: "48h Launch",
+      title: "Go Live & Handover",
+      detail: "Full mobile speed & lead-form testing before flipping the switch live.",
+    },
+  ];
+
+  try {
+    const llm = await runLiveTextGeneration({
+      systemInstruction:
+        "You are a senior web agency strategist writing concise, transparent, high-converting proposal copy for a local US business owner. Never invent fake statistics; keep pricing clear and realistic ($499 / $999 / $1,499). Return ONLY strictly valid JSON.",
+      prompt: `Generate a tailored client proposal JSON for ${lead.businessName} (${lead.category} in ${lead.city}).
+Agency: ${settings.agencyName}
+Live Preview Already Built: ${demoUrl || "Custom homepage preview ready"}
+Measured Findings / Audit:
+- ${fallbackPainPoints.join("\n- ")}
+
+Return JSON with exact keys:
+{
+  "headline": string,
+  "summary": string (2 concise sentences tailored to ${lead.businessName}),
+  "painPointsSolved": string[] (3-4 crisp items),
+  "packages": [
+    { "id": "starter", "name": "Launch Website", "price": "$499", "tagline": string, "deliverables": string[4], "turnaround": "48 Hours", "recommended": false },
+    { "id": "growth", "name": "Growth + Local SEO", "price": "$999", "badge": "Most Popular", "tagline": string, "deliverables": string[4..5], "turnaround": "3-4 Days", "recommended": true },
+    { "id": "partner", "name": "Full Digital Partner", "price": "$1,499", "tagline": string, "deliverables": string[4], "turnaround": "5 Days", "recommended": false }
+  ],
+  "guarantee": string (1 crisp zero-risk guarantee sentence)
+}`,
+      settings,
+      jsonMode: true,
+    });
+
+    const parsed = parseJsonObjectLoose<Partial<LeadProposal>>(llm.text);
+    const validPackages =
+      Array.isArray(parsed.packages) && parsed.packages.length >= 2
+        ? parsed.packages.slice(0, 3).map((p, idx) => ({
+            id: p.id || defaultPackages[idx]?.id || `pkg_${idx}`,
+            name: p.name || defaultPackages[idx]?.name || "Website Package",
+            price: p.price || defaultPackages[idx]?.price || "$999",
+            badge: p.badge || (idx === 1 ? "Most Popular" : undefined),
+            tagline: p.tagline || defaultPackages[idx]?.tagline || "",
+            deliverables:
+              Array.isArray(p.deliverables) && p.deliverables.length > 0
+                ? p.deliverables.map(String)
+                : defaultPackages[idx]?.deliverables ?? [],
+            turnaround: p.turnaround || defaultPackages[idx]?.turnaround || "48 Hours",
+            recommended: typeof p.recommended === "boolean" ? p.recommended : idx === 1,
+          }))
+        : defaultPackages;
+
+    return {
+      headline:
+        parsed.headline ||
+        `Custom Website & Lead Growth Proposal for ${lead.businessName}`,
+      summary:
+        parsed.summary ||
+        `We already built a live custom preview for ${lead.businessName} to help convert more local ${lead.city} searchers into booked calls and quote requests.`,
+      painPointsSolved:
+        Array.isArray(parsed.painPointsSolved) && parsed.painPointsSolved.length > 0
+          ? parsed.painPointsSolved.map(String)
+          : fallbackPainPoints,
+      packages: validPackages,
+      timelineSteps: defaultTimeline,
+      guarantee:
+        parsed.guarantee ||
+        "Zero-risk launch: you review and approve every pixel on your live preview before going live on your domain.",
+      generatedAt: new Date().toISOString(),
+      modelUsed: llm.modelUsed,
+    };
+  } catch {
+    return {
+      headline: `Custom Website & Lead Growth Proposal for ${lead.businessName}`,
+      summary: `We already built a live custom preview for ${lead.businessName} designed to turn local ${lead.city} visitors into direct calls and quote requests.`,
+      painPointsSolved: fallbackPainPoints,
+      packages: defaultPackages,
+      timelineSteps: defaultTimeline,
+      guarantee:
+        "Zero-risk launch: review and approve your finished site on our staging link before connecting your domain.",
+      generatedAt: new Date().toISOString(),
+      modelUsed: "template-fallback",
+    };
+  }
 }

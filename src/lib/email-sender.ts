@@ -32,6 +32,7 @@ export interface SendEmailInput {
   inReplyTo?: string;
   references?: string[];
   ignoreDailyLimit?: boolean;
+  skipSentSync?: boolean;
 }
 
 export interface SendEmailResult {
@@ -241,8 +242,9 @@ export async function sendViaConnection(params: {
   tracking?: EmailTrackingOptions;
   inReplyTo?: string;
   references?: string[];
+  skipSentSync?: boolean;
 }): Promise<SendEmailResult> {
-  const { conn, to, subject, text, storedAccount, tracking } = params;
+  const { conn, to, subject, text, storedAccount, tracking, skipSentSync } = params;
   const inReplyTo = normalizeRfcMessageId(params.inReplyTo);
   const references = (params.references ?? [])
     .map((id) => normalizeRfcMessageId(id))
@@ -338,22 +340,24 @@ export async function sendViaConnection(params: {
     });
 
     // Save a pixel-free copy into Hostinger/Titan/Zoho IMAP Sent folder
-    // so sent outreach emails appear inside Webmail Sent without triggering self-opens
-    await appendSentCopyToImap({
-      provider: conn.provider,
-      smtpHost: conn.smtpHost,
-      smtpUser: conn.smtpUser ?? conn.email,
-      smtpPass: conn.smtpPass,
-      from: formattedFrom,
-      to,
-      replyTo,
-      subject,
-      text: finalText,
-      html: finalHtmlWithoutPixel,
-      messageId: info.messageId,
-      inReplyTo,
-      references,
-    }).catch(() => {});
+    // unless skipSentSync is set (e.g., internal hot-lead alerts to yourself)
+    if (!skipSentSync) {
+      await appendSentCopyToImap({
+        provider: conn.provider,
+        smtpHost: conn.smtpHost,
+        smtpUser: conn.smtpUser ?? conn.email,
+        smtpPass: conn.smtpPass,
+        from: formattedFrom,
+        to,
+        replyTo,
+        subject,
+        text: finalText,
+        html: finalHtmlWithoutPixel,
+        messageId: info.messageId,
+        inReplyTo,
+        references,
+      }).catch(() => {});
+    }
 
     return {
       provider: "smtp",
@@ -380,6 +384,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
     inReplyTo,
     references,
     ignoreDailyLimit,
+    skipSentSync,
   } = input;
 
   let activeAccount: EmailAccountRecord | null = accountOverride ?? null;
@@ -420,6 +425,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       tracking,
       inReplyTo,
       references,
+      skipSentSync,
     });
     if (!ignoreDailyLimit) {
       await recordMailboxSend(activeAccount.id).catch(() => {});
@@ -449,6 +455,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       tracking,
       inReplyTo,
       references,
+      skipSentSync,
     });
   }
 
@@ -471,6 +478,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       tracking,
       inReplyTo,
       references,
+      skipSentSync,
     });
   }
 

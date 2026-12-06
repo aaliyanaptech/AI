@@ -74,6 +74,8 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     enableMailboxRotation: extra?.enableMailboxRotation ?? false,
     sendDelaySeconds: Math.max(0, Math.min(180, extra?.sendDelaySeconds ?? 25)),
     autoSyncReplies: extra?.autoSyncReplies ?? true,
+    alertEmail: (extra?.alertEmail ?? process.env.ALERT_EMAIL ?? "").trim(),
+    enableEmailAlerts: extra?.enableEmailAlerts ?? true,
     vercelToken: pick(rowExists, row?.vercelToken, "VERCEL_TOKEN"),
     vercelProjectId: safeVercelProjectId,
     smtpHost: pick(rowExists, row?.smtpHost, "SMTP_HOST"),
@@ -168,6 +170,8 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
         ? Math.max(0, Math.min(180, Math.round(Number(payload.sendDelaySeconds) || 0)))
         : current.sendDelaySeconds,
     autoSyncReplies: payload.autoSyncReplies ?? current.autoSyncReplies,
+    alertEmail: clean(payload.alertEmail, current.alertEmail),
+    enableEmailAlerts: payload.enableEmailAlerts ?? current.enableEmailAlerts,
     vercelToken: clean(payload.vercelToken, current.vercelToken),
     vercelProjectId: clean(payload.vercelProjectId, current.vercelProjectId),
     smtpHost: clean(payload.smtpHost, current.smtpHost),
@@ -249,6 +253,8 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       enableMailboxRotation: next.enableMailboxRotation,
       sendDelaySeconds: next.sendDelaySeconds,
       autoSyncReplies: next.autoSyncReplies,
+      alertEmail: next.alertEmail,
+      enableEmailAlerts: next.enableEmailAlerts,
     },
     update: {
       groqApiKey: next.groqApiKey,
@@ -260,6 +266,8 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       enableMailboxRotation: next.enableMailboxRotation,
       sendDelaySeconds: next.sendDelaySeconds,
       autoSyncReplies: next.autoSyncReplies,
+      alertEmail: next.alertEmail,
+      enableEmailAlerts: next.enableEmailAlerts,
     },
   });
 
