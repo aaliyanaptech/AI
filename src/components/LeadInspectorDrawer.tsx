@@ -40,6 +40,13 @@ interface LeadInspectorDrawerProps {
   onBuildLead: (leadId: string) => Promise<void>;
   onDeployLead: (leadId: string) => Promise<void>;
   onSendOutreach: (leadId: string) => Promise<void>;
+  onSendNextStep: (leadId: string) => Promise<void>;
+  onSendDraftReply: (
+    leadId: string,
+    subject: string,
+    body: string,
+    markMeetingBooked?: boolean
+  ) => Promise<void>;
   onUpdateEmail: (leadId: string, email: string) => Promise<void>;
 }
 
@@ -52,6 +59,8 @@ export function LeadInspectorDrawer({
   onBuildLead,
   onDeployLead,
   onSendOutreach,
+  onSendNextStep,
+  onSendDraftReply,
   onUpdateEmail,
 }: LeadInspectorDrawerProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "website" | "thread">(initialTab);
@@ -61,6 +70,10 @@ export function LeadInspectorDrawer({
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [editEmail, setEditEmail] = useState("");
   const [savingEmail, setSavingEmail] = useState(false);
+  const [draftSubject, setDraftSubject] = useState("");
+  const [draftBody, setDraftBody] = useState("");
+  const [markBooked, setMarkBooked] = useState(false);
+  const [sendingDraft, setSendingDraft] = useState(false);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -69,6 +82,12 @@ export function LeadInspectorDrawer({
   useEffect(() => {
     setEditEmail(lead?.extractedEmail ?? "");
   }, [lead?.extractedEmail, lead?.id]);
+
+  useEffect(() => {
+    setDraftSubject(lead?.draftReplySubject ?? "");
+    setDraftBody(lead?.draftReplyBody ?? "");
+    setMarkBooked(false);
+  }, [lead?.draftReplySubject, lead?.draftReplyBody, lead?.id]);
 
   if (!lead) return null;
 
@@ -324,6 +343,68 @@ export function LeadInspectorDrawer({
                 </div>
               </div>
 
+              {/* Measured Live Website Pain Points */}
+              {lead.websitePainPoints && (
+                <div className="rounded-2xl border border-amber-500/25 bg-[#14141B] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      Measured Live Website Pain Points (Auto-Used in Outreach Hook)
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                      {lead.websitePainPoints.loadTimeMs !== null && (
+                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 text-zinc-300">
+                          Load {(lead.websitePainPoints.loadTimeMs / 1000).toFixed(1)}s
+                        </span>
+                      )}
+                      <span
+                        className={`rounded px-1.5 py-0.5 ${
+                          lead.websitePainPoints.hasHttps
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-red-500/15 text-red-300"
+                        }`}
+                      >
+                        {lead.websitePainPoints.hasHttps ? "HTTPS" : "No SSL"}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 ${
+                          lead.websitePainPoints.hasViewportMeta
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-amber-500/15 text-amber-300"
+                        }`}
+                      >
+                        {lead.websitePainPoints.hasViewportMeta ? "Mobile Viewport" : "No Viewport"}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 ${
+                          lead.websitePainPoints.hasQuoteForm
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-amber-500/15 text-amber-300"
+                        }`}
+                      >
+                        {lead.websitePainPoints.hasQuoteForm ? "Quote Form" : "No Quote Form"}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 ${
+                          lead.websitePainPoints.hasPhoneLink
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-amber-500/15 text-amber-300"
+                        }`}
+                      >
+                        {lead.websitePainPoints.hasPhoneLink ? "Click-to-Call" : "No Click-to-Call"}
+                      </span>
+                    </div>
+                  </div>
+                  <ul className="mt-2.5 space-y-1.5 text-xs text-zinc-300">
+                    {lead.websitePainPoints.hooks.map((hook, idx) => (
+                      <li key={idx} className="flex items-start gap-2">
+                        <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#F97316]" />
+                        <span>{hook}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {/* AI Website Audit Card */}
               {lead.aiAudit ? (
                 <div className="space-y-4 rounded-2xl border border-white/[0.08] bg-[#14141B] p-5">
@@ -569,6 +650,94 @@ export function LeadInspectorDrawer({
           {/* TAB 3: LIVE EMAIL CONVERSATION THREAD */}
           {activeTab === "thread" && (
             <div className="space-y-5">
+              {/* Threaded 4-Step Quick Action Bar */}
+              {!lead.replied &&
+                lead.emailStatus !== "REPLIED" &&
+                lead.emailStatus !== "MEETING_BOOKED" &&
+                lead.demoUrl &&
+                lead.extractedEmail &&
+                lead.sequenceStep >= 1 &&
+                lead.sequenceStep < 4 && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/30 bg-amber-500/[0.07] p-4">
+                    <div className="text-xs">
+                      <p className="font-bold text-amber-200">
+                        4-Step Sequence Progress: Step {lead.sequenceStep}/4 Sent
+                      </p>
+                      <p className="mt-0.5 text-zinc-400">
+                        Send Step {lead.sequenceStep + 1}/4 inside this same email thread (Re: + In-Reply-To headers).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyLabel)}
+                      onClick={() => onSendNextStep(lead.id)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Send Sequence Step {lead.sequenceStep + 1}/4</span>
+                    </button>
+                  </div>
+                )}
+
+              {/* AI Smart Reply Draft Box (populated by IMAP reply sync) */}
+              {lead.draftReplyBody && (
+                <div className="space-y-3 rounded-2xl border border-violet-400/40 bg-violet-500/[0.08] p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-200">
+                      <Sparkles className="h-4 w-4 text-[#FB923C]" />
+                      AI Reply Draft Ready (Detected via Inbox)
+                    </h4>
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                      Follow-ups Auto-Stopped
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={draftSubject}
+                    onChange={(e) => setDraftSubject(e.target.value)}
+                    placeholder="Reply subject..."
+                    className="h-9 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 font-mono text-xs text-white focus:border-violet-400 focus:outline-none"
+                  />
+                  <textarea
+                    rows={5}
+                    value={draftBody}
+                    onChange={(e) => setDraftBody(e.target.value)}
+                    className="w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] p-3 text-xs leading-relaxed text-zinc-100 focus:border-violet-400 focus:outline-none"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={markBooked}
+                        onChange={(e) => setMarkBooked(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded accent-[#10B981]"
+                      />
+                      <span>Mark as Meeting Booked</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={sendingDraft || !draftBody.trim()}
+                      onClick={async () => {
+                        setSendingDraft(true);
+                        try {
+                          await onSendDraftReply(lead.id, draftSubject, draftBody, markBooked);
+                        } finally {
+                          setSendingDraft(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#10B981] px-4 py-2 text-xs font-bold text-[#0B0B0F] hover:brightness-110 disabled:opacity-50"
+                    >
+                      {sendingDraft ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      <span>Approve &amp; Send Reply</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {lead.emails.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#14141B] p-10 text-center">
                   <Mail className="mx-auto mb-2.5 h-6 w-6 text-[#F97316]" />

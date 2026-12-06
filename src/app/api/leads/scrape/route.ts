@@ -10,6 +10,7 @@ import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { scrapeLeadsRealtime, type ScrapedBusinessCandidate } from "@/lib/scraper";
 import { getEffectiveSettings } from "@/lib/settings";
 import type { LeadDTO } from "@/lib/types";
+import { buildNoWebsitePainPointAudit } from "@/lib/website-audit";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -108,6 +109,16 @@ export async function POST(req: NextRequest) {
           businessDescription: c.businessDescription,
           scrapedPageTitle: c.scrapedPageTitle,
           scrapedMetaDescription: c.scrapedMetaDescription,
+          websitePainPoints: JSON.stringify(
+            c.websitePainPoints ??
+              buildNoWebsitePainPointAudit({
+                businessName: c.businessName,
+                city: c.city,
+                rating: c.rating,
+                reviewCount: c.reviewCount,
+                websiteStatus: c.websiteStatus,
+              })
+          ),
           websiteStatus: c.websiteStatus,
           pipelineStage: 2,
           emailStatus: "NOT_SENT",

@@ -488,17 +488,27 @@ function buildRfc2822MultipartEmail(params: {
   subject: string;
   text: string;
   html: string;
+  inReplyTo?: string;
+  references?: string[];
 }): string {
   const boundary = `leadforge_boundary_${Date.now().toString(36)}`;
   const encodedSubject = `=?UTF-8?B?${Buffer.from(params.subject, "utf8").toString("base64")}?=`;
 
-  const raw = [
+  const headers = [
     `From: ${params.from}`,
     `To: ${params.to}`,
     `Reply-To: ${params.replyTo}`,
     `Subject: ${encodedSubject}`,
+    ...(params.inReplyTo ? [`In-Reply-To: ${params.inReplyTo}`] : []),
+    ...(params.references && params.references.length > 0
+      ? [`References: ${params.references.join(" ")}`]
+      : []),
     `MIME-Version: 1.0`,
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
+  ];
+
+  const raw = [
+    ...headers,
     ``,
     `--${boundary}`,
     `Content-Type: text/plain; charset="UTF-8"`,
@@ -578,8 +588,10 @@ export async function sendViaOAuthAccount(params: {
   finalText: string;
   finalHtml: string;
   replyTo?: string;
+  inReplyTo?: string;
+  references?: string[];
 }): Promise<{ externalMessageId: string; sender: string }> {
-  const { account, to, subject, finalText, finalHtml } = params;
+  const { account, to, subject, finalText, finalHtml, inReplyTo, references } = params;
   const accessToken = await getFreshOAuthAccessToken(account);
   const replyTo = (params.replyTo || account.replyTo || account.email).trim();
   const formattedFrom = `${account.displayName || "LeadForge Digital"} <${account.email}>`;
@@ -592,6 +604,8 @@ export async function sendViaOAuthAccount(params: {
       subject,
       text: finalText,
       html: finalHtml,
+      inReplyTo,
+      references,
     });
 
     const res = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
@@ -627,6 +641,16 @@ export async function sendViaOAuthAccount(params: {
           },
           toRecipients: [{ emailAddress: { address: to } }],
           replyTo: [{ emailAddress: { address: replyTo } }],
+          ...(inReplyTo || (references && references.length > 0)
+            ? {
+                internetMessageHeaders: [
+                  ...(inReplyTo ? [{ name: "In-Reply-To", value: inReplyTo }] : []),
+                  ...(references && references.length > 0
+                    ? [{ name: "References", value: references.join(" ") }]
+                    : []),
+                ],
+              }
+            : {}),
         },
         saveToSentItems: true,
       }),
@@ -662,6 +686,8 @@ export async function sendViaOAuthAccount(params: {
       subject,
       text: finalText,
       html: finalHtml,
+      ...(inReplyTo ? { inReplyTo } : {}),
+      ...(references && references.length > 0 ? { references: references.join(" ") } : {}),
     });
     return { externalMessageId: info.messageId || `yahoo_${Date.now()}`, sender: account.email };
   }

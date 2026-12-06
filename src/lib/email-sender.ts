@@ -1,9 +1,9 @@
 import nodemailer from "nodemailer";
 import { ConfigurationError } from "./ai-builder";
+import { recordMailboxSend, selectMailboxForSend } from "./deliverability";
 import { appendSentCopyToImap } from "./imap-sent-sync";
 import {
   extractSignatureConfig,
-  getDefaultEmailAccount,
   type EmailAccountRecord,
 } from "./mail-accounts";
 import { sendViaOAuthAccount, verifyOAuthAccount } from "./oauth-mail";
@@ -29,12 +29,16 @@ export interface SendEmailInput {
   settings: EffectiveSettings;
   accountOverride?: EmailAccountRecord | null;
   tracking?: EmailTrackingOptions;
+  inReplyTo?: string;
+  references?: string[];
+  ignoreDailyLimit?: boolean;
 }
 
 export interface SendEmailResult {
   provider: "resend" | "smtp";
   externalMessageId: string;
   sender: string;
+  accountId?: string;
   accountLabel?: string;
 }
 
@@ -218,6 +222,15 @@ export async function verifyMailConnection(
   }
 }
 
+function normalizeRfcMessageId(raw?: string | null): string | undefined {
+  const s = (raw ?? "").trim();
+  if (!s) return undefined;
+  if (s.startsWith("<") && s.endsWith(">")) return s;
+  if (s.includes("@")) return `<${s.replace(/^<+|>+$/g, "")}>`;
+  if (/^[0-9a-f-]{16,}$/i.test(s)) return `<${s}@resend.dev>`;
+  return undefined;
+}
+
 export async function sendViaConnection(params: {
   conn: MailConnectionInput;
   to: string;
@@ -226,8 +239,15 @@ export async function sendViaConnection(params: {
   replyTo?: string;
   storedAccount?: EmailAccountRecord | null;
   tracking?: EmailTrackingOptions;
+  inReplyTo?: string;
+  references?: string[];
 }): Promise<SendEmailResult> {
   const { conn, to, subject, text, storedAccount, tracking } = params;
+  const inReplyTo = normalizeRfcMessageId(params.inReplyTo);
+  const references = (params.references ?? [])
+    .map((id) => normalizeRfcMessageId(id))
+    .filter((id): id is string => Boolean(id));
+
   const { finalText, finalHtml, finalHtmlWithoutPixel } = buildFinalEmailBodies(
     text,
     conn.signature,
@@ -242,11 +262,14 @@ export async function sendViaConnection(params: {
       finalText,
       finalHtml,
       replyTo: params.replyTo,
+      inReplyTo,
+      references,
     });
     return {
       provider: "smtp",
       externalMessageId: res.externalMessageId,
       sender: res.sender,
+      accountId: storedAccount.id,
       accountLabel: storedAccount.label,
     };
   }
@@ -265,6 +288,10 @@ export async function sendViaConnection(params: {
     if (!apiKey) {
       throw new ConfigurationError("Resend API Key is missing for this mailbox.");
     }
+    const threadHeaders: Record<string, string> = {};
+    if (inReplyTo) threadHeaders["In-Reply-To"] = inReplyTo;
+    if (references.length > 0) threadHeaders["References"] = references.join(" ");
+
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
@@ -278,6 +305,7 @@ export async function sendViaConnection(params: {
         text: finalText,
         html: finalHtml,
         reply_to: replyTo,
+        ...(Object.keys(threadHeaders).length > 0 ? { headers: threadHeaders } : {}),
       }),
       signal: AbortSignal.timeout(15000),
     });
@@ -291,6 +319,8 @@ export async function sendViaConnection(params: {
       provider: "resend",
       externalMessageId: payload.id ?? `resend_${Date.now()}`,
       sender: fromAddress,
+      accountId: storedAccount?.id,
+      accountLabel: storedAccount?.label,
     };
   }
 
@@ -303,6 +333,8 @@ export async function sendViaConnection(params: {
       subject,
       text: finalText,
       html: finalHtml,
+      ...(inReplyTo ? { inReplyTo } : {}),
+      ...(references.length > 0 ? { references: references.join(" ") } : {}),
     });
 
     // Save a pixel-free copy into Hostinger/Titan/Zoho IMAP Sent folder
@@ -319,12 +351,16 @@ export async function sendViaConnection(params: {
       text: finalText,
       html: finalHtmlWithoutPixel,
       messageId: info.messageId,
+      inReplyTo,
+      references,
     }).catch(() => {});
 
     return {
       provider: "smtp",
       externalMessageId: info.messageId ?? `smtp_${Date.now()}`,
       sender: fromAddress,
+      accountId: storedAccount?.id,
+      accountLabel: storedAccount?.label,
     };
   } catch (err) {
     const raw = err instanceof Error ? err.message : "SMTP send failed";
@@ -333,13 +369,36 @@ export async function sendViaConnection(params: {
 }
 
 export async function sendTransactionalEmail(input: SendEmailInput): Promise<SendEmailResult> {
-  const { to, subject, text, replyTo, settings, accountOverride, tracking } = input;
+  const {
+    to,
+    subject,
+    text,
+    replyTo,
+    settings,
+    accountOverride,
+    tracking,
+    inReplyTo,
+    references,
+    ignoreDailyLimit,
+  } = input;
 
-  const activeAccount =
-    accountOverride !== undefined ? accountOverride : await getDefaultEmailAccount();
+  let activeAccount: EmailAccountRecord | null = accountOverride ?? null;
+  if (accountOverride === undefined) {
+    const selection = await selectMailboxForSend({
+      enableRotation: settings.enableMailboxRotation,
+      ignoreDailyLimit,
+    });
+    if (selection.allLimitReached) {
+      throw new ConfigurationError(
+        selection.limitMessage || "Daily safe sending cap reached for connected mailboxes.",
+        429
+      );
+    }
+    activeAccount = selection.account;
+  }
 
   if (activeAccount) {
-    return sendViaConnection({
+    const result = await sendViaConnection({
       storedAccount: activeAccount,
       conn: {
         provider: activeAccount.provider,
@@ -359,7 +418,13 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       text,
       replyTo,
       tracking,
+      inReplyTo,
+      references,
     });
+    if (!ignoreDailyLimit) {
+      await recordMailboxSend(activeAccount.id).catch(() => {});
+    }
+    return result;
   }
 
   const fromAddress = settings.fromEmail || settings.smtpUser;
@@ -382,6 +447,8 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       text,
       replyTo,
       tracking,
+      inReplyTo,
+      references,
     });
   }
 
@@ -402,6 +469,8 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       text,
       replyTo,
       tracking,
+      inReplyTo,
+      references,
     });
   }
 

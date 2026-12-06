@@ -24,6 +24,8 @@ import {
   MousePointerClick,
   Copy,
   Check,
+  Flame,
+  RefreshCw,
 } from "lucide-react";
 import type { EmailStatus, LeadDTO } from "@/lib/types";
 
@@ -34,6 +36,7 @@ interface LeadTableAndCardsProps {
   busyLeadIds: Record<string, string>;
   dueFollowUps: number;
   isRunningCron: boolean;
+  isSyncingReplies: boolean;
   isAutoRunning: boolean;
   autoProgress: { done: number; total: number; currentName: string } | null;
   selectedStageFilter: number | null;
@@ -41,8 +44,11 @@ interface LeadTableAndCardsProps {
   onBuildLead: (leadId: string) => Promise<void>;
   onDeployLead: (leadId: string) => Promise<void>;
   onSendOutreach: (leadId: string) => Promise<void>;
+  onSendNextStep: (leadId: string) => Promise<void>;
   onDeleteLead: (leadId: string) => Promise<void>;
   onRunFollowUpCron: () => Promise<void>;
+  onSyncReplies: () => Promise<void>;
+  onFollowUpHotOpeners: () => Promise<void>;
   onRunFullAutopilot: () => Promise<void>;
   onStopAutopilot: () => void;
 }
@@ -138,6 +144,7 @@ export function LeadTableAndCards({
   busyLeadIds,
   dueFollowUps,
   isRunningCron,
+  isSyncingReplies,
   isAutoRunning,
   autoProgress,
   selectedStageFilter,
@@ -145,8 +152,11 @@ export function LeadTableAndCards({
   onBuildLead,
   onDeployLead,
   onSendOutreach,
+  onSendNextStep,
   onDeleteLead,
   onRunFollowUpCron,
+  onSyncReplies,
+  onFollowUpHotOpeners,
   onRunFullAutopilot,
   onStopAutopilot,
 }: LeadTableAndCardsProps) {
@@ -199,6 +209,18 @@ export function LeadTableAndCards({
     if (statusFilter === "NEEDS_REDESIGN" && lead.websiteStatus !== "NEEDS_REDESIGN") return false;
     if (statusFilter === "DEMO_LIVE" && !lead.demoUrl) return false;
     if (statusFilter === "OPENED" && (lead.openCount ?? 0) === 0) return false;
+    if (
+      statusFilter === "HOT_OPENERS" &&
+      !(
+        (lead.openCount ?? 0) > 0 &&
+        !lead.replied &&
+        lead.emailStatus !== "REPLIED" &&
+        lead.emailStatus !== "MEETING_BOOKED" &&
+        lead.sequenceStep >= 1 &&
+        lead.sequenceStep < 4
+      )
+    )
+      return false;
     if (statusFilter === "CLICKED" && (lead.clickCount ?? 0) === 0) return false;
     if (statusFilter === "EMAILED" && lead.emailStatus !== "EMAILED") return false;
     if (statusFilter === "REPLIED" && lead.emailStatus !== "REPLIED") return false;
@@ -218,6 +240,18 @@ export function LeadTableAndCards({
     (l) =>
       Boolean(l.extractedEmail) &&
       (!l.generatedHtml || !l.demoUrl || l.emailStatus === "NOT_SENT")
+  ).length;
+
+  const hotOpenersCount = leads.filter(
+    (l) =>
+      (l.openCount ?? 0) > 0 &&
+      !l.replied &&
+      l.emailStatus !== "REPLIED" &&
+      l.emailStatus !== "MEETING_BOOKED" &&
+      l.sequenceStep >= 1 &&
+      l.sequenceStep < 4 &&
+      Boolean(l.extractedEmail) &&
+      Boolean(l.demoUrl)
   ).length;
 
   const renderNextActionButton = (lead: LeadDTO) => {
@@ -274,15 +308,37 @@ export function LeadTableAndCards({
       );
     }
 
+    const canSendNextStep =
+      !lead.replied &&
+      lead.emailStatus !== "REPLIED" &&
+      lead.emailStatus !== "MEETING_BOOKED" &&
+      Boolean(lead.extractedEmail) &&
+      Boolean(lead.demoUrl) &&
+      lead.sequenceStep >= 1 &&
+      lead.sequenceStep < 4;
+
     return (
-      <button
-        type="button"
-        onClick={() => onInspectLead(lead, "thread")}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-[#F97316]/40 hover:text-white"
-      >
-        <MessageSquare className="h-3.5 w-3.5 text-[#F97316]" />
-        <span>Thread ({lead.emails.length})</span>
-      </button>
+      <div className="flex items-center gap-1.5">
+        {canSendNextStep && (
+          <button
+            type="button"
+            onClick={() => onSendNextStep(lead.id)}
+            title={`Send threaded Re: follow-up Step ${lead.sequenceStep + 1}/4`}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2.5 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25"
+          >
+            <Send className="h-3 w-3" />
+            <span>Step {lead.sequenceStep + 1}/4</span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => onInspectLead(lead, "thread")}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-[#F97316]/40 hover:text-white"
+        >
+          <MessageSquare className="h-3.5 w-3.5 text-[#F97316]" />
+          <span>Thread ({lead.emails.length})</span>
+        </button>
+      </div>
     );
   };
 
@@ -331,11 +387,39 @@ export function LeadTableAndCards({
               )
             )}
 
+            {hotOpenersCount > 0 && !isAutoRunning && (
+              <button
+                type="button"
+                onClick={onFollowUpHotOpeners}
+                disabled={isScraping || isRunningCron}
+                title="Send threaded Re: follow-ups to prospects who opened your email but haven't replied yet"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25 disabled:opacity-50"
+              >
+                <Flame className="h-3.5 w-3.5 text-[#FB923C]" />
+                <span>Follow Up Hot Openers ({hotOpenersCount})</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onSyncReplies}
+              disabled={isSyncingReplies}
+              title="Scan Hostinger/IMAP Inbox for live client replies and generate AI reply drafts"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/35 bg-violet-500/12 px-3 py-2 text-xs font-semibold text-violet-200 transition hover:bg-violet-500/22 disabled:opacity-50"
+            >
+              {isSyncingReplies ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              <span>Sync Replies</span>
+            </button>
+
             <button
               type="button"
               onClick={onRunFollowUpCron}
               disabled={isRunningCron}
-              title="Run /api/cron/follow-up to email unreplied leads past their 24h follow-up window"
+              title="Run 4-step sequence sweep + inbox reply sync"
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
             >
               {isRunningCron ? (
@@ -343,7 +427,7 @@ export function LeadTableAndCards({
               ) : (
                 <Clock className="h-3.5 w-3.5" />
               )}
-              <span>Run 24h Follow-Up Cron</span>
+              <span>Run Sequence Sweep</span>
               {dueFollowUps > 0 && (
                 <span className="rounded-full bg-[#10B981] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#0B0B0F]">
                   {dueFollowUps} due
@@ -369,6 +453,10 @@ export function LeadTableAndCards({
               {
                 id: "DEMO_LIVE",
                 label: `Live on Vercel (${leads.filter((l) => Boolean(l.demoUrl)).length})`,
+              },
+              {
+                id: "HOT_OPENERS",
+                label: `Hot Openers (${hotOpenersCount})`,
               },
               {
                 id: "OPENED",
@@ -645,7 +733,24 @@ export function LeadTableAndCards({
                   {/* Email Status */}
                   <td className="px-4 py-4">
                     <div className="flex flex-col items-start gap-1">
-                      <EmailStatusBadge status={lead.emailStatus} />
+                      <div className="flex flex-wrap items-center gap-1">
+                        <EmailStatusBadge status={lead.emailStatus} />
+                        {lead.sequenceStep > 0 && (
+                          <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                            Step {lead.sequenceStep}/4
+                          </span>
+                        )}
+                      </div>
+                      {lead.draftReplyBody && (
+                        <button
+                          type="button"
+                          onClick={() => onInspectLead(lead, "thread")}
+                          className="inline-flex items-center gap-1 rounded-full border border-violet-400/45 bg-violet-500/18 px-2 py-0.5 text-[10px] font-bold text-violet-200 hover:bg-violet-500/30"
+                        >
+                          <Sparkles className="h-2.5 w-2.5" />
+                          <span>AI Draft Ready</span>
+                        </button>
+                      )}
                       {(lead.openCount ?? 0) > 0 && (
                         <span
                           title={
@@ -672,13 +777,16 @@ export function LeadTableAndCards({
                           <span>Demo Clicked {lead.clickCount}x</span>
                         </span>
                       )}
-                      {lead.emailStatus === "EMAILED" && lead.followUpDueAt && (
-                        <span className="font-mono text-[10px] text-zinc-500">
-                          {new Date(lead.followUpDueAt).getTime() <= Date.now()
-                            ? "24h follow-up due"
-                            : "24h follow-up scheduled"}
-                        </span>
-                      )}
+                      {!lead.replied &&
+                        (lead.emailStatus === "EMAILED" || lead.emailStatus === "FOLLOW_UP_SENT") &&
+                        lead.sequenceStep < 4 &&
+                        lead.followUpDueAt && (
+                          <span className="font-mono text-[10px] text-zinc-500">
+                            {new Date(lead.followUpDueAt).getTime() <= Date.now()
+                              ? `Step ${lead.sequenceStep + 1}/4 due`
+                              : `Next touch ${new Date(lead.followUpDueAt).toLocaleDateString()}`}
+                          </span>
+                        )}
                     </div>
                   </td>
 
@@ -768,6 +876,21 @@ export function LeadTableAndCards({
                 <div className="flex flex-wrap items-center gap-2">
                   <WebsiteStatusBadge status={lead.websiteStatus} />
                   <EmailStatusBadge status={lead.emailStatus} />
+                  {lead.sequenceStep > 0 && (
+                    <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-zinc-300">
+                      Step {lead.sequenceStep}/4
+                    </span>
+                  )}
+                  {lead.draftReplyBody && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectLead(lead, "thread")}
+                      className="inline-flex items-center gap-1 rounded-full border border-violet-400/45 bg-violet-500/18 px-2 py-0.5 text-[10px] font-bold text-violet-200"
+                    >
+                      <Sparkles className="h-2.5 w-2.5" />
+                      <span>AI Draft Ready</span>
+                    </button>
+                  )}
                   {(lead.openCount ?? 0) > 0 && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/35 bg-cyan-500/12 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
                       <Eye className="h-2.5 w-2.5" />

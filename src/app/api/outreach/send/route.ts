@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateColdOutreachEmail } from "@/lib/ai-builder";
-import { getLeadContactName, saveLeadContactName } from "@/lib/contact-name";
+import { getLeadContactMetaMap, saveLeadContactName } from "@/lib/contact-name";
 import { hasEmailAlreadyBeenSent, recordContactedEmail } from "@/lib/dedup";
+import { verifyEmailMxDeliverability } from "@/lib/deliverability";
 import { sendTransactionalEmail } from "@/lib/email-sender";
-import { createEmailTrackingRecord } from "@/lib/email-tracking";
+import { createEmailTrackingRecord, getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
@@ -15,6 +16,7 @@ import {
   safeJsonParse,
   type AiWebsiteAudit,
   type ReviewSnippet,
+  type WebsitePainPointAudit,
   type WebsiteStatus,
 } from "@/lib/types";
 
@@ -79,6 +81,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Free live MX/A bounce pre-check before burning AI tokens or harming domain reputation
+    const mxCheck = await verifyEmailMxDeliverability(recipient);
+    if (!mxCheck.valid) {
+      emitActivityLog({
+        stage: 6,
+        level: "warning",
+        leadId: lead.id,
+        message: `Bounce protection blocked ${recipient}: ${mxCheck.reason}`,
+      });
+      return NextResponse.json(
+        { error: mxCheck.reason || `Domain for ${recipient} cannot receive emails (would bounce).` },
+        { status: 400 }
+      );
+    }
+
     const settings = await getEffectiveSettings();
     emitRealtimeEvent({ type: "stage", stage: 6, label: "Outreach Email" });
     emitActivityLog({
@@ -90,13 +107,23 @@ export async function POST(req: NextRequest) {
 
     const audit = safeJsonParse<AiWebsiteAudit | null>(lead.aiAuditSummary, null);
     const reviews = safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []);
+    let painPoints = safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null);
 
-    let contactName = await getLeadContactName(lead.id).catch(() => null);
-    if (!contactName && lead.existingWebsite) {
-      const liveEnrich = await enrichFromWebsiteUrl(lead.existingWebsite).catch(() => null);
-      if (liveEnrich?.contactName) {
+    const metaMap = await getLeadContactMetaMap().catch(() => new Map());
+    const contactMeta = metaMap.get(lead.id);
+    let contactName: string | null = contactMeta?.contactName ?? null;
+    if ((!contactName || !painPoints) && lead.existingWebsite) {
+      const liveEnrich = await enrichFromWebsiteUrl(lead.existingWebsite, {
+        businessName: lead.businessName,
+        rating: lead.rating,
+        reviewCount: lead.reviewCount,
+      }).catch(() => null);
+      if (!contactName && liveEnrich?.contactName) {
         contactName = liveEnrich.contactName;
         await saveLeadContactName(lead.id, contactName).catch(() => {});
+      }
+      if (!painPoints && liveEnrich?.websitePainPoints) {
+        painPoints = liveEnrich.websitePainPoints;
       }
     }
 
@@ -116,6 +143,7 @@ export async function POST(req: NextRequest) {
         businessDescription: lead.businessDescription,
         scrapedPageTitle: lead.scrapedPageTitle,
         scrapedMetaDescription: lead.scrapedMetaDescription,
+        websitePainPoints: painPoints,
         websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
           ? "NEEDS_REDESIGN"
           : "NO_WEBSITE") as WebsiteStatus,
@@ -154,7 +182,8 @@ export async function POST(req: NextRequest) {
       website: lead.existingWebsite,
     }).catch(() => {});
 
-    const followUpDueAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    // Schedule Step 2/4 follow-up for Day 3 (72 hours)
+    const followUpDueAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
 
     await prisma.emailThread.create({
       data: {
@@ -175,20 +204,33 @@ export async function POST(req: NextRequest) {
       data: {
         extractedEmail: recipient,
         emailStatus: "EMAILED",
+        sequenceStep: 1,
+        ...(painPoints && !lead.websitePainPoints
+          ? { websitePainPoints: JSON.stringify(painPoints) }
+          : {}),
         followUpDueAt,
         pipelineStage: Math.max(lead.pipelineStage, 6),
       },
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });
 
+    const tSummary = await getLeadTrackingSummary(lead.id).catch(() => null);
     const dto = serializeLead(updated);
+    dto.contactName = contactName;
+    dto.contactTitle = contactMeta?.contactTitle ?? null;
+    dto.linkedinUrl = contactMeta?.linkedinUrl ?? null;
+    dto.openCount = tSummary?.openCount ?? 0;
+    dto.lastOpenedAt = tSummary?.lastOpenedAt ?? null;
+    dto.clickCount = tSummary?.clickCount ?? 0;
+    dto.lastClickedAt = tSummary?.lastClickedAt ?? null;
+
     emitRealtimeEvent({ type: "lead:updated", lead: dto });
     emitRealtimeEvent({ type: "stage", stage: null });
     emitActivityLog({
       stage: 6,
       level: "success",
       leadId: dto.id,
-      message: `Sent live outreach email to ${recipient} via ${delivery.provider}. 24h follow-up scheduled.`,
+      message: `Sent live Step 1/4 outreach email to ${recipient} via ${delivery.accountLabel || delivery.provider}. Day-3 follow-up scheduled.`,
     });
 
     return NextResponse.json({

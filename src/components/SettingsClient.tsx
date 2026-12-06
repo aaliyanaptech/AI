@@ -36,6 +36,9 @@ const DEFAULT_SETTINGS: SettingsPayload = {
   ollamaModel: "llama3.2",
   aiProvider: "auto",
   outreachStyle: "permission_first",
+  enableMailboxRotation: false,
+  sendDelaySeconds: 25,
+  autoSyncReplies: true,
   vercelToken: "",
   vercelProjectId: "",
   smtpHost: "",
@@ -544,6 +547,65 @@ export function SettingsClient() {
                     Direct Live Demo — Include Tracked Vercel Preview Link Immediately in Email #1 (65–95 words · Non-Spammy Human Copy)
                   </option>
                 </select>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+                  {form.outreachStyle === "permission_first"
+                    ? "Recommended: Uses measured live website pain points in a short ~45-word human note with zero links in Email #1. Days 3, 6 & 10 follow-ups share your live demo link inside the same Re: thread."
+                    : "Includes your live Vercel demo URL directly inside the very first cold email."}
+                </p>
+              </div>
+
+              <div className="mb-4 grid gap-4 rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-zinc-200">
+                    Autopilot Send Delay (sec)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={180}
+                    value={form.sendDelaySeconds}
+                    onChange={(e) =>
+                      updateField(
+                        "sendDelaySeconds",
+                        Math.max(0, Math.min(180, Number(e.target.value) || 0))
+                      )
+                    }
+                    className="h-9 w-full rounded-lg border border-white/[0.1] bg-[#14141B] px-3 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
+                  />
+                  <p className="mt-1 text-[10px] text-zinc-500">
+                    Smart jittered delay between cold emails (25s recommended) to protect deliverability.
+                  </p>
+                </div>
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.06] bg-[#14141B] p-3 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={form.enableMailboxRotation}
+                    onChange={(e) => updateField("enableMailboxRotation", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-[#F97316]"
+                  />
+                  <span>
+                    <strong className="block text-zinc-200">Multi-Mailbox Rotation</strong>
+                    <span className="text-[11px] text-zinc-500">
+                      Round-robin across attached /mail inboxes while respecting daily caps.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.06] bg-[#14141B] p-3 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={form.autoSyncReplies}
+                    onChange={(e) => updateField("autoSyncReplies", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-[#10B981]"
+                  />
+                  <span>
+                    <strong className="block text-zinc-200">Auto-Sync IMAP Replies</strong>
+                    <span className="text-[11px] text-zinc-500">
+                      Check Hostinger/IMAP Inbox before sequence sends so replied leads auto-stop.
+                    </span>
+                  </span>
+                </label>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">

@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ConfigurationError, generateFollowUpEmail } from "@/lib/ai-builder";
-import { getLeadContactName } from "@/lib/contact-name";
-import { sendTransactionalEmail } from "@/lib/email-sender";
-import { createEmailTrackingRecord } from "@/lib/email-tracking";
-import { serializeLead } from "@/lib/lead-serializer";
+import { ConfigurationError } from "@/lib/ai-builder";
+import { syncAllImapReplies } from "@/lib/imap-reply-sync";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
+import { sendNextSequenceStepForLead } from "@/lib/sequence";
 import { getEffectiveSettings } from "@/lib/settings";
-import { safeJsonParse, type ReviewSnippet, type WebsiteStatus } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -29,17 +26,25 @@ async function runFollowUpSweep(req: NextRequest) {
   const now = new Date();
   const settings = await getEffectiveSettings();
 
-  emitRealtimeEvent({ type: "stage", stage: 8, label: "Auto Follow-Up" });
+  // Always check Hostinger/IMAP replies BEFORE sending follow-ups so replied leads auto-stop!
+  let replySyncNewCount = 0;
+  if (settings.autoSyncReplies) {
+    const syncRes = await syncAllImapReplies(settings).catch(() => null);
+    replySyncNewCount = syncRes?.newReplies ?? 0;
+  }
 
+  emitRealtimeEvent({ type: "stage", stage: 8, label: "4-Step Sequence Follow-Up" });
+
+  // Batch up to 8 leads per cron run to finish comfortably inside Vercel's 60s timeout
   const dueLeads = await prisma.lead.findMany({
     where: {
-      emailStatus: "EMAILED",
+      emailStatus: { in: ["EMAILED", "FOLLOW_UP_SENT"] },
       replied: false,
-      followUpDueAt: {
-        lte: now,
-      },
+      sequenceStep: { lt: 4 },
+      followUpDueAt: { lte: now },
     },
-    orderBy: { followUpDueAt: "asc" },
+    orderBy: [{ followUpDueAt: "asc" }],
+    take: 8,
   });
 
   if (dueLeads.length === 0) {
@@ -47,122 +52,71 @@ async function runFollowUpSweep(req: NextRequest) {
     emitActivityLog({
       stage: 8,
       level: "info",
-      message: "24h Follow-Up Cron ran: 0 leads currently past their 24-hour follow-up window.",
+      message: `Sequence Cron ran (${replySyncNewCount} new replies synced): 0 leads currently due for Steps 2–4.`,
     });
     return NextResponse.json({
       success: true,
       checkedAt: now.toISOString(),
+      replySyncNewCount,
       processedCount: 0,
       results: [],
     });
   }
 
+  const publicOrigin = resolvePublicOrigin(req);
   const results: Array<{
     leadId: string;
     businessName: string;
     recipient: string;
+    step: number;
     provider: string;
-    status: "sent" | "skipped";
+    status: "sent" | "skipped" | "error";
+    reason?: string;
   }> = [];
 
   for (const lead of dueLeads) {
-    if (!lead.extractedEmail || !lead.demoUrl) {
+    try {
+      const res = await sendNextSequenceStepForLead({
+        leadId: lead.id,
+        publicOrigin,
+        settings,
+      });
+      if (res.sent) {
+        results.push({
+          leadId: lead.id,
+          businessName: lead.businessName,
+          recipient: lead.extractedEmail ?? "",
+          step: res.step,
+          provider: res.provider ?? "smtp",
+          status: "sent",
+        });
+      } else {
+        results.push({
+          leadId: lead.id,
+          businessName: lead.businessName,
+          recipient: lead.extractedEmail ?? "",
+          step: res.step,
+          provider: "none",
+          status: "skipped",
+          reason: res.reason,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Follow-up failed";
       results.push({
         leadId: lead.id,
         businessName: lead.businessName,
         recipient: lead.extractedEmail ?? "",
+        step: lead.sequenceStep,
         provider: "none",
-        status: "skipped",
+        status: "error",
+        reason: msg,
       });
-      continue;
+      // If daily sending cap reached, stop the remaining batch cleanly
+      if (err instanceof ConfigurationError && err.statusCode === 429) {
+        break;
+      }
     }
-
-    const contactName = await getLeadContactName(lead.id).catch(() => null);
-    const draft = await generateFollowUpEmail({
-      lead: {
-        businessName: lead.businessName,
-        category: lead.category,
-        city: lead.city,
-        address: lead.address,
-        phone: lead.phone,
-        rating: lead.rating,
-        reviewCount: lead.reviewCount,
-        reviewsSummary: safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []),
-        existingWebsite: lead.existingWebsite,
-        extractedEmail: lead.extractedEmail,
-        contactName,
-        businessDescription: lead.businessDescription,
-        scrapedPageTitle: lead.scrapedPageTitle,
-        scrapedMetaDescription: lead.scrapedMetaDescription,
-        websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
-          ? "NEEDS_REDESIGN"
-          : "NO_WEBSITE") as WebsiteStatus,
-      },
-      demoUrl: lead.demoUrl,
-      settings,
-    });
-
-    const trackingLinks = await createEmailTrackingRecord({
-      leadId: lead.id,
-      recipient: lead.extractedEmail,
-      targetUrl: lead.demoUrl,
-      publicOrigin: resolvePublicOrigin(req),
-    }).catch(() => null);
-
-    const delivery = await sendTransactionalEmail({
-      to: lead.extractedEmail,
-      subject: draft.subject,
-      text: draft.body,
-      settings,
-      tracking: trackingLinks
-        ? {
-            openPixelUrl: trackingLinks.openPixelUrl,
-            clickTrackUrl: trackingLinks.clickTrackUrl,
-            trackedTargetUrl: lead.demoUrl,
-          }
-        : undefined,
-    });
-
-    await prisma.emailThread.create({
-      data: {
-        leadId: lead.id,
-        direction: "OUTBOUND",
-        messageType: "FOLLOW_UP",
-        sender: delivery.sender,
-        recipient: lead.extractedEmail,
-        subject: draft.subject,
-        body: draft.body,
-        provider: delivery.provider,
-        externalMessageId: delivery.externalMessageId,
-      },
-    });
-
-    const updated = await prisma.lead.update({
-      where: { id: lead.id },
-      data: {
-        emailStatus: "FOLLOW_UP_SENT",
-        followUpSentAt: now,
-        pipelineStage: Math.max(lead.pipelineStage, 8),
-      },
-      include: { emails: { orderBy: { createdAt: "asc" } } },
-    });
-
-    const dto = serializeLead(updated);
-    emitRealtimeEvent({ type: "lead:updated", lead: dto });
-    emitActivityLog({
-      stage: 8,
-      level: "success",
-      leadId: dto.id,
-      message: `Sent 24h auto follow-up to ${dto.businessName} (${lead.extractedEmail}) via ${delivery.provider}.`,
-    });
-
-    results.push({
-      leadId: lead.id,
-      businessName: lead.businessName,
-      recipient: lead.extractedEmail,
-      provider: delivery.provider,
-      status: "sent",
-    });
   }
 
   emitRealtimeEvent({ type: "stage", stage: null });
@@ -170,6 +124,7 @@ async function runFollowUpSweep(req: NextRequest) {
   return NextResponse.json({
     success: true,
     checkedAt: now.toISOString(),
+    replySyncNewCount,
     processedCount: results.filter((r) => r.status === "sent").length,
     results,
   });

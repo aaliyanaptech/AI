@@ -13,6 +13,8 @@ export interface ImapSentCopyInput {
   text: string;
   html: string;
   messageId?: string;
+  inReplyTo?: string;
+  references?: string[];
 }
 
 export interface ImapSentSyncResult {
@@ -109,6 +111,10 @@ function buildRawMimeBuffer(input: ImapSentCopyInput): Promise<Buffer> {
       html: input.html,
       date: new Date(),
       ...(input.messageId ? { messageId: input.messageId } : {}),
+      ...(input.inReplyTo ? { inReplyTo: input.inReplyTo } : {}),
+      ...(input.references && input.references.length > 0
+        ? { references: input.references.join(" ") }
+        : {}),
     });
     composer.compile().build((err, message) => {
       if (err) reject(err);

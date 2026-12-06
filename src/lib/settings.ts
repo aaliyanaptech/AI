@@ -71,6 +71,9 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     ollamaModel: pick(extraExists, extra?.ollamaModel, "OLLAMA_MODEL", "llama3.2"),
     aiProvider,
     outreachStyle,
+    enableMailboxRotation: extra?.enableMailboxRotation ?? false,
+    sendDelaySeconds: Math.max(0, Math.min(180, extra?.sendDelaySeconds ?? 25)),
+    autoSyncReplies: extra?.autoSyncReplies ?? true,
     vercelToken: pick(rowExists, row?.vercelToken, "VERCEL_TOKEN"),
     vercelProjectId: safeVercelProjectId,
     smtpHost: pick(rowExists, row?.smtpHost, "SMTP_HOST"),
@@ -159,6 +162,12 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     ollamaModel: clean(payload.ollamaModel, current.ollamaModel),
     aiProvider: payload.aiProvider ?? current.aiProvider,
     outreachStyle: payload.outreachStyle ?? current.outreachStyle,
+    enableMailboxRotation: payload.enableMailboxRotation ?? current.enableMailboxRotation,
+    sendDelaySeconds:
+      payload.sendDelaySeconds !== undefined
+        ? Math.max(0, Math.min(180, Math.round(Number(payload.sendDelaySeconds) || 0)))
+        : current.sendDelaySeconds,
+    autoSyncReplies: payload.autoSyncReplies ?? current.autoSyncReplies,
     vercelToken: clean(payload.vercelToken, current.vercelToken),
     vercelProjectId: clean(payload.vercelProjectId, current.vercelProjectId),
     smtpHost: clean(payload.smtpHost, current.smtpHost),
@@ -237,6 +246,9 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       ollamaModel: next.ollamaModel || "llama3.2",
       serperApiKey: next.serperApiKey,
       outreachStyle: next.outreachStyle,
+      enableMailboxRotation: next.enableMailboxRotation,
+      sendDelaySeconds: next.sendDelaySeconds,
+      autoSyncReplies: next.autoSyncReplies,
     },
     update: {
       groqApiKey: next.groqApiKey,
@@ -245,6 +257,9 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       ollamaModel: next.ollamaModel || "llama3.2",
       serperApiKey: next.serperApiKey,
       outreachStyle: next.outreachStyle,
+      enableMailboxRotation: next.enableMailboxRotation,
+      sendDelaySeconds: next.sendDelaySeconds,
+      autoSyncReplies: next.autoSyncReplies,
     },
   });
 

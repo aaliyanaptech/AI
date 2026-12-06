@@ -407,7 +407,9 @@ export async function scrapeViaLinkedInSerper(params: {
         }
       }
 
-      const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+      const siteData = existingWebsite
+        ? await enrichFromWebsiteUrl(existingWebsite, { businessName: parsed.companyName })
+        : null;
       const extractedEmail = siteData?.extractedEmail ?? null;
 
       if (params.dedup?.requireEmail && !extractedEmail) {
@@ -437,6 +439,7 @@ export async function scrapeViaLinkedInSerper(params: {
           `${parsed.contactName} (${parsed.contactTitle}) — ${parsed.snippet}`.slice(0, 360),
         scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
         scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+        websitePainPoints: siteData?.websitePainPoints ?? null,
         websiteStatus,
         sourceProvider: "linkedin_serper",
       };

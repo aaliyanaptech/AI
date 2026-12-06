@@ -46,8 +46,9 @@ export async function GET() {
     const now = Date.now();
     const dueFollowUps = serialized.filter(
       (l) =>
-        l.emailStatus === "EMAILED" &&
+        (l.emailStatus === "EMAILED" || l.emailStatus === "FOLLOW_UP_SENT") &&
         !l.replied &&
+        l.sequenceStep < 4 &&
         l.followUpDueAt !== null &&
         new Date(l.followUpDueAt).getTime() <= now
     ).length;
@@ -58,6 +59,8 @@ export async function GET() {
       agencyName: settings.agencyName,
       calendarBookingLink: settings.calendarBookingLink,
       dueFollowUps,
+      sendDelaySeconds: settings.sendDelaySeconds,
+      enableMailboxRotation: settings.enableMailboxRotation,
     });
   } catch (err) {
     console.error("GET /api/leads error:", err);

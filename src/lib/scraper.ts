@@ -1,7 +1,13 @@
 import { extractPersonNameFromHtml } from "./contact-name";
 import type { EffectiveSettings } from "./settings";
 import { emitActivityLog } from "./realtime";
-import { slugifyBusiness, type ReviewSnippet, type WebsiteStatus } from "./types";
+import {
+  slugifyBusiness,
+  type ReviewSnippet,
+  type WebsitePainPointAudit,
+  type WebsiteStatus,
+} from "./types";
+import { analyzeHtmlPainPoints } from "./website-audit";
 
 export interface DuplicateCheckHooks {
   checkPreCrawl?: (info: {
@@ -39,17 +45,19 @@ export interface ScrapedBusinessCandidate {
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
+  websitePainPoints?: WebsitePainPointAudit | null;
   websiteStatus: WebsiteStatus;
   sourceProvider: "serper" | "google_places" | "serpapi" | "openstreetmap" | "linkedin_serper";
 }
 
-interface WebsiteEnrichment {
+export interface WebsiteEnrichment {
   extractedEmail: string | null;
   emailSource: string | null;
   contactName: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
   businessDescription: string | null;
+  websitePainPoints: WebsitePainPointAudit | null;
 }
 
 const IGNORED_EMAIL_PATTERNS = [
@@ -155,7 +163,10 @@ function extractMetadataFromHtml(html: string): {
   };
 }
 
-export async function enrichFromWebsiteUrl(websiteUrl: string): Promise<WebsiteEnrichment> {
+export async function enrichFromWebsiteUrl(
+  websiteUrl: string,
+  context?: { businessName?: string; rating?: number; reviewCount?: number }
+): Promise<WebsiteEnrichment> {
   const normalizedUrl = websiteUrl.startsWith("http") ? websiteUrl : `https://${websiteUrl}`;
   const empty: WebsiteEnrichment = {
     extractedEmail: null,
@@ -164,9 +175,11 @@ export async function enrichFromWebsiteUrl(websiteUrl: string): Promise<WebsiteE
     scrapedPageTitle: null,
     scrapedMetaDescription: null,
     businessDescription: null,
+    websitePainPoints: null,
   };
 
   try {
+    const t0 = Date.now();
     const res = await fetch(normalizedUrl, {
       method: "GET",
       headers: {
@@ -178,11 +191,20 @@ export async function enrichFromWebsiteUrl(websiteUrl: string): Promise<WebsiteE
     });
 
     if (!res.ok) return empty;
+    const loadTimeMs = Date.now() - t0;
 
     const html = (await res.text()).slice(0, 250_000);
     const meta = extractMetadataFromHtml(html);
     let { email, source } = extractEmailsFromHtml(html);
     let contactName = extractPersonNameFromHtml(html);
+    const websitePainPoints = analyzeHtmlPainPoints({
+      url: res.url || normalizedUrl,
+      html,
+      loadTimeMs,
+      businessName: context?.businessName,
+      rating: context?.rating,
+      reviewCount: context?.reviewCount,
+    });
 
     // Check secondary pages for missing email and/or real owner/doctor name
     const subPaths = !email
@@ -225,6 +247,7 @@ export async function enrichFromWebsiteUrl(websiteUrl: string): Promise<WebsiteE
       scrapedPageTitle: meta.title,
       scrapedMetaDescription: meta.metaDescription,
       businessDescription: meta.snippet,
+      websitePainPoints,
     };
   } catch {
     return empty;
@@ -331,7 +354,13 @@ async function scrapeViaGooglePlacesLegacy(
         message: `Crawling live site for ${item.name} (${existingWebsite})...`,
       });
     }
-    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+    const siteData = existingWebsite
+      ? await enrichFromWebsiteUrl(existingWebsite, {
+          businessName: item.name,
+          rating: item.rating,
+          reviewCount: item.user_ratings_total,
+        })
+      : null;
 
     if (dedup?.requireEmail && !siteData?.extractedEmail) {
       dedup.onNoEmailSkipped?.(item.name);
@@ -355,6 +384,7 @@ async function scrapeViaGooglePlacesLegacy(
       businessDescription: siteData?.businessDescription ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websitePainPoints: siteData?.websitePainPoints ?? null,
       websiteStatus,
       sourceProvider: "google_places",
     };
@@ -487,7 +517,13 @@ async function scrapeViaGooglePlaces(
       });
     }
 
-    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+    const siteData = existingWebsite
+      ? await enrichFromWebsiteUrl(existingWebsite, {
+          businessName: name,
+          rating: p.rating,
+          reviewCount: p.userRatingCount,
+        })
+      : null;
     if (dedup?.requireEmail && !siteData?.extractedEmail) {
       dedup.onNoEmailSkipped?.(name);
       continue;
@@ -519,6 +555,7 @@ async function scrapeViaGooglePlaces(
       businessDescription: siteData?.businessDescription ?? p.editorialSummary?.text ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websitePainPoints: siteData?.websitePainPoints ?? null,
       websiteStatus,
       sourceProvider: "google_places",
     };
@@ -614,7 +651,13 @@ async function scrapeViaSerpApi(
       });
     }
 
-    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+    const siteData = existingWebsite
+      ? await enrichFromWebsiteUrl(existingWebsite, {
+          businessName: name,
+          rating: item.rating,
+          reviewCount: item.reviews,
+        })
+      : null;
     if (dedup?.requireEmail && !siteData?.extractedEmail) {
       dedup.onNoEmailSkipped?.(name);
       continue;
@@ -637,6 +680,7 @@ async function scrapeViaSerpApi(
       businessDescription: siteData?.businessDescription ?? item.description ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websitePainPoints: siteData?.websitePainPoints ?? null,
       websiteStatus,
       sourceProvider: "serpapi",
     };
@@ -981,7 +1025,9 @@ async function scrapeViaOpenStreetMap(
       });
     }
 
-    const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+    const siteData = existingWebsite
+      ? await enrichFromWebsiteUrl(existingWebsite, { businessName: item.name })
+      : null;
     const extractedEmail = siteData?.extractedEmail ?? tagEmail ?? null;
     const emailSource = siteData?.extractedEmail
       ? siteData.emailSource
@@ -1011,6 +1057,7 @@ async function scrapeViaOpenStreetMap(
       businessDescription: siteData?.businessDescription ?? tags.description ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+      websitePainPoints: siteData?.websitePainPoints ?? null,
       websiteStatus,
       sourceProvider: "openstreetmap",
     };
@@ -1132,7 +1179,13 @@ async function scrapeViaSerper(
         });
       }
 
-      const siteData = existingWebsite ? await enrichFromWebsiteUrl(existingWebsite) : null;
+      const siteData = existingWebsite
+        ? await enrichFromWebsiteUrl(existingWebsite, {
+            businessName: name,
+            rating: p.rating,
+            reviewCount: p.ratingCount,
+          })
+        : null;
       if (dedup?.requireEmail && !siteData?.extractedEmail) {
         dedup.onNoEmailSkipped?.(name);
         continue;
@@ -1155,6 +1208,7 @@ async function scrapeViaSerper(
         businessDescription: siteData?.businessDescription ?? p.description ?? p.category ?? null,
         scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
         scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+        websitePainPoints: siteData?.websitePainPoints ?? null,
         websiteStatus,
         sourceProvider: "serper",
       };

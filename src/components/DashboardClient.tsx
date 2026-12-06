@@ -41,10 +41,12 @@ export function DashboardClient() {
   const [agencyName, setAgencyName] = useState("LeadForge Digital");
   const [calendarBookingLink, setCalendarBookingLink] = useState("");
   const [dueFollowUps, setDueFollowUps] = useState(0);
+  const [sendDelaySeconds, setSendDelaySeconds] = useState(25);
 
   const [isLoading, setIsLoading] = useState(true);
   const [isScraping, setIsScraping] = useState(false);
   const [isRunningCron, setIsRunningCron] = useState(false);
+  const [isSyncingReplies, setIsSyncingReplies] = useState(false);
   const [isAutoRunning, setIsAutoRunning] = useState(false);
   const [autoProgress, setAutoProgress] = useState<{
     done: number;
@@ -88,6 +90,10 @@ export function DashboardClient() {
           lastOpenedAt: updated.lastOpenedAt ?? existing.lastOpenedAt ?? null,
           clickCount: updated.clickCount ?? existing.clickCount ?? 0,
           lastClickedAt: updated.lastClickedAt ?? existing.lastClickedAt ?? null,
+          websitePainPoints: updated.websitePainPoints ?? existing.websitePainPoints ?? null,
+          sequenceStep: updated.sequenceStep ?? existing.sequenceStep ?? 0,
+          draftReplySubject: updated.draftReplySubject ?? existing.draftReplySubject ?? null,
+          draftReplyBody: updated.draftReplyBody ?? existing.draftReplyBody ?? null,
         };
         return prev.map((l) => (l.id === updated.id ? merged : l));
       }
@@ -105,12 +111,16 @@ export function DashboardClient() {
         agencyName: string;
         calendarBookingLink: string;
         dueFollowUps: number;
+        sendDelaySeconds?: number;
       };
       setLeads(data.leads);
       setIntegrations(data.integrations);
       setAgencyName(data.agencyName);
       setCalendarBookingLink(data.calendarBookingLink);
       setDueFollowUps(data.dueFollowUps);
+      if (typeof data.sendDelaySeconds === "number") {
+        setSendDelaySeconds(data.sendDelaySeconds);
+      }
     } catch (err) {
       if (!silent) {
         pushToast(
@@ -218,8 +228,9 @@ export function DashboardClient() {
     setDueFollowUps(
       leads.filter(
         (l) =>
-          l.emailStatus === "EMAILED" &&
+          (l.emailStatus === "EMAILED" || l.emailStatus === "FOLLOW_UP_SENT") &&
           !l.replied &&
+          l.sequenceStep < 4 &&
           l.followUpDueAt !== null &&
           new Date(l.followUpDueAt).getTime() <= now
       ).length
@@ -346,6 +357,8 @@ export function DashboardClient() {
           currentName: current.businessName,
         });
 
+        let sentEmailThisTurn = false;
+
         // Stages 3 & 4: AI Analysis + Build Website
         if (!current.generatedHtml) {
           const built = await handleBuildLead(current.id);
@@ -376,7 +389,10 @@ export function DashboardClient() {
         if (current.emailStatus === "NOT_SENT") {
           if (current.extractedEmail) {
             const sent = await handleSendOutreach(current.id);
-            if (sent) emailedNow++;
+            if (sent) {
+              emailedNow++;
+              sentEmailThisTurn = true;
+            }
           } else {
             skippedNoEmail++;
           }
@@ -389,7 +405,23 @@ export function DashboardClient() {
         });
 
         if (i < targets.length - 1 && !stopAutoRef.current) {
-          await new Promise((r) => setTimeout(r, 600));
+          if (sentEmailThisTurn && sendDelaySeconds > 0) {
+            // Human-jittered smart send pacing (±15%) to protect domain reputation
+            const jitter = 0.85 + Math.random() * 0.3;
+            const totalMs = Math.round(sendDelaySeconds * 1000 * jitter);
+            const endAt = Date.now() + totalMs;
+            while (Date.now() < endAt && !stopAutoRef.current) {
+              const remSec = Math.max(1, Math.ceil((endAt - Date.now()) / 1000));
+              setAutoProgress({
+                done: i + 1,
+                total: targets.length,
+                currentName: `Pacing ${remSec}s · ${targets[i + 1]?.businessName ?? "Next"}`,
+              });
+              await new Promise((r) => setTimeout(r, 500));
+            }
+          } else {
+            await new Promise((r) => setTimeout(r, 600));
+          }
         }
       }
 
@@ -593,6 +625,177 @@ export function DashboardClient() {
     }, 15 * 60 * 1000);
     return () => clearInterval(timer);
   }, [integrations, handleRunFollowUpCron]);
+
+  const handleSyncReplies = async () => {
+    setIsSyncingReplies(true);
+    try {
+      const res = await fetch("/api/mail-accounts/sync-replies", { method: "POST" });
+      const data = (await res.json()) as {
+        checkedAccounts?: number;
+        newReplies?: number;
+        warnings?: string[];
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to check inbox replies");
+      await fetchLeads(true);
+      if ((data.newReplies ?? 0) > 0) {
+        pushToast(
+          "success",
+          `Synced ${data.newReplies} New Prospect Repl${data.newReplies === 1 ? "y" : "ies"}!`,
+          "Follow-ups auto-stopped & AI reply drafts prepared in Thread."
+        );
+      } else {
+        pushToast(
+          "info",
+          `Inbox Sync Complete (${data.checkedAccounts ?? 0} mailbox)`,
+          data.warnings?.[0] || "No new prospect replies in the last 14 days."
+        );
+      }
+    } catch (err) {
+      pushToast("error", "Inbox Sync Failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setIsSyncingReplies(false);
+    }
+  };
+
+  const handleSendNextStep = async (leadId: string): Promise<LeadDTO | null> => {
+    setLeadBusy(leadId, "Sending Step...");
+    try {
+      const res = await fetch("/api/outreach/follow-up-hot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId }),
+      });
+      const data = (await res.json()) as {
+        lead?: LeadDTO;
+        step?: number;
+        provider?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.lead) {
+        throw new Error(data.error || "Follow-up failed");
+      }
+      upsertLeadInState(data.lead);
+      pushToast(
+        "success",
+        `Sent Threaded Step ${data.step}/4 to ${data.lead.businessName}`,
+        `Delivered via ${data.provider} in same Re: thread`
+      );
+      return data.lead;
+    } catch (err) {
+      pushToast("error", "Follow-Up Failed", err instanceof Error ? err.message : "Unknown error");
+      return null;
+    } finally {
+      setLeadBusy(leadId, null);
+    }
+  };
+
+  const handleFollowUpHotOpeners = async () => {
+    const hotOpeners = leads.filter(
+      (l) =>
+        (l.openCount ?? 0) > 0 &&
+        !l.replied &&
+        l.emailStatus !== "REPLIED" &&
+        l.emailStatus !== "MEETING_BOOKED" &&
+        l.sequenceStep >= 1 &&
+        l.sequenceStep < 4 &&
+        Boolean(l.extractedEmail) &&
+        Boolean(l.demoUrl)
+    );
+    if (hotOpeners.length === 0 || isAutoRunning) {
+      pushToast(
+        "info",
+        "No Hot Openers Ready",
+        "All opened prospects have either replied or completed Step 4/4."
+      );
+      return;
+    }
+
+    stopAutoRef.current = false;
+    setIsAutoRunning(true);
+    let sentCount = 0;
+
+    pushToast(
+      "info",
+      `Following Up ${hotOpeners.length} Hot Opener${hotOpeners.length === 1 ? "" : "s"}`,
+      "Sending threaded Re: follow-ups with smart pacing."
+    );
+
+    try {
+      for (let i = 0; i < hotOpeners.length; i++) {
+        if (stopAutoRef.current) break;
+        const target = hotOpeners[i];
+        setAutoProgress({
+          done: i,
+          total: hotOpeners.length,
+          currentName: `Step ${Math.min(4, target.sequenceStep + 1)}/4 · ${target.businessName}`,
+        });
+        const res = await handleSendNextStep(target.id);
+        if (res) sentCount++;
+
+        setAutoProgress({
+          done: i + 1,
+          total: hotOpeners.length,
+          currentName: target.businessName,
+        });
+
+        if (i < hotOpeners.length - 1 && !stopAutoRef.current && sendDelaySeconds > 0) {
+          const jitter = 0.85 + Math.random() * 0.3;
+          const endAt = Date.now() + Math.round(sendDelaySeconds * 1000 * jitter);
+          while (Date.now() < endAt && !stopAutoRef.current) {
+            const remSec = Math.max(1, Math.ceil((endAt - Date.now()) / 1000));
+            setAutoProgress({
+              done: i + 1,
+              total: hotOpeners.length,
+              currentName: `Pacing ${remSec}s · ${hotOpeners[i + 1]?.businessName ?? "Next"}`,
+            });
+            await new Promise((r) => setTimeout(r, 500));
+          }
+        }
+      }
+      if (!stopAutoRef.current) {
+        pushToast(
+          "success",
+          "Hot Openers Follow-Up Complete!",
+          `Sent ${sentCount} of ${hotOpeners.length} threaded follow-up(s).`
+        );
+      }
+    } finally {
+      setIsAutoRunning(false);
+      setAutoProgress(null);
+      stopAutoRef.current = false;
+    }
+  };
+
+  const handleSendDraftReply = async (
+    leadId: string,
+    subject: string,
+    body: string,
+    markMeetingBooked = false
+  ) => {
+    setLeadBusy(leadId, "Sending Reply...");
+    try {
+      const res = await fetch("/api/outreach/send-reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId, subject, body, markMeetingBooked }),
+      });
+      const data = (await res.json()) as { lead?: LeadDTO; provider?: string; error?: string };
+      if (!res.ok || !data.lead) {
+        throw new Error(data.error || "Failed to send reply");
+      }
+      upsertLeadInState(data.lead);
+      pushToast(
+        "success",
+        `Reply Sent to ${data.lead.businessName}`,
+        `Delivered in thread via ${data.provider}`
+      );
+    } catch (err) {
+      pushToast("error", "Send Reply Failed", err instanceof Error ? err.message : "Error");
+    } finally {
+      setLeadBusy(leadId, null);
+    }
+  };
 
   const handleDeleteLead = async (leadId: string) => {
     try {
@@ -831,6 +1034,7 @@ export function DashboardClient() {
           busyLeadIds={busyLeadIds}
           dueFollowUps={dueFollowUps}
           isRunningCron={isRunningCron}
+          isSyncingReplies={isSyncingReplies}
           isAutoRunning={isAutoRunning}
           autoProgress={autoProgress}
           selectedStageFilter={selectedStageFilter}
@@ -847,8 +1051,13 @@ export function DashboardClient() {
           onSendOutreach={async (id) => {
             await handleSendOutreach(id);
           }}
+          onSendNextStep={async (id) => {
+            await handleSendNextStep(id);
+          }}
           onDeleteLead={handleDeleteLead}
           onRunFollowUpCron={() => handleRunFollowUpCron(false)}
+          onSyncReplies={handleSyncReplies}
+          onFollowUpHotOpeners={handleFollowUpHotOpeners}
           onRunFullAutopilot={handleRunFullAutopilot}
           onStopAutopilot={handleStopAutopilot}
         />
@@ -870,6 +1079,10 @@ export function DashboardClient() {
         onSendOutreach={async (id) => {
           await handleSendOutreach(id);
         }}
+        onSendNextStep={async (id) => {
+          await handleSendNextStep(id);
+        }}
+        onSendDraftReply={handleSendDraftReply}
         onUpdateEmail={handleUpdateEmail}
       />
 

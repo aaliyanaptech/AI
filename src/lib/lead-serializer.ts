@@ -7,12 +7,22 @@ import {
   type EmailStatus,
   type LeadDTO,
   type ReviewSnippet,
+  type WebsitePainPointAudit,
   type WebsiteStatus,
 } from "./types";
 
 type LeadWithEmails = Lead & { emails?: EmailThread[] };
 
 export function serializeLead(lead: LeadWithEmails): LeadDTO {
+  const emails = lead.emails ?? [];
+  const outboundCount = emails.filter((e) => e.direction === "OUTBOUND").length;
+  const effectiveSequenceStep =
+    lead.sequenceStep > 0
+      ? lead.sequenceStep
+      : lead.emailStatus === "NOT_SENT"
+        ? 0
+        : Math.min(4, Math.max(1, outboundCount || (lead.emailStatus === "FOLLOW_UP_SENT" ? 2 : 1)));
+
   return {
     id: lead.id,
     slug: lead.slug,
@@ -41,6 +51,10 @@ export function serializeLead(lead: LeadWithEmails): LeadDTO {
     vercelStatus: lead.vercelStatus,
     emailStatus: lead.emailStatus as EmailStatus,
     replied: lead.replied,
+    sequenceStep: effectiveSequenceStep,
+    websitePainPoints: safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null),
+    draftReplySubject: lead.draftReplySubject ?? null,
+    draftReplyBody: lead.draftReplyBody ?? null,
     followUpDueAt: lead.followUpDueAt ? lead.followUpDueAt.toISOString() : null,
     followUpSentAt: lead.followUpSentAt ? lead.followUpSentAt.toISOString() : null,
     meetingBookedAt: lead.meetingBookedAt ? lead.meetingBookedAt.toISOString() : null,

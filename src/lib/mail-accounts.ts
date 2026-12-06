@@ -35,6 +35,10 @@ export interface EmailAccountRecord {
   sigIncludeHtml: boolean;
   isDefault: boolean;
   isVerified: boolean;
+  dailyLimit: number;
+  sentToday: number;
+  sentTodayDate: string;
+  rotationEnabled: boolean;
   lastVerifiedAt: string | null;
   lastError: string | null;
   createdAt: string;
@@ -64,6 +68,8 @@ export interface UpsertEmailAccountInput {
   sigCustomNote?: string;
   sigIncludeHtml?: boolean;
   isDefault?: boolean;
+  dailyLimit?: number;
+  rotationEnabled?: boolean;
 }
 
 export async function ensureEmailAccountTable(): Promise<void> {
@@ -77,6 +83,9 @@ function mapModel(r: EmailAccount): EmailAccountRecord {
       : r.provider === "resend"
         ? "resend"
         : "smtp";
+
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const sentTodayEffective = r.sentTodayDate === todayUtc ? r.sentToday : 0;
 
   return {
     id: r.id,
@@ -106,6 +115,10 @@ function mapModel(r: EmailAccount): EmailAccountRecord {
     sigIncludeHtml: r.sigIncludeHtml,
     isDefault: r.isDefault,
     isVerified: r.isVerified,
+    dailyLimit: Math.max(1, r.dailyLimit || 40),
+    sentToday: sentTodayEffective,
+    sentTodayDate: r.sentTodayDate ?? "",
+    rotationEnabled: r.rotationEnabled !== false,
     lastVerifiedAt: r.lastVerifiedAt ? r.lastVerifiedAt.toISOString() : null,
     lastError: r.lastError ?? null,
     createdAt: r.createdAt.toISOString(),
@@ -230,6 +243,12 @@ export async function upsertEmailAccount(
         sigCustomNote: input.sigCustomNote?.trim() ?? "",
         sigIncludeHtml: input.sigIncludeHtml !== false,
         isDefault: shouldBeDefault,
+        ...(input.dailyLimit !== undefined
+          ? { dailyLimit: Math.max(1, Math.min(500, Math.round(input.dailyLimit))) }
+          : {}),
+        ...(input.rotationEnabled !== undefined
+          ? { rotationEnabled: Boolean(input.rotationEnabled) }
+          : {}),
       },
     });
 
@@ -266,6 +285,8 @@ export async function upsertEmailAccount(
       sigIncludeHtml: input.sigIncludeHtml !== false,
       isDefault: shouldBeDefault,
       isVerified: false,
+      dailyLimit: Math.max(1, Math.min(500, Math.round(input.dailyLimit ?? 40))),
+      rotationEnabled: input.rotationEnabled !== false,
     },
   });
 

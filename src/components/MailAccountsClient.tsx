@@ -60,6 +60,9 @@ interface ClientMailAccount {
   sigIncludeHtml: boolean;
   isDefault: boolean;
   isVerified: boolean;
+  dailyLimit: number;
+  sentToday: number;
+  rotationEnabled: boolean;
   lastVerifiedAt: string | null;
   lastError: string | null;
 }
@@ -98,6 +101,8 @@ interface MailboxFormState {
   sigCustomNote: string;
   sigIncludeHtml: boolean;
   isDefault: boolean;
+  dailyLimit: number;
+  rotationEnabled: boolean;
   editingHasSecret: boolean;
 }
 
@@ -125,6 +130,8 @@ function makeBlankForm(provider: MailProviderId = "hostinger"): MailboxFormState
     sigCustomNote: "",
     sigIncludeHtml: true,
     isDefault: true,
+    dailyLimit: 40,
+    rotationEnabled: true,
     editingHasSecret: false,
   };
 }
@@ -445,6 +452,8 @@ export function MailAccountsClient() {
       sigCustomNote: acc.sigCustomNote,
       sigIncludeHtml: acc.sigIncludeHtml,
       isDefault: acc.isDefault,
+      dailyLimit: acc.dailyLimit || 40,
+      rotationEnabled: acc.rotationEnabled !== false,
       editingHasSecret:
         acc.authType === "oauth2"
           ? acc.hasOAuthToken
@@ -515,6 +524,8 @@ export function MailAccountsClient() {
           sigCustomNote: form.sigCustomNote,
           sigIncludeHtml: form.sigIncludeHtml,
           isDefault: form.isDefault,
+          dailyLimit: form.dailyLimit,
+          rotationEnabled: form.rotationEnabled,
         }),
       });
       const data = (await res.json()) as {
@@ -1050,6 +1061,38 @@ export function MailAccountsClient() {
                   </div>
                 )}
 
+                <div className="grid gap-3.5 rounded-xl border border-white/[0.07] bg-[#0B0B0F] p-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-zinc-300">
+                      Daily Safe Send Limit (Warm-Up Cap)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={form.dailyLimit}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          dailyLimit: Math.max(1, Math.min(500, Number(e.target.value) || 40)),
+                        }))
+                      }
+                      className="h-9 w-full rounded-lg border border-white/[0.09] bg-[#14141B] px-3 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
+                    />
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-2.5 self-end rounded-lg border border-white/[0.06] bg-[#14141B] px-3 py-2 text-xs text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={form.rotationEnabled}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, rotationEnabled: e.target.checked }))
+                      }
+                      className="h-4 w-4 rounded accent-[#F97316]"
+                    />
+                    <span>Include in Multi-Mailbox Rotation</span>
+                  </label>
+                </div>
+
                 <button
                   type="submit"
                   disabled={isSaving || isVerifying}
@@ -1364,6 +1407,16 @@ export function MailAccountsClient() {
                             ? "Resend API"
                             : `${acc.smtpHost}:${acc.smtpPort} (${acc.smtpSecure ? "SSL" : "TLS"})`}
                       </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                        <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-zinc-300">
+                          {acc.sentToday ?? 0}/{acc.dailyLimit ?? 40} sent today
+                        </span>
+                        {acc.rotationEnabled !== false && (
+                          <span className="rounded-md border border-sky-400/25 bg-sky-500/10 px-2 py-0.5 text-sky-300">
+                            Rotation ON
+                          </span>
+                        )}
+                      </div>
                       {acc.lastError && !acc.isVerified && (
                         <p className="mt-1.5 text-[11px] leading-snug text-red-400">
                           {acc.lastError}

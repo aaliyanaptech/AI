@@ -8,14 +8,16 @@ import type {
   EmailThreadDTO,
   ReviewSnippet,
   SalesIntent,
+  WebsitePainPointAudit,
   WebsiteStatus,
 } from "./types";
 
 export class ConfigurationError extends Error {
-  public readonly statusCode = 400;
-  constructor(message: string) {
+  public readonly statusCode: number;
+  constructor(message: string, statusCode = 400) {
     super(message);
     this.name = "ConfigurationError";
+    this.statusCode = statusCode;
   }
 }
 
@@ -34,6 +36,7 @@ export interface LeadAiContext {
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
+  websitePainPoints?: WebsitePainPointAudit | null;
   websiteStatus: WebsiteStatus;
 }
 
@@ -459,15 +462,22 @@ export async function generateColdOutreachEmail(params: {
     scrapedMetaDescription: lead.scrapedMetaDescription,
   });
 
+  const painPointsBlock =
+    lead.websitePainPoints?.primaryHook
+      ? `VERIFIED LIVE WEBSITE PAIN POINTS (use ONE concrete observation as your personalized opening line right after the greeting — do NOT be generic):
+Primary Observation: ${lead.websitePainPoints.primaryHook}
+${lead.websitePainPoints.hooks.length > 1 ? `Additional Measured Findings:\n- ${lead.websitePainPoints.hooks.slice(1, 3).join("\n- ")}` : ""}`
+      : `Observation Hint: ${isRedesign ? `Their current website (${lead.existingWebsite}) can convert more mobile & local Google visitors.` : "They show up locally without a dedicated high-converting quote website."}`;
+
   const styleInstructions = isPermissionFirst
     ? `STRATEGY: PERMISSION-FIRST (HIGHEST PRIMARY INBOX & REPLY RATE):
-- Write an ultra-short, warm, human email of ONLY 38-55 words total (excluding signature).
+- Write an ultra-short, warm, human email of ONLY 38-58 words total (excluding signature).
 - DO NOT include ANY URLs, links, http://, https://, or domain links in the body (zero links keeps the email in Primary Inbox instead of Promotions/Spam).
-- Mention one specific observation about ${lead.businessName} (${isRedesign ? "their current website conversion/mobile experience" : "helping local searchers find & book them online"}) and tell them you already mocked up a custom live homepage preview for them.
+- Open immediately after the greeting with the SPECIFIC measured observation from the pain points below (shows you genuinely checked ${lead.businessName}), then mention you already mocked up a custom live homepage preview fixing it.
 - End with a soft, zero-pressure question like: "Mind if I send the preview link over to take a quick look?"`
     : `STRATEGY: DIRECT LIVE DEMO PREVIEW:
 - Write a super crisp, human email of 65-95 words total (excluding signature).
-- Mention one specific observation about ${lead.businessName} and share the custom live demo link directly: ${demoUrl}
+- Open immediately after the greeting with the SPECIFIC measured observation from the pain points below, then share the custom live demo link directly: ${demoUrl}
 - End with a soft question asking if they'd like a quick 10-minute walkthrough (or ${settings.calendarBookingLink || "to reply if they'd like tweaks"}).`;
 
   const llm = await runLiveTextGeneration({
@@ -476,6 +486,8 @@ export async function generateColdOutreachEmail(params: {
     prompt: `Write a high-reply cold outreach email to ${lead.businessName} (${lead.category} in ${lead.city}).
 EXACT Opening Greeting Line (MUST start the email body with this exact line — DO NOT change it):
 ${recipient.greetingLine}
+
+${painPointsBlock}
 
 ${styleInstructions}
 
@@ -520,12 +532,15 @@ Return strict JSON with keys "subject" and "body".`,
   });
 }
 
-export async function generateFollowUpEmail(params: {
+export async function generateSequenceFollowUpEmail(params: {
   lead: LeadAiContext;
   demoUrl: string;
+  step: 2 | 3 | 4;
+  originalSubject?: string | null;
+  openCount?: number;
   settings: EffectiveSettings;
 }): Promise<{ subject: string; body: string }> {
-  const { lead, demoUrl, settings } = params;
+  const { lead, demoUrl, step, originalSubject, openCount = 0, settings } = params;
   const recipient = resolveOutreachRecipient({
     storedContactName: lead.contactName,
     businessName: lead.businessName,
@@ -536,33 +551,89 @@ export async function generateFollowUpEmail(params: {
     scrapedMetaDescription: lead.scrapedMetaDescription,
   });
 
+  const baseSubj = (originalSubject || `quick question about ${lead.businessName}`).trim();
+  const threadedSubject = /^re:/i.test(baseSubj) ? baseSubj : `Re: ${baseSubj}`;
+  const painHook =
+    lead.websitePainPoints?.primaryHook ||
+    (lead.reviewCount > 15
+      ? `showcasing your ${lead.reviewCount} Google reviews alongside a fast 1-tap quote form`
+      : `giving local ${lead.city} searchers an instant mobile-first quote experience`);
+
+  let stepDirective = "";
+  if (step === 2) {
+    stepDirective = `SEQUENCE TOUCH #2 (Day 3 — LIVE DEMO REVEAL IN SAME THREAD):
+- Write 40-65 words max.
+- Briefly bump your earlier note ("Bumping this up so it doesn't get buried — went ahead and published the live preview so you don't even have to reply to see it:")
+- Include the EXACT live demo URL: ${demoUrl}
+- Tie in 1 concrete win: ${painHook}
+- End softly: "Worth a quick 20-second look? Happy to tweak colors/copy if you want."${openCount > 0 ? "\n- Note: Keep the tone warm and conversational — never mention tracking or opens." : ""}`;
+  } else if (step === 3) {
+    stepDirective = `SEQUENCE TOUCH #3 (Day 6 — SPECIFIC CONVERSION/SPEED ANGLE):
+- Write 35-55 words max.
+- Focus on ONE practical angle for ${lead.businessName} in ${lead.city}: ${painHook}.
+- Mention the preview is still live at ${demoUrl} and takes zero engineering work from their side.
+- End with a simple yes/no question: "Want me to record a 90-second Loom walkthrough or send over how it works?"`;
+  } else {
+    stepDirective = `SEQUENCE TOUCH #4 (Day 10 — POLITE 2-LINE BREAKUP EMAIL):
+- Write ONLY 25-42 words total — super respectful, zero guilt, zero pressure.
+- DO NOT include URLs in the breakup email (or at most reference "the mockup I built for ${lead.businessName}").
+- Ask politely if they've already got website updates covered right now so you know whether to archive their preview link or keep it live for later.
+- Breakup emails often get the highest reply rate — keep it effortless to answer in 2 words.`;
+  }
+
   const llm = await runLiveTextGeneration({
     systemInstruction:
-      'You write polite, ultra-short 24-hour follow-up bump emails (35-60 words max). Never be pushy, no spam words, no exclamation marks in subject, NEVER use placeholders like [Name] or [Last Name]. Always start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
-    prompt: `Write a friendly, low-pressure 24-hour follow-up bump for ${lead.businessName} (${lead.category} in ${lead.city}).
+      'You write high-reply B2B follow-up emails in an existing email thread. Always keep the subject prefixed with "Re:". NEVER use exclamation marks in the subject, emojis, spam words (FREE, OFFER, GUARANTEE), or bracket placeholders like [Name] or [Last Name]. Always start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
+    prompt: `Write follow-up step ${step}/4 for ${lead.businessName} (${lead.category} in ${lead.city}).
 EXACT Opening Greeting Line (MUST start the body with this exact line):
 ${recipient.greetingLine}
 
-Goal: Briefly bump yesterday's note and share the live custom demo preview link directly so they can take a quick 10-second peek whenever convenient:
-Demo URL: ${demoUrl}
-Soft CTA: Ask if they'd like any tweaks or a quick 10-min chat (${settings.calendarBookingLink || "just reply to this email"}).
-Subject style: natural & short (e.g., "Re: quick question about ${lead.businessName}" or "${lead.businessName} preview link").
+REQUIRED Threaded Subject: ${threadedSubject}
+
+${stepDirective}
+
+Booking Link (optional, only if natural): ${settings.calendarBookingLink || "reply here"}
 Return strict JSON { "subject": string, "body": string }.`,
     settings,
     jsonMode: true,
   });
 
   const parsed = parseJsonObjectLoose<{ subject?: string; body?: string }>(llm.text);
-  if (!parsed.subject || !parsed.body) {
-    throw new Error("AI model returned incomplete follow-up email draft.");
+  if (!parsed.body) {
+    throw new Error(`AI model returned incomplete follow-up step ${step} draft.`);
   }
+
+  let bodyText = parsed.body;
+  if (step === 4) {
+    bodyText = bodyText.replace(/https?:\/\/\S+/gi, "").replace(/[ \t]{2,}/g, " ");
+  }
+
+  const finalSubject = parsed.subject?.trim()
+    ? /^re:/i.test(parsed.subject.trim())
+      ? parsed.subject.trim()
+      : threadedSubject
+    : threadedSubject;
+
   return sanitizeOutreachDraft({
-    subject: parsed.subject.replace(/[!🚀🔥✨]+/g, "").trim(),
-    body: parsed.body,
+    subject: finalSubject.replace(/[!🚀🔥✨]+/g, "").trim(),
+    body: bodyText,
     recipient,
     businessName: lead.businessName,
     city: lead.city,
     agencyName: settings.agencyName,
+  });
+}
+
+export async function generateFollowUpEmail(params: {
+  lead: LeadAiContext;
+  demoUrl: string;
+  settings: EffectiveSettings;
+}): Promise<{ subject: string; body: string }> {
+  return generateSequenceFollowUpEmail({
+    lead: params.lead,
+    demoUrl: params.demoUrl,
+    step: 2,
+    settings: params.settings,
   });
 }
 

@@ -28,6 +28,19 @@ export interface ReviewSnippet {
   text: string;
 }
 
+export interface WebsitePainPointAudit {
+  loadTimeMs: number | null;
+  hasHttps: boolean;
+  hasViewportMeta: boolean;
+  hasPhoneLink: boolean;
+  hasQuoteForm: boolean;
+  mentionsReviews: boolean;
+  hasH1: boolean;
+  hasMetaDesc: boolean;
+  hooks: string[];
+  primaryHook: string;
+}
+
 export interface AiWebsiteAudit {
   opportunityScore: number; // 0-100
   statusLabel: string;
@@ -88,6 +101,10 @@ export interface LeadDTO {
   vercelStatus: string | null;
   emailStatus: EmailStatus;
   replied: boolean;
+  sequenceStep: number; // 0..4
+  websitePainPoints: WebsitePainPointAudit | null;
+  draftReplySubject: string | null;
+  draftReplyBody: string | null;
   followUpDueAt: string | null;
   followUpSentAt: string | null;
   meetingBookedAt: string | null;
@@ -177,6 +194,9 @@ export interface SettingsPayload {
   ollamaModel: string;
   aiProvider: "auto" | "groq" | "gemini" | "openrouter" | "ollama" | "openai";
   outreachStyle: "permission_first" | "direct_demo";
+  enableMailboxRotation: boolean;
+  sendDelaySeconds: number;
+  autoSyncReplies: boolean;
   vercelToken: string;
   vercelProjectId: string;
   smtpHost: string;
