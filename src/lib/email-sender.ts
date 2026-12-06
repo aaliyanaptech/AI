@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import { ConfigurationError } from "./ai-builder";
+import { appendSentCopyToImap } from "./imap-sent-sync";
 import {
   extractSignatureConfig,
   getDefaultEmailAccount,
@@ -66,6 +67,7 @@ export function buildFinalEmailBodies(
 ): {
   finalText: string;
   finalHtml: string;
+  finalHtmlWithoutPixel: string;
 } {
   let bodyOnly = rawText.trim();
   const plainSig = sig && hasSignatureContent(sig) ? buildPlainTextSignature(sig) : "";
@@ -111,13 +113,18 @@ export function buildFinalEmailBodies(
     ? `<img src="${escapeHtml(tracking.openPixelUrl)}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;opacity:0;" />`
     : "";
 
+  const finalHtmlWithoutPixel = `<div style="font-family:Inter,system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.65;color:#111827;max-width:620px;">
+  <div>${escapedBody}</div>
+  ${sigHtml}
+</div>`;
+
   const finalHtml = `<div style="font-family:Inter,system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.65;color:#111827;max-width:620px;">
   <div>${escapedBody}</div>
   ${sigHtml}
   ${openPixelHtml}
 </div>`;
 
-  return { finalText, finalHtml };
+  return { finalText, finalHtml, finalHtmlWithoutPixel };
 }
 
 export function formatSmtpErrorHelp(provider: string, rawMessage: string): string {
@@ -221,7 +228,11 @@ export async function sendViaConnection(params: {
   tracking?: EmailTrackingOptions;
 }): Promise<SendEmailResult> {
   const { conn, to, subject, text, storedAccount, tracking } = params;
-  const { finalText, finalHtml } = buildFinalEmailBodies(text, conn.signature, tracking);
+  const { finalText, finalHtml, finalHtmlWithoutPixel } = buildFinalEmailBodies(
+    text,
+    conn.signature,
+    tracking
+  );
 
   if (storedAccount?.authType === "oauth2") {
     const res = await sendViaOAuthAccount({
@@ -293,6 +304,22 @@ export async function sendViaConnection(params: {
       text: finalText,
       html: finalHtml,
     });
+
+    // Save a pixel-free copy into Hostinger/Titan/Zoho IMAP Sent folder
+    // so sent outreach emails appear inside Webmail Sent without triggering self-opens
+    await appendSentCopyToImap({
+      provider: conn.provider,
+      smtpHost: conn.smtpHost,
+      smtpUser: conn.smtpUser ?? conn.email,
+      smtpPass: conn.smtpPass,
+      from: formattedFrom,
+      to,
+      replyTo,
+      subject,
+      text: finalText,
+      html: finalHtmlWithoutPixel,
+      messageId: info.messageId,
+    }).catch(() => {});
 
     return {
       provider: "smtp",
