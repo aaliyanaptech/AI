@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS: SettingsPayload = {
   ollamaBaseUrl: "",
   ollamaModel: "llama3.2",
   aiProvider: "auto",
+  websiteDesignStyle: "3d_luxury",
   outreachStyle: "permission_first",
   enableMailboxRotation: false,
   sendDelaySeconds: 25,
@@ -442,24 +443,52 @@ export function SettingsClient() {
                 </div>
               </div>
 
-              <div className="mt-4">
-                <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
-                  Preferred Live AI Provider
-                </label>
-                <select
-                  value={form.aiProvider}
-                  onChange={(e) =>
-                    updateField("aiProvider", e.target.value as SettingsPayload["aiProvider"])
-                  }
-                  className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none sm:w-96"
-                >
-                  <option value="auto">Auto Failover (Groq Free &rarr; Gemini &rarr; OpenRouter &rarr; Ollama &rarr; OpenAI)</option>
-                  <option value="groq">Groq Free (Llama 3.3 70B · 14,400 req/day)</option>
-                  <option value="gemini">Google Gemini (Flash-Lite / Gemma Free Cascade)</option>
-                  <option value="openrouter">OpenRouter Free (:free models)</option>
-                  <option value="ollama">Local Ollama (Unlimited Free on PC)</option>
-                  <option value="openai">OpenAI (gpt-4o-mini)</option>
-                </select>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
+                    Preferred Live AI Provider
+                  </label>
+                  <select
+                    value={form.aiProvider}
+                    onChange={(e) =>
+                      updateField("aiProvider", e.target.value as SettingsPayload["aiProvider"])
+                    }
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                  >
+                    <option value="auto">Auto Failover (Groq Free &rarr; Gemini &rarr; OpenRouter &rarr; Ollama &rarr; OpenAI)</option>
+                    <option value="groq">Groq Free (Llama 3.3 70B · 14,400 req/day)</option>
+                    <option value="gemini">Google Gemini (Flash-Lite / Gemma Free Cascade)</option>
+                    <option value="openrouter">OpenRouter Free (:free models)</option>
+                    <option value="ollama">Local Ollama (Unlimited Free on PC)</option>
+                    <option value="openai">OpenAI (gpt-4o-mini)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
+                    Demo Website Design Engine
+                  </label>
+                  <select
+                    value={form.websiteDesignStyle}
+                    onChange={(e) =>
+                      updateField(
+                        "websiteDesignStyle",
+                        e.target.value as SettingsPayload["websiteDesignStyle"]
+                      )
+                    }
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                  >
+                    <option value="3d_luxury">
+                      3D Interactive Luxury (Niche Three.js 3D + 3D Tilt Cards + Light/Dark Mode + Quote Calculator)
+                    </option>
+                    <option value="clean_editorial">
+                      Clean Editorial Fast (Light/Dark + 3D Tilt Cards + Quote Calculator, No WebGL)
+                    </option>
+                  </select>
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Automatically adapts 3D geometry, palette, typography, and interactive quote calculator to each lead&apos;s industry.
+                  </p>
+                </div>
               </div>
             </section>
 

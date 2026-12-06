@@ -5,7 +5,12 @@ import { serializeLead } from "@/lib/lead-serializer";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
-import { safeJsonParse, type ReviewSnippet, type WebsiteStatus } from "@/lib/types";
+import {
+  safeJsonParse,
+  type ReviewSnippet,
+  type WebsitePainPointAudit,
+  type WebsiteStatus,
+} from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -49,6 +54,7 @@ export async function POST(req: NextRequest) {
       });
 
       const reviews = safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []);
+      const painPoints = safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null);
       const { audit, html, modelUsed } = await analyzeAndBuildWebsite(
         {
           businessName: lead.businessName,
@@ -64,6 +70,7 @@ export async function POST(req: NextRequest) {
           businessDescription: lead.businessDescription,
           scrapedPageTitle: lead.scrapedPageTitle,
           scrapedMetaDescription: lead.scrapedMetaDescription,
+          websitePainPoints: painPoints,
           websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
             ? "NEEDS_REDESIGN"
             : "NO_WEBSITE") as WebsiteStatus,

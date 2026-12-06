@@ -216,6 +216,7 @@ export interface SettingsPayload {
   ollamaBaseUrl: string;
   ollamaModel: string;
   aiProvider: "auto" | "groq" | "gemini" | "openrouter" | "ollama" | "openai";
+  websiteDesignStyle: "3d_luxury" | "clean_editorial";
   outreachStyle: "permission_first" | "direct_demo";
   enableMailboxRotation: boolean;
   sendDelaySeconds: number;

@@ -1,6 +1,10 @@
 import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
 import { resolveOutreachRecipient, sanitizeOutreachDraft } from "./contact-name";
+import {
+  enhanceDemoHtmlWith3DEngine,
+  resolveNicheDesignProfile,
+} from "./demo-3d-engine";
 import { emitActivityLog } from "./realtime";
 import type { EffectiveSettings } from "./settings";
 import type {
@@ -156,6 +160,7 @@ async function runOpenAiCompatible(params: {
   systemInstruction: string;
   prompt: string;
   jsonMode?: boolean;
+  maxTokens?: number;
 }): Promise<{ text: string; modelUsed: string }> {
   const client = new OpenAI({
     apiKey: params.apiKey || "ollama",
@@ -170,7 +175,8 @@ async function runOpenAiCompatible(params: {
     try {
       const completion = await client.chat.completions.create({
         model,
-        temperature: 0.6,
+        temperature: 0.65,
+        ...(params.maxTokens ? { max_tokens: params.maxTokens } : {}),
         ...(params.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
         messages: [
           { role: "system", content: params.systemInstruction },
@@ -205,6 +211,7 @@ async function runLiveTextGeneration(params: {
   prompt: string;
   settings: EffectiveSettings;
   jsonMode?: boolean;
+  maxTokens?: number;
 }): Promise<{ text: string; modelUsed: string }> {
   const providers = buildProviderOrder(params.settings);
   let lastError: unknown = null;
@@ -221,6 +228,7 @@ async function runLiveTextGeneration(params: {
           systemInstruction: params.systemInstruction,
           prompt: params.prompt,
           jsonMode: params.jsonMode,
+          maxTokens: params.maxTokens,
         });
       }
       if (slot === "gemini") {
@@ -244,6 +252,7 @@ async function runLiveTextGeneration(params: {
           systemInstruction: params.systemInstruction,
           prompt: params.prompt,
           jsonMode: false, // Some free OpenRouter models reject response_format
+          maxTokens: params.maxTokens,
         });
       }
       if (slot === "ollama") {
@@ -257,6 +266,7 @@ async function runLiveTextGeneration(params: {
           systemInstruction: params.systemInstruction,
           prompt: params.prompt,
           jsonMode: false,
+          maxTokens: params.maxTokens,
         });
       }
       if (slot === "openai") {
@@ -267,6 +277,7 @@ async function runLiveTextGeneration(params: {
           systemInstruction: params.systemInstruction,
           prompt: params.prompt,
           jsonMode: params.jsonMode,
+          maxTokens: params.maxTokens,
         });
       }
     } catch (err) {
@@ -321,66 +332,118 @@ function phoneToWhatsappDigits(phone: string | null): string {
   return digits.length >= 10 ? digits : "";
 }
 
+function ensureClosedHtmlDocument(html: string): string {
+  let out = html.trim();
+  if (!/<\/body>/i.test(out)) {
+    out += "\n</body>";
+  }
+  if (!/<\/html>/i.test(out)) {
+    out += "\n</html>";
+  }
+  return out;
+}
+
 /**
- * Single-call combined Audit + Responsive HTML5 Landing Page builder
- * Cuts free-tier API quota usage by 50% and runs 2x faster!
+ * Single-call combined Audit + Award-Winning 3D Interactive HTML5 Landing Page builder
+ * Cuts free-tier API quota usage by 50% while generating niche-matched 3D luxury demos!
  */
 export async function analyzeAndBuildWebsite(
   lead: LeadAiContext,
   settings: EffectiveSettings
 ): Promise<{ audit: AiWebsiteAudit; html: string; modelUsed: string }> {
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
+  const is3dLuxury = settings.websiteDesignStyle !== "clean_editorial";
+  const profile = resolveNicheDesignProfile({
+    category: lead.category,
+    businessName: lead.businessName,
+    businessDescription: lead.businessDescription,
+  });
+
   const ratingLine =
     lead.rating > 0
       ? `${lead.rating} stars (${lead.reviewCount} verified reviews)`
-      : "Local directory listing (no star rating available)";
+      : "Local directory listing (no verified star rating scraped — do NOT invent fake ratings or review counts)";
 
-  const waDigits = phoneToWhatsappDigits(lead.phone);
-  const waHref = waDigits
-    ? `https://wa.me/${waDigits}`
-    : `https://wa.me/?text=${encodeURIComponent(`Hi ${lead.businessName}, I would like to inquire about your services.`)}`;
+  const painPointsBlock =
+    lead.websitePainPoints && lead.websitePainPoints.hooks.length > 0
+      ? `Measured Live Website Gaps (Load ${lead.websitePainPoints.loadTimeMs ?? "N/A"}ms, HTTPS: ${lead.websitePainPoints.hasHttps ? "Yes" : "No"}, Click-to-Call: ${lead.websitePainPoints.hasPhoneLink ? "Yes" : "No"}, Quote Form: ${lead.websitePainPoints.hasQuoteForm ? "Yes" : "No"}): ${lead.websitePainPoints.hooks.join(" | ")}`
+      : isRedesign
+        ? "Existing website appears outdated and lacks interactive mobile conversion polish."
+        : "Business currently has NO website — losing high-intent local searchers every day.";
 
-  const combinedPrompt = `You are doing TWO tasks in ONE single response for this real local business:
+  const telDigits = phoneToWhatsappDigits(lead.phone);
+  const telHref = telDigits ? `tel:+${telDigits.length === 10 ? `1${telDigits}` : telDigits}` : "#contact";
+
+  const combinedPrompt = `You are a Principal Creative Technologist & Award-Winning Web Designer (Awwwards + Apple + @CODE.XR caliber).
+Do TWO tasks in ONE single response for this real local business:
 - Business Name: ${lead.businessName}
-- Category: ${lead.category}
+- Industry / Niche: ${lead.category}
 - City: ${lead.city}
 - Address: ${lead.address ?? lead.city}
-- Phone: ${lead.phone ?? "Available via contact form"}
-- Email: ${lead.extractedEmail ?? "Available via contact form"}
-- Website Situation: ${isRedesign ? `Existing site (${lead.existingWebsite}, Title: ${lead.scrapedPageTitle ?? "N/A"}) — Build an upgraded "Improved Version" redesign.` : "NO website — Build a complete high-converting landing page from scratch."}
+- Phone: ${lead.phone ?? "Available via instant inquiry form"} (tel link: ${telHref})
+- Email: ${lead.extractedEmail ?? "Available via instant inquiry form"}
+- Website Situation: ${isRedesign ? `Existing site (${lead.existingWebsite}, Title: ${lead.scrapedPageTitle ?? "N/A"}) — Build a jaw-dropping "2026 Upgraded Edition" redesign.` : "NO website — Build a flagship $5,000+ custom agency landing page from scratch."}
+- Real Website Audit Findings: ${painPointsBlock}
 - Rating: ${ratingLine}
 - Scraped Reviews: ${JSON.stringify(lead.reviewsSummary)}
 - Business Context: ${lead.businessDescription ?? "N/A"}
 
-OUTPUT FORMAT (STRICT — USE THESE EXACT DELIMITERS):
+NICHE VISUAL IDENTITY & 3D ENGINE (ALREADY INJECTED AUTOMATICALLY BY OUR RUNTIME):
+- Selected 3D Theme World: ${profile.label}
+- Mood & Art Direction: ${profile.artDirectionPrompt}
+- Editorial Story Chapters: ${profile.storyChapters.join(" -> ")}
+- Core CSS Variables Available Automatically (support both Dark & Light Mode toggle seamlessly!):
+  --lf-bg, --lf-bg-elevated, --lf-surface, --lf-border, --lf-text, --lf-muted, --lf-accent, --lf-accent-2
+- Built-in Runtime Classes & Attributes YOU MUST USE:
+  - Hero section: <section id="lf-3d-hero" class="lf-hero-3d-host ..."> (Our real-time interactive WebGL Three.js 3D sculpture automatically renders inside this hero on the right side on desktop and reacts to mouse + scroll! Keep hero copy cleanly left-aligned in a max-w-2xl / lg:w-[58%] column so the live 3D centerpiece shines unobstructed on the right!)
+  - Typography: class="lf-font-display" for hero/section titles, class="lf-gradient-text" for 1-3 highlight words.
+  - Interactive 3D Tilt Glass Cards: class="lf-glass-card rounded-3xl ..." with data-tilt and data-reveal attributes (automatically gets 3D mouse-tilt + glossy cursor spotlight glow + lift micro-interaction!).
+  - Primary CTA Button: class="lf-btn-primary ..."
+  - Animated Metric Counters: add data-counter="VALUE" on KPI numbers (e.g. data-counter="4.9★" or data-counter="24h" or data-counter="100%").
+  - Smooth Scroll Parallax: add data-parallax="0.1" or data-parallax="-0.08" on floating accent cards/badges.
+  - Interactive Tabs: use data-lf-tab-group wrapper with data-lf-tab="key" buttons and data-lf-panel="key" panels (no manual tab JS needed!).
+  - Theme Switch Button in Navbar: add data-lf-theme-toggle to a crisp Sun/Moon toggle button in the top navbar.
+
+OUTPUT FORMAT (STRICT — USE THESE EXACT DELIMITERS, NO MARKDOWN CODE FENCES):
 
 <<<AUDIT_JSON>>>
 {
-  "opportunityScore": 86,
+  "opportunityScore": 88,
   "statusLabel": "short status label",
-  "headlineRecommendation": "one strong sentence",
-  "summary": "two concise sentences about their conversion gap",
+  "headlineRecommendation": "one strong conversion-focused sentence",
+  "summary": "two concise sentences about their exact conversion gap",
   "issues": ["gap 1", "gap 2", "gap 3", "gap 4"],
   "improvements": ["upgrade 1", "upgrade 2", "upgrade 3", "upgrade 4"],
-  "estimatedConversionLift": "+45% to +80% inquiries"
+  "estimatedConversionLift": "+55% to +95% inquiries"
 }
 <<<HTML_START>>>
 <!DOCTYPE html>
-...complete standalone responsive HTML5 landing page...
+<html lang="en">
+...complete standalone production HTML5 landing page...
 </html>
 <<<HTML_END>>>
 
-HTML5 PAGE REQUIREMENTS:
-1. Must be a complete standalone HTML5 page using Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>) and Google Fonts (Playfair Display + Plus Jakarta Sans).
-2. Modern editorial hero section, trust stats bar, 3 tailored service cards for ${lead.category}, social proof/testimonials section (use real rating/reviews if present; do NOT invent fake review counts if 0), interactive contact/booking form with JS confirmation message, floating WhatsApp CTA linking to ${waHref}, and clean footer crediting ${settings.agencyName}.
-3. Do NOT wrap the delimiters in markdown code fences.`;
+STRICT HTML5 ARCHITECTURE & DESIGN REQUIREMENTS:
+1. Include <meta charset="UTF-8" />, <meta name="viewport" content="width=device-width, initial-scale=1.0" />, <title>${lead.businessName} — ${lead.category} in ${lead.city}</title>, and Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>).
+2. Use semantic variable styling (style="background:var(--lf-bg);color:var(--lf-text)" / bg-[var(--lf-bg)] / text-[var(--lf-text)] / text-[var(--lf-muted)] / border-[var(--lf-border)]) so Light Mode & Dark Mode both look immaculate.
+3. Build these 8 cohesive sections with generous vertical spacing and zero clutter:
+   a) **Sticky Frosted Glass Navbar**: Brand monogram + ${lead.businessName}, 3-4 anchor links, Light/Dark toggle button (data-lf-theme-toggle), direct Call button (${telHref}), and Primary CTA (.lf-btn-primary).
+   b) **Cinematic 3D Interactive Hero (<section id="lf-3d-hero" class="lf-hero-3d-host min-h-[92vh] flex items-center ...">)**: Niche badge pill (${profile.moodTagline}), bold oversized editorial headline (5xl-7xl) with .lf-gradient-text highlight, crisp subheadline tailored to ${lead.city}, 2 strong CTA buttons, a compact floating glass live-status mini-card (with animated pulse dot), and a subtle "SCROLL TO EXPLORE" indicator. Leave right column open on desktop (lg:grid-cols-12 where copy uses lg:col-span-7) for the real-time 3D sculpture!
+   c) **@CODE.XR-Style Glass KPI Bento Strip**: 4 .lf-glass-card tiles with data-tilt, data-reveal, crisp inline SVG icons, and data-counter values (use real rating/review count if > 0; otherwise authentic local response/craft/warranty highlights — NEVER invent fake review counts!).
+   d) **Apple/SWIRL-Style 3-Chapter Interactive Storytelling Section**: Uses chapters (${profile.storyChapters.join(" · ")}) inside a smooth interactive tabbed showcase (data-lf-tab-group with 3 data-lf-tab buttons + 3 rich data-lf-panel views featuring inline SVG visual metric bars/sparklines and data-parallax badges).
+   e) **Tailored Services Bento Grid**: 4 specific high-value services for ${lead.category} in ${lead.city} inside .lf-glass-card tiles with data-tilt, data-reveal, custom inline SVG icons (NO external img tags or broken Unsplash URLs!), clear benefits, and 1-click "Request Quote" anchor links.
+   f) **Working Interactive Niche Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} Write clean, self-contained vanilla JS inside a <script> tag at the bottom so clicking chips/sliders live-updates the displayed estimate and clicking "Use This Estimate" scrolls smoothly to #contact and pre-fills the message textarea!
+   g) **Verified Local Trust & Proof Section**: If scraped reviews exist, showcase them in .lf-glass-card cards with data-tilt; if no reviews were scraped, showcase a sleek "Built for ${lead.city}" 3-pillar service guarantee & local standards grid (zero fabricated ratings!).
+   h) **High-Converting Contact / Booking Section (#contact) + Minimal Luxury Footer**: Clean split layout with business address/phone/hours card + interactive quote form (vanilla JS submit handler displaying an instant tailored confirmation state with reference ID), plus clean footer crediting ${settings.agencyName}. Do NOT add any fixed bottom banner (our host injects the Claim Bar automatically).
+4. Keep HTML crisp, valid, well-structured, and completely closed with </body></html>. Do NOT wrap delimiters in markdown code fences.`;
 
   const res = await runLiveTextGeneration({
     systemInstruction:
-      "You are an award-winning conversion strategist and frontend web designer. Follow the exact <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> output format strictly with clean production HTML5.",
+      "You are an Awwwards-winning creative technologist and conversion architect. Produce breathtaking, clean, valid standalone HTML5 pages tailored to the business's exact industry and customer presence. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly with zero markdown code fences.",
     prompt: combinedPrompt,
     settings,
     jsonMode: false,
+    maxTokens: 7400,
   });
 
   const raw = res.text;
@@ -401,7 +464,7 @@ HTML5 PAGE REQUIREMENTS:
     rawHtml = htmlMatch[1];
   }
 
-  const cleanedHtml = extractHtmlDocument(rawHtml);
+  const cleanedHtml = ensureClosedHtmlDocument(extractHtmlDocument(rawHtml));
   if (
     !cleanedHtml.toLowerCase().includes("<!doctype html") &&
     !cleanedHtml.toLowerCase().includes("<html")
@@ -409,39 +472,46 @@ HTML5 PAGE REQUIREMENTS:
     throw new Error(`AI model (${res.modelUsed}) did not return valid HTML5. Please click AI Build again.`);
   }
 
+  const finalHtml = enhanceDemoHtmlWith3DEngine({
+    html: cleanedHtml,
+    profile,
+    businessName: lead.businessName,
+    enable3D: is3dLuxury,
+  });
+
   const audit: AiWebsiteAudit = {
-    opportunityScore: Math.min(100, Math.max(1, Number(parsedAudit.opportunityScore) || 84)),
+    opportunityScore: Math.min(100, Math.max(1, Number(parsedAudit.opportunityScore) || 86)),
     statusLabel:
       parsedAudit.statusLabel ||
       (isRedesign ? "Existing Site — High Redesign Potential" : "No Website — High Opportunity"),
     headlineRecommendation:
       parsedAudit.headlineRecommendation ||
-      `Modernize ${lead.businessName}'s online presence in ${lead.city}`,
+      `Upgrade ${lead.businessName} in ${lead.city} with an interactive ${profile.label} showcase`,
     summary:
       parsedAudit.summary ||
-      `Live AI analysis & responsive landing page built for ${lead.businessName} (${lead.category} in ${lead.city}).`,
+      `Live AI analysis & ${profile.label} landing page built for ${lead.businessName} (${lead.category} in ${lead.city}).`,
     issues:
       Array.isArray(parsedAudit.issues) && parsedAudit.issues.length > 0
         ? parsedAudit.issues.map(String)
         : [
             isRedesign
-              ? "Existing website lacks clear mobile-first CTA hierarchy"
-              : "Missing dedicated web presence for local searchers",
-            "No instant WhatsApp click-to-chat inquiry funnel",
+              ? "Existing website lacks modern interactive motion & clear mobile CTA hierarchy"
+              : "Missing dedicated web presence for high-intent local searchers",
+            "No instant interactive quote estimator or frictionless mobile booking funnel",
           ],
     improvements:
       Array.isArray(parsedAudit.improvements) && parsedAudit.improvements.length > 0
         ? parsedAudit.improvements.map(String)
         : [
-            "Editorial hero section with clear above-the-fold CTA",
-            "Interactive lead capture form and floating WhatsApp button",
+            `Custom ${profile.label} interactive hero tailored to ${lead.category}`,
+            `Live ${profile.interactiveWidgetTitle} + Light/Dark luxury mode`,
           ],
-    estimatedConversionLift: parsedAudit.estimatedConversionLift || "+50% inquiries",
-    modelUsed: res.modelUsed,
+    estimatedConversionLift: parsedAudit.estimatedConversionLift || "+55% to +95% inquiries",
+    modelUsed: `${res.modelUsed} · ${profile.label}`,
     auditedAt: new Date().toISOString(),
   };
 
-  return { audit, html: cleanedHtml, modelUsed: res.modelUsed };
+  return { audit, html: finalHtml, modelUsed: res.modelUsed };
 }
 
 export async function generateColdOutreachEmail(params: {

@@ -51,6 +51,9 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
   const outreachStyle: EffectiveSettings["outreachStyle"] =
     extra?.outreachStyle === "direct_demo" ? "direct_demo" : "permission_first";
 
+  const websiteDesignStyle: EffectiveSettings["websiteDesignStyle"] =
+    extra?.websiteDesignStyle === "clean_editorial" ? "clean_editorial" : "3d_luxury";
+
   const hostVercelProjectId = (process.env.VERCEL_PROJECT_ID ?? "").trim();
   const rawVercelProjectId =
     process.env.VERCEL === "1"
@@ -70,6 +73,7 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     ollamaBaseUrl: pick(extraExists, extra?.ollamaBaseUrl, "OLLAMA_BASE_URL"),
     ollamaModel: pick(extraExists, extra?.ollamaModel, "OLLAMA_MODEL", "llama3.2"),
     aiProvider,
+    websiteDesignStyle,
     outreachStyle,
     enableMailboxRotation: extra?.enableMailboxRotation ?? false,
     sendDelaySeconds: Math.max(0, Math.min(180, extra?.sendDelaySeconds ?? 25)),
@@ -163,6 +167,7 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     ollamaBaseUrl: clean(payload.ollamaBaseUrl, current.ollamaBaseUrl),
     ollamaModel: clean(payload.ollamaModel, current.ollamaModel),
     aiProvider: payload.aiProvider ?? current.aiProvider,
+    websiteDesignStyle: payload.websiteDesignStyle ?? current.websiteDesignStyle,
     outreachStyle: payload.outreachStyle ?? current.outreachStyle,
     enableMailboxRotation: payload.enableMailboxRotation ?? current.enableMailboxRotation,
     sendDelaySeconds:
@@ -255,6 +260,7 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       autoSyncReplies: next.autoSyncReplies,
       alertEmail: next.alertEmail,
       enableEmailAlerts: next.enableEmailAlerts,
+      websiteDesignStyle: next.websiteDesignStyle,
     },
     update: {
       groqApiKey: next.groqApiKey,
@@ -268,6 +274,7 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       autoSyncReplies: next.autoSyncReplies,
       alertEmail: next.alertEmail,
       enableEmailAlerts: next.enableEmailAlerts,
+      websiteDesignStyle: next.websiteDesignStyle,
     },
   });
 
