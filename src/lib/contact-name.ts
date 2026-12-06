@@ -10,35 +10,7 @@ export interface LeadContactMetaRecord {
 }
 
 export async function ensureLeadContactMetaTable(): Promise<void> {
-  if (contactMetaTableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "LeadContactMeta" (
-      "leadId" TEXT NOT NULL PRIMARY KEY,
-      "contactName" TEXT NOT NULL DEFAULT '',
-      "contactTitle" TEXT NOT NULL DEFAULT '',
-      "linkedinUrl" TEXT NOT NULL DEFAULT '',
-      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-  const cols = await prisma
-    .$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("LeadContactMeta")`)
-    .catch(() => []);
-  const names = new Set(cols.map((c) => c.name));
-  if (!names.has("contactTitle")) {
-    await prisma
-      .$executeRawUnsafe(
-        `ALTER TABLE "LeadContactMeta" ADD COLUMN "contactTitle" TEXT NOT NULL DEFAULT ''`
-      )
-      .catch(() => {});
-  }
-  if (!names.has("linkedinUrl")) {
-    await prisma
-      .$executeRawUnsafe(
-        `ALTER TABLE "LeadContactMeta" ADD COLUMN "linkedinUrl" TEXT NOT NULL DEFAULT ''`
-      )
-      .catch(() => {});
-  }
-  contactMetaTableEnsured = true;
+  // Managed natively by Prisma schema on PostgreSQL
 }
 
 export async function saveLeadContactMeta(params: {
@@ -51,21 +23,26 @@ export async function saveLeadContactMeta(params: {
   const cleanTitle = (params.contactTitle ?? "").trim();
   const cleanUrl = (params.linkedinUrl ?? "").trim();
   if (!params.leadId || (!cleanName && !cleanTitle && !cleanUrl)) return;
-  await ensureLeadContactMetaTable();
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "LeadContactMeta" ("leadId", "contactName", "contactTitle", "linkedinUrl", "updatedAt")
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT("leadId") DO UPDATE SET
-       "contactName" = CASE WHEN excluded."contactName" <> '' THEN excluded."contactName" ELSE "LeadContactMeta"."contactName" END,
-       "contactTitle" = CASE WHEN excluded."contactTitle" <> '' THEN excluded."contactTitle" ELSE "LeadContactMeta"."contactTitle" END,
-       "linkedinUrl" = CASE WHEN excluded."linkedinUrl" <> '' THEN excluded."linkedinUrl" ELSE "LeadContactMeta"."linkedinUrl" END,
-       "updatedAt" = excluded."updatedAt"`,
-    params.leadId,
-    cleanName,
-    cleanTitle,
-    cleanUrl,
-    new Date().toISOString()
-  );
+
+  const existing = await prisma.leadContactMeta
+    .findUnique({ where: { leadId: params.leadId } })
+    .catch(() => null);
+
+  await prisma.leadContactMeta.upsert({
+    where: { leadId: params.leadId },
+    create: {
+      leadId: params.leadId,
+      contactName: cleanName,
+      contactTitle: cleanTitle,
+      linkedinUrl: cleanUrl,
+    },
+    update: {
+      contactName: cleanName || existing?.contactName || "",
+      contactTitle: cleanTitle || existing?.contactTitle || "",
+      linkedinUrl: cleanUrl || existing?.linkedinUrl || "",
+      updatedAt: new Date(),
+    },
+  });
 }
 
 export async function saveLeadContactName(leadId: string, contactName: string): Promise<void> {
@@ -73,17 +50,7 @@ export async function saveLeadContactName(leadId: string, contactName: string): 
 }
 
 export async function getLeadContactMetaMap(): Promise<Map<string, LeadContactMetaRecord>> {
-  await ensureLeadContactMetaTable();
-  const rows = await prisma
-    .$queryRawUnsafe<
-      Array<{
-        leadId: string;
-        contactName: string;
-        contactTitle?: string;
-        linkedinUrl?: string;
-      }>
-    >(`SELECT "leadId", "contactName", "contactTitle", "linkedinUrl" FROM "LeadContactMeta"`)
-    .catch(() => []);
+  const rows = await prisma.leadContactMeta.findMany().catch(() => []);
   const map = new Map<string, LeadContactMetaRecord>();
   for (const r of rows) {
     map.set(r.leadId, {
@@ -98,14 +65,10 @@ export async function getLeadContactMetaMap(): Promise<Map<string, LeadContactMe
 
 export async function getLeadContactName(leadId: string): Promise<string | null> {
   if (!leadId) return null;
-  await ensureLeadContactMetaTable();
-  const rows = await prisma
-    .$queryRawUnsafe<Array<{ contactName: string }>>(
-      `SELECT "contactName" FROM "LeadContactMeta" WHERE "leadId" = ? LIMIT 1`,
-      leadId
-    )
-    .catch(() => []);
-  const val = rows[0]?.contactName?.trim();
+  const row = await prisma.leadContactMeta
+    .findUnique({ where: { leadId }, select: { contactName: true } })
+    .catch(() => null);
+  const val = row?.contactName?.trim();
   return val ? val : null;
 }
 

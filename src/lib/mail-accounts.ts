@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
-import { prisma } from "./prisma";
+import type { EmailAccount } from "@prisma/client";
 import type { MailProviderId } from "./mail-providers";
-import { buildPlainTextSignature, type SignatureConfig } from "./signature";
+import { prisma } from "./prisma";
 import { saveSettingsToDbAndEnv } from "./settings";
+import { buildPlainTextSignature, type SignatureConfig } from "./signature";
 
 export type MailAuthType = "smtp" | "resend" | "oauth2";
 
@@ -65,114 +66,11 @@ export interface UpsertEmailAccountInput {
   isDefault?: boolean;
 }
 
-interface RawRow {
-  id: string;
-  label: string;
-  provider: string;
-  authType?: string | null;
-  displayName: string;
-  email: string;
-  replyTo: string | null;
-  smtpHost: string | null;
-  smtpPort: number | bigint;
-  smtpSecure: number | boolean;
-  smtpUser: string | null;
-  smtpPass: string | null;
-  resendApiKey: string | null;
-  oauthAccessToken?: string | null;
-  oauthRefreshToken?: string | null;
-  oauthTokenExpiresAt?: string | null;
-  oauthScope?: string | null;
-  sigFullName: string | null;
-  sigTitle: string | null;
-  sigCompany: string | null;
-  sigPhone: string | null;
-  sigWebsite: string | null;
-  sigLinkedin?: string | null;
-  sigCustomNote: string | null;
-  sigIncludeHtml: number | boolean;
-  isDefault: number | boolean;
-  isVerified: number | boolean;
-  lastVerifiedAt: string | null;
-  lastError: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-let tableEnsured = false;
-
 export async function ensureEmailAccountTable(): Promise<void> {
-  if (tableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "EmailAccount" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "label" TEXT NOT NULL,
-      "provider" TEXT NOT NULL,
-      "authType" TEXT NOT NULL DEFAULT 'smtp',
-      "displayName" TEXT NOT NULL,
-      "email" TEXT NOT NULL,
-      "replyTo" TEXT,
-      "smtpHost" TEXT,
-      "smtpPort" INTEGER NOT NULL DEFAULT 465,
-      "smtpSecure" BOOLEAN NOT NULL DEFAULT true,
-      "smtpUser" TEXT,
-      "smtpPass" TEXT,
-      "resendApiKey" TEXT,
-      "oauthAccessToken" TEXT,
-      "oauthRefreshToken" TEXT,
-      "oauthTokenExpiresAt" DATETIME,
-      "oauthScope" TEXT,
-      "sigFullName" TEXT NOT NULL DEFAULT '',
-      "sigTitle" TEXT NOT NULL DEFAULT '',
-      "sigCompany" TEXT NOT NULL DEFAULT '',
-      "sigPhone" TEXT NOT NULL DEFAULT '',
-      "sigWebsite" TEXT NOT NULL DEFAULT '',
-      "sigLinkedin" TEXT NOT NULL DEFAULT '',
-      "sigCustomNote" TEXT NOT NULL DEFAULT '',
-      "sigIncludeHtml" BOOLEAN NOT NULL DEFAULT true,
-      "isDefault" BOOLEAN NOT NULL DEFAULT false,
-      "isVerified" BOOLEAN NOT NULL DEFAULT false,
-      "lastVerifiedAt" DATETIME,
-      "lastError" TEXT,
-      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-
-  // Safe migration for pre-existing tables created before OAuth columns existed
-  const cols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
-    `PRAGMA table_info("EmailAccount")`
-  );
-  const colNames = new Set(cols.map((c) => c.name));
-  const migrations: Array<[string, string]> = [
-    ["authType", `ALTER TABLE "EmailAccount" ADD COLUMN "authType" TEXT NOT NULL DEFAULT 'smtp'`],
-    ["oauthAccessToken", `ALTER TABLE "EmailAccount" ADD COLUMN "oauthAccessToken" TEXT`],
-    ["oauthRefreshToken", `ALTER TABLE "EmailAccount" ADD COLUMN "oauthRefreshToken" TEXT`],
-    ["oauthTokenExpiresAt", `ALTER TABLE "EmailAccount" ADD COLUMN "oauthTokenExpiresAt" DATETIME`],
-    ["oauthScope", `ALTER TABLE "EmailAccount" ADD COLUMN "oauthScope" TEXT`],
-    ["sigLinkedin", `ALTER TABLE "EmailAccount" ADD COLUMN "sigLinkedin" TEXT NOT NULL DEFAULT ''`],
-  ];
-  for (const [col, sql] of migrations) {
-    if (!colNames.has(col)) {
-      await prisma.$executeRawUnsafe(sql);
-    }
-  }
-
-  tableEnsured = true;
+  // Managed natively by Prisma schema on PostgreSQL
 }
 
-function toBool(v: number | boolean | null | undefined): boolean {
-  return v === true || v === 1;
-}
-
-function toIso(v: string | Date | number | null | undefined): string | null {
-  if (!v) return null;
-  if (v instanceof Date) return v.toISOString();
-  if (typeof v === "number") return new Date(v).toISOString();
-  return String(v);
-}
-
-function mapRow(r: RawRow): EmailAccountRecord {
+function mapModel(r: EmailAccount): EmailAccountRecord {
   const inferredAuth: MailAuthType =
     r.authType === "oauth2" || r.authType === "resend" || r.authType === "smtp"
       ? r.authType
@@ -189,14 +87,14 @@ function mapRow(r: RawRow): EmailAccountRecord {
     email: r.email,
     replyTo: r.replyTo ?? "",
     smtpHost: r.smtpHost ?? "",
-    smtpPort: Number(r.smtpPort) || 465,
-    smtpSecure: toBool(r.smtpSecure),
+    smtpPort: r.smtpPort || 465,
+    smtpSecure: r.smtpSecure,
     smtpUser: r.smtpUser ?? "",
     smtpPass: r.smtpPass ?? "",
     resendApiKey: r.resendApiKey ?? "",
     oauthAccessToken: r.oauthAccessToken ?? "",
     oauthRefreshToken: r.oauthRefreshToken ?? "",
-    oauthTokenExpiresAt: toIso(r.oauthTokenExpiresAt),
+    oauthTokenExpiresAt: r.oauthTokenExpiresAt ? r.oauthTokenExpiresAt.toISOString() : null,
     oauthScope: r.oauthScope ?? "",
     sigFullName: r.sigFullName ?? "",
     sigTitle: r.sigTitle ?? "",
@@ -205,13 +103,13 @@ function mapRow(r: RawRow): EmailAccountRecord {
     sigWebsite: r.sigWebsite ?? "",
     sigLinkedin: r.sigLinkedin ?? "",
     sigCustomNote: r.sigCustomNote ?? "",
-    sigIncludeHtml: toBool(r.sigIncludeHtml),
-    isDefault: toBool(r.isDefault),
-    isVerified: toBool(r.isVerified),
-    lastVerifiedAt: toIso(r.lastVerifiedAt),
+    sigIncludeHtml: r.sigIncludeHtml,
+    isDefault: r.isDefault,
+    isVerified: r.isVerified,
+    lastVerifiedAt: r.lastVerifiedAt ? r.lastVerifiedAt.toISOString() : null,
     lastError: r.lastError ?? null,
-    createdAt: toIso(r.createdAt) ?? new Date().toISOString(),
-    updatedAt: toIso(r.updatedAt) ?? new Date().toISOString(),
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
   };
 }
 
@@ -229,28 +127,22 @@ export function extractSignatureConfig(account: EmailAccountRecord): SignatureCo
 }
 
 export async function listEmailAccounts(): Promise<EmailAccountRecord[]> {
-  await ensureEmailAccountTable();
-  const rows = await prisma.$queryRawUnsafe<RawRow[]>(
-    `SELECT * FROM "EmailAccount" ORDER BY "isDefault" DESC, "createdAt" DESC`
-  );
-  return rows.map(mapRow);
+  const rows = await prisma.emailAccount.findMany({
+    orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+  });
+  return rows.map(mapModel);
 }
 
 export async function getEmailAccountById(id: string): Promise<EmailAccountRecord | null> {
-  await ensureEmailAccountTable();
-  const rows = await prisma.$queryRawUnsafe<RawRow[]>(
-    `SELECT * FROM "EmailAccount" WHERE "id" = ? LIMIT 1`,
-    id
-  );
-  return rows[0] ? mapRow(rows[0]) : null;
+  const row = await prisma.emailAccount.findUnique({ where: { id } });
+  return row ? mapModel(row) : null;
 }
 
 export async function getDefaultEmailAccount(): Promise<EmailAccountRecord | null> {
-  await ensureEmailAccountTable();
-  const rows = await prisma.$queryRawUnsafe<RawRow[]>(
-    `SELECT * FROM "EmailAccount" ORDER BY "isDefault" DESC, "updatedAt" DESC LIMIT 1`
-  );
-  return rows[0] ? mapRow(rows[0]) : null;
+  const row = await prisma.emailAccount.findFirst({
+    orderBy: [{ isDefault: "desc" }, { isVerified: "desc" }, { updatedAt: "desc" }],
+  });
+  return row ? mapModel(row) : null;
 }
 
 async function syncAccountToAppSettings(account: EmailAccountRecord): Promise<void> {
@@ -288,16 +180,13 @@ async function syncAccountToAppSettings(account: EmailAccountRecord): Promise<vo
 export async function upsertEmailAccount(
   input: UpsertEmailAccountInput
 ): Promise<EmailAccountRecord> {
-  await ensureEmailAccountTable();
   const existingAccounts = await listEmailAccounts();
-  const nowIso = new Date().toISOString();
-
   const existing = input.id ? await getEmailAccountById(input.id) : null;
   const shouldBeDefault =
     input.isDefault === true || existingAccounts.length === 0 || Boolean(existing?.isDefault);
 
   if (shouldBeDefault) {
-    await prisma.$executeRawUnsafe(`UPDATE "EmailAccount" SET "isDefault" = 0`);
+    await prisma.emailAccount.updateMany({ data: { isDefault: false } });
   }
 
   const authType: MailAuthType =
@@ -307,8 +196,7 @@ export async function upsertEmailAccount(
 
   const smtpPort = Number(input.smtpPort) || (input.provider === "resend" ? 443 : 465);
   const smtpSecure = input.smtpSecure ?? smtpPort === 465;
-  const smtpUser =
-    authType === "smtp" ? input.smtpUser?.trim() || input.email.trim() : "";
+  const smtpUser = authType === "smtp" ? input.smtpUser?.trim() || input.email.trim() : "";
 
   if (existing) {
     const nextPass =
@@ -318,40 +206,34 @@ export async function upsertEmailAccount(
         ? input.resendApiKey.trim()
         : existing.resendApiKey;
 
-    await prisma.$executeRawUnsafe(
-      `UPDATE "EmailAccount" SET
-        "label" = ?, "provider" = ?, "authType" = ?, "displayName" = ?, "email" = ?, "replyTo" = ?,
-        "smtpHost" = ?, "smtpPort" = ?, "smtpSecure" = ?, "smtpUser" = ?, "smtpPass" = ?,
-        "resendApiKey" = ?, "sigFullName" = ?, "sigTitle" = ?, "sigCompany" = ?,
-        "sigPhone" = ?, "sigWebsite" = ?, "sigLinkedin" = ?, "sigCustomNote" = ?, "sigIncludeHtml" = ?,
-        "isDefault" = ?, "updatedAt" = ?
-      WHERE "id" = ?`,
-      input.label.trim(),
-      input.provider,
-      authType,
-      input.displayName.trim(),
-      input.email.trim(),
-      input.replyTo?.trim() ?? "",
-      input.smtpHost?.trim() ?? "",
-      smtpPort,
-      smtpSecure ? 1 : 0,
-      smtpUser,
-      nextPass,
-      nextResend,
-      input.sigFullName?.trim() ?? "",
-      input.sigTitle?.trim() ?? "",
-      input.sigCompany?.trim() ?? "",
-      input.sigPhone?.trim() ?? "",
-      input.sigWebsite?.trim() ?? "",
-      input.sigLinkedin?.trim() ?? "",
-      input.sigCustomNote?.trim() ?? "",
-      input.sigIncludeHtml === false ? 0 : 1,
-      shouldBeDefault ? 1 : 0,
-      nowIso,
-      existing.id
-    );
+    const updatedRow = await prisma.emailAccount.update({
+      where: { id: existing.id },
+      data: {
+        label: input.label.trim(),
+        provider: input.provider,
+        authType,
+        displayName: input.displayName.trim(),
+        email: input.email.trim(),
+        replyTo: input.replyTo?.trim() ?? "",
+        smtpHost: input.smtpHost?.trim() ?? "",
+        smtpPort,
+        smtpSecure,
+        smtpUser,
+        smtpPass: nextPass,
+        resendApiKey: nextResend,
+        sigFullName: input.sigFullName?.trim() ?? "",
+        sigTitle: input.sigTitle?.trim() ?? "",
+        sigCompany: input.sigCompany?.trim() ?? "",
+        sigPhone: input.sigPhone?.trim() ?? "",
+        sigWebsite: input.sigWebsite?.trim() ?? "",
+        sigLinkedin: input.sigLinkedin?.trim() ?? "",
+        sigCustomNote: input.sigCustomNote?.trim() ?? "",
+        sigIncludeHtml: input.sigIncludeHtml !== false,
+        isDefault: shouldBeDefault,
+      },
+    });
 
-    const updated = (await getEmailAccountById(existing.id))!;
+    const updated = mapModel(updatedRow);
     if (updated.isDefault) {
       await syncAccountToAppSettings(updated);
     }
@@ -359,41 +241,35 @@ export async function upsertEmailAccount(
   }
 
   const id = `mail_${crypto.randomBytes(8).toString("hex")}`;
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "EmailAccount" (
-      "id", "label", "provider", "authType", "displayName", "email", "replyTo",
-      "smtpHost", "smtpPort", "smtpSecure", "smtpUser", "smtpPass", "resendApiKey",
-      "sigFullName", "sigTitle", "sigCompany", "sigPhone", "sigWebsite", "sigLinkedin", "sigCustomNote",
-      "sigIncludeHtml", "isDefault", "isVerified", "createdAt", "updatedAt"
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    id,
-    input.label.trim(),
-    input.provider,
-    authType,
-    input.displayName.trim(),
-    input.email.trim(),
-    input.replyTo?.trim() ?? "",
-    input.smtpHost?.trim() ?? "",
-    smtpPort,
-    smtpSecure ? 1 : 0,
-    smtpUser,
-    input.smtpPass?.trim() ?? "",
-    input.resendApiKey?.trim() ?? "",
-    input.sigFullName?.trim() ?? "",
-    input.sigTitle?.trim() ?? "",
-    input.sigCompany?.trim() ?? "",
-    input.sigPhone?.trim() ?? "",
-    input.sigWebsite?.trim() ?? "",
-    input.sigLinkedin?.trim() ?? "",
-    input.sigCustomNote?.trim() ?? "",
-    input.sigIncludeHtml === false ? 0 : 1,
-    shouldBeDefault ? 1 : 0,
-    0,
-    nowIso,
-    nowIso
-  );
+  const createdRow = await prisma.emailAccount.create({
+    data: {
+      id,
+      label: input.label.trim(),
+      provider: input.provider,
+      authType,
+      displayName: input.displayName.trim(),
+      email: input.email.trim(),
+      replyTo: input.replyTo?.trim() ?? "",
+      smtpHost: input.smtpHost?.trim() ?? "",
+      smtpPort,
+      smtpSecure,
+      smtpUser,
+      smtpPass: input.smtpPass?.trim() ?? "",
+      resendApiKey: input.resendApiKey?.trim() ?? "",
+      sigFullName: input.sigFullName?.trim() ?? "",
+      sigTitle: input.sigTitle?.trim() ?? "",
+      sigCompany: input.sigCompany?.trim() ?? "",
+      sigPhone: input.sigPhone?.trim() ?? "",
+      sigWebsite: input.sigWebsite?.trim() ?? "",
+      sigLinkedin: input.sigLinkedin?.trim() ?? "",
+      sigCustomNote: input.sigCustomNote?.trim() ?? "",
+      sigIncludeHtml: input.sigIncludeHtml !== false,
+      isDefault: shouldBeDefault,
+      isVerified: false,
+    },
+  });
 
-  const created = (await getEmailAccountById(id))!;
+  const created = mapModel(createdRow);
   if (created.isDefault) {
     await syncAccountToAppSettings(created);
   }
@@ -409,15 +285,15 @@ export async function upsertOAuthEmailAccount(params: {
   expiresAtIso: string;
   scope: string;
 }): Promise<EmailAccountRecord> {
-  await ensureEmailAccountTable();
-  const nowIso = new Date().toISOString();
-  const existingRows = await prisma.$queryRawUnsafe<RawRow[]>(
-    `SELECT * FROM "EmailAccount" WHERE lower("email") = lower(?) AND "provider" = ? LIMIT 1`,
-    params.email,
-    params.provider
-  );
+  const now = new Date();
+  const existingRow = await prisma.emailAccount.findFirst({
+    where: {
+      provider: params.provider,
+      email: { equals: params.email, mode: "insensitive" },
+    },
+  });
 
-  await prisma.$executeRawUnsafe(`UPDATE "EmailAccount" SET "isDefault" = 0`);
+  await prisma.emailAccount.updateMany({ data: { isDefault: false } });
 
   const providerLabelMap = {
     gmail: "Google Gmail",
@@ -425,64 +301,64 @@ export async function upsertOAuthEmailAccount(params: {
     yahoo: "Yahoo Mail",
   };
 
-  if (existingRows[0]) {
-    const existing = mapRow(existingRows[0]);
-    const refreshToKeep = params.refreshToken || existing.oauthRefreshToken;
-    await prisma.$executeRawUnsafe(
-      `UPDATE "EmailAccount" SET
-        "authType" = 'oauth2',
-        "displayName" = ?,
-        "oauthAccessToken" = ?,
-        "oauthRefreshToken" = ?,
-        "oauthTokenExpiresAt" = ?,
-        "oauthScope" = ?,
-        "isDefault" = 1,
-        "isVerified" = 1,
-        "lastVerifiedAt" = ?,
-        "lastError" = NULL,
-        "updatedAt" = ?
-      WHERE "id" = ?`,
-      params.displayName || existing.displayName,
-      params.accessToken,
-      refreshToKeep,
-      params.expiresAtIso,
-      params.scope,
-      nowIso,
-      nowIso,
-      existing.id
-    );
-    const updated = (await getEmailAccountById(existing.id))!;
+  if (existingRow) {
+    const refreshToKeep = params.refreshToken || existingRow.oauthRefreshToken || "";
+    const updatedRow = await prisma.emailAccount.update({
+      where: { id: existingRow.id },
+      data: {
+        authType: "oauth2",
+        displayName: params.displayName || existingRow.displayName,
+        oauthAccessToken: params.accessToken,
+        oauthRefreshToken: refreshToKeep,
+        oauthTokenExpiresAt: new Date(params.expiresAtIso),
+        oauthScope: params.scope,
+        isDefault: true,
+        isVerified: true,
+        lastVerifiedAt: now,
+        lastError: null,
+      },
+    });
+    const updated = mapModel(updatedRow);
     await syncAccountToAppSettings(updated);
     return updated;
   }
 
   const id = `mail_${crypto.randomBytes(8).toString("hex")}`;
   const label = `${providerLabelMap[params.provider]} (${params.email.split("@")[0]})`;
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "EmailAccount" (
-      "id", "label", "provider", "authType", "displayName", "email", "replyTo",
-      "smtpHost", "smtpPort", "smtpSecure", "smtpUser", "smtpPass", "resendApiKey",
-      "oauthAccessToken", "oauthRefreshToken", "oauthTokenExpiresAt", "oauthScope",
-      "sigFullName", "sigTitle", "sigCompany", "sigPhone", "sigWebsite", "sigCustomNote",
-      "sigIncludeHtml", "isDefault", "isVerified", "lastVerifiedAt", "createdAt", "updatedAt"
-    ) VALUES (?, ?, ?, 'oauth2', ?, ?, '', '', 443, 1, ?, '', '', ?, ?, ?, ?, ?, '', '', '', '', '', 1, 1, 1, ?, ?, ?)`,
-    id,
-    label,
-    params.provider,
-    params.displayName || params.email.split("@")[0],
-    params.email,
-    params.email,
-    params.accessToken,
-    params.refreshToken,
-    params.expiresAtIso,
-    params.scope,
-    params.displayName || "",
-    nowIso,
-    nowIso,
-    nowIso
-  );
+  const createdRow = await prisma.emailAccount.create({
+    data: {
+      id,
+      label,
+      provider: params.provider,
+      authType: "oauth2",
+      displayName: params.displayName || params.email.split("@")[0],
+      email: params.email,
+      replyTo: "",
+      smtpHost: "",
+      smtpPort: 443,
+      smtpSecure: true,
+      smtpUser: params.email,
+      smtpPass: "",
+      resendApiKey: "",
+      oauthAccessToken: params.accessToken,
+      oauthRefreshToken: params.refreshToken,
+      oauthTokenExpiresAt: new Date(params.expiresAtIso),
+      oauthScope: params.scope,
+      sigFullName: params.displayName || "",
+      sigTitle: "",
+      sigCompany: "",
+      sigPhone: "",
+      sigWebsite: "",
+      sigLinkedin: "",
+      sigCustomNote: "",
+      sigIncludeHtml: true,
+      isDefault: true,
+      isVerified: true,
+      lastVerifiedAt: now,
+    },
+  });
 
-  const created = (await getEmailAccountById(id))!;
+  const created = mapModel(createdRow);
   await syncAccountToAppSettings(created);
   return created;
 }
@@ -493,41 +369,27 @@ export async function updateOAuthTokens(params: {
   refreshToken?: string;
   expiresAtIso: string;
 }): Promise<void> {
-  await ensureEmailAccountTable();
-  const nowIso = new Date().toISOString();
-  if (params.refreshToken) {
-    await prisma.$executeRawUnsafe(
-      `UPDATE "EmailAccount" SET "oauthAccessToken" = ?, "oauthRefreshToken" = ?, "oauthTokenExpiresAt" = ?, "updatedAt" = ? WHERE "id" = ?`,
-      params.accessToken,
-      params.refreshToken,
-      params.expiresAtIso,
-      nowIso,
-      params.id
-    );
-  } else {
-    await prisma.$executeRawUnsafe(
-      `UPDATE "EmailAccount" SET "oauthAccessToken" = ?, "oauthTokenExpiresAt" = ?, "updatedAt" = ? WHERE "id" = ?`,
-      params.accessToken,
-      params.expiresAtIso,
-      nowIso,
-      params.id
-    );
-  }
+  await prisma.emailAccount.update({
+    where: { id: params.id },
+    data: {
+      oauthAccessToken: params.accessToken,
+      ...(params.refreshToken ? { oauthRefreshToken: params.refreshToken } : {}),
+      oauthTokenExpiresAt: new Date(params.expiresAtIso),
+    },
+  });
 }
 
 export async function setDefaultEmailAccount(id: string): Promise<EmailAccountRecord | null> {
-  await ensureEmailAccountTable();
   const target = await getEmailAccountById(id);
   if (!target) return null;
 
-  await prisma.$executeRawUnsafe(`UPDATE "EmailAccount" SET "isDefault" = 0`);
-  await prisma.$executeRawUnsafe(
-    `UPDATE "EmailAccount" SET "isDefault" = 1, "updatedAt" = ? WHERE "id" = ?`,
-    new Date().toISOString(),
-    id
-  );
+  await prisma.emailAccount.updateMany({ data: { isDefault: false } });
+  const updatedRow = await prisma.emailAccount.update({
+    where: { id },
+    data: { isDefault: true },
+  });
 
-  const updated = (await getEmailAccountById(id))!;
+  const updated = mapModel(updatedRow);
   await syncAccountToAppSettings(updated);
   return updated;
 }
@@ -537,25 +399,24 @@ export async function markEmailAccountVerification(params: {
   verified: boolean;
   error?: string | null;
 }): Promise<EmailAccountRecord | null> {
-  await ensureEmailAccountTable();
-  const nowIso = new Date().toISOString();
-  await prisma.$executeRawUnsafe(
-    `UPDATE "EmailAccount" SET "isVerified" = ?, "lastVerifiedAt" = ?, "lastError" = ?, "updatedAt" = ? WHERE "id" = ?`,
-    params.verified ? 1 : 0,
-    params.verified ? nowIso : null,
-    params.error ?? null,
-    nowIso,
-    params.id
-  );
-  return getEmailAccountById(params.id);
+  const updatedRow = await prisma.emailAccount
+    .update({
+      where: { id: params.id },
+      data: {
+        isVerified: params.verified,
+        lastVerifiedAt: params.verified ? new Date() : null,
+        lastError: params.error ?? null,
+      },
+    })
+    .catch(() => null);
+  return updatedRow ? mapModel(updatedRow) : null;
 }
 
 export async function deleteEmailAccount(id: string): Promise<boolean> {
-  await ensureEmailAccountTable();
   const target = await getEmailAccountById(id);
   if (!target) return false;
 
-  await prisma.$executeRawUnsafe(`DELETE FROM "EmailAccount" WHERE "id" = ?`, id);
+  await prisma.emailAccount.delete({ where: { id } });
 
   if (target.isDefault) {
     const remaining = await listEmailAccounts();

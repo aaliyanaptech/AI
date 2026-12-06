@@ -7,41 +7,8 @@ export interface EffectiveSettings extends SettingsPayload {
   updatedAt?: string;
 }
 
-let extraAiTableEnsured = false;
-
 async function ensureExtraAiConfigTable(): Promise<void> {
-  if (extraAiTableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "ExtraAiConfig" (
-      "id" TEXT NOT NULL PRIMARY KEY DEFAULT 'default',
-      "groqApiKey" TEXT NOT NULL DEFAULT '',
-      "openRouterApiKey" TEXT NOT NULL DEFAULT '',
-      "ollamaBaseUrl" TEXT NOT NULL DEFAULT '',
-      "ollamaModel" TEXT NOT NULL DEFAULT 'llama3.2',
-      "serperApiKey" TEXT NOT NULL DEFAULT '',
-      "outreachStyle" TEXT NOT NULL DEFAULT 'permission_first',
-      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-  const cols = await prisma
-    .$queryRawUnsafe<Array<{ name: string }>>(`PRAGMA table_info("ExtraAiConfig")`)
-    .catch(() => []);
-  const colSet = new Set(cols.map((c) => c.name));
-  if (!colSet.has("serperApiKey")) {
-    await prisma
-      .$executeRawUnsafe(
-        `ALTER TABLE "ExtraAiConfig" ADD COLUMN "serperApiKey" TEXT NOT NULL DEFAULT ''`
-      )
-      .catch(() => {});
-  }
-  if (!colSet.has("outreachStyle")) {
-    await prisma
-      .$executeRawUnsafe(
-        `ALTER TABLE "ExtraAiConfig" ADD COLUMN "outreachStyle" TEXT NOT NULL DEFAULT 'permission_first'`
-      )
-      .catch(() => {});
-  }
-  extraAiTableEnsured = true;
+  // Managed natively by Prisma schema on PostgreSQL
 }
 
 function pick(
@@ -59,25 +26,12 @@ function pick(
 }
 
 export async function getEffectiveSettings(): Promise<EffectiveSettings> {
-  await ensureExtraAiConfigTable().catch(() => {});
-  const [row, extraRows] = await Promise.all([
+  const [row, extra] = await Promise.all([
     prisma.appSettings.findUnique({ where: { id: "default" } }).catch(() => null),
-    prisma
-      .$queryRawUnsafe<
-        Array<{
-          groqApiKey: string;
-          openRouterApiKey: string;
-          ollamaBaseUrl: string;
-          ollamaModel: string;
-          serperApiKey?: string;
-          outreachStyle?: string;
-        }>
-      >(`SELECT * FROM "ExtraAiConfig" WHERE "id" = 'default' LIMIT 1`)
-      .catch(() => []),
+    prisma.extraAiConfig.findUnique({ where: { id: "default" } }).catch(() => null),
   ]);
 
   const rowExists = Boolean(row);
-  const extra = extraRows[0];
   const extraExists = Boolean(extra);
   const aiProviderRaw = row?.aiProvider ?? "auto";
   const validProviders: EffectiveSettings["aiProvider"][] = [
@@ -265,29 +219,29 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     update: prismaFields,
   });
 
-  const nowIso = new Date().toISOString();
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "ExtraAiConfig" ("id", "groqApiKey", "openRouterApiKey", "ollamaBaseUrl", "ollamaModel", "serperApiKey", "outreachStyle", "updatedAt")
-     VALUES ('default', ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT("id") DO UPDATE SET
-       "groqApiKey" = excluded."groqApiKey",
-       "openRouterApiKey" = excluded."openRouterApiKey",
-       "ollamaBaseUrl" = excluded."ollamaBaseUrl",
-       "ollamaModel" = excluded."ollamaModel",
-       "serperApiKey" = excluded."serperApiKey",
-       "outreachStyle" = excluded."outreachStyle",
-       "updatedAt" = excluded."updatedAt"`,
-    next.groqApiKey,
-    next.openRouterApiKey,
-    next.ollamaBaseUrl,
-    next.ollamaModel || "llama3.2",
-    next.serperApiKey,
-    next.outreachStyle,
-    nowIso
-  );
+  await prisma.extraAiConfig.upsert({
+    where: { id: "default" },
+    create: {
+      id: "default",
+      groqApiKey: next.groqApiKey,
+      openRouterApiKey: next.openRouterApiKey,
+      ollamaBaseUrl: next.ollamaBaseUrl,
+      ollamaModel: next.ollamaModel || "llama3.2",
+      serperApiKey: next.serperApiKey,
+      outreachStyle: next.outreachStyle,
+    },
+    update: {
+      groqApiKey: next.groqApiKey,
+      openRouterApiKey: next.openRouterApiKey,
+      ollamaBaseUrl: next.ollamaBaseUrl,
+      ollamaModel: next.ollamaModel || "llama3.2",
+      serperApiKey: next.serperApiKey,
+      outreachStyle: next.outreachStyle,
+    },
+  });
 
   let envSynced = false;
-  if (next.syncToEnvFile) {
+  if (next.syncToEnvFile && process.env.VERCEL !== "1") {
     try {
       await syncEnvFile(next);
       envSynced = true;
@@ -310,7 +264,7 @@ async function syncEnvFile(settings: SettingsPayload): Promise<void> {
   try {
     existing = await fs.readFile(envPath, "utf8");
   } catch {
-    existing = 'DATABASE_URL="file:./dev.db"\n';
+    existing = process.env.DATABASE_URL ? `DATABASE_URL="${process.env.DATABASE_URL}"\n` : "";
   }
 
   const updates: Record<string, string> = {

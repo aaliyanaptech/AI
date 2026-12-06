@@ -11,6 +11,9 @@ import { scrapeLeadsRealtime, type ScrapedBusinessCandidate } from "@/lib/scrape
 import { getEffectiveSettings } from "@/lib/settings";
 import type { LeadDTO } from "@/lib/types";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 const scrapeSchema = z.object({
   category: z.string().trim().min(2, "Business category is required").max(80),
   city: z.string().trim().min(2, "City is required").max(80),

@@ -13,6 +13,9 @@ import {
 } from "@/lib/mail-accounts";
 import { emitActivityLog } from "@/lib/realtime";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 const testSchema = z.object({
   mode: z.enum(["verify", "send_test"]),
   accountId: z.string().optional(),

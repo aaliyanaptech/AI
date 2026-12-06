@@ -9,6 +9,9 @@ import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
 import { safeJsonParse, type ReviewSnippet, type WebsiteStatus } from "@/lib/types";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 const webhookSchema = z.object({
   leadId: z.string().min(1).optional(),
   fromEmail: z.string().optional(),

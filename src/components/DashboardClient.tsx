@@ -95,7 +95,7 @@ export function DashboardClient() {
     });
   }, []);
 
-  const fetchLeads = useCallback(async () => {
+  const fetchLeads = useCallback(async (silent = false) => {
     try {
       const res = await fetch("/api/leads", { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to load pipeline leads");
@@ -112,11 +112,13 @@ export function DashboardClient() {
       setCalendarBookingLink(data.calendarBookingLink);
       setDueFollowUps(data.dueFollowUps);
     } catch (err) {
-      pushToast(
-        "error",
-        "Could not load pipeline",
-        err instanceof Error ? err.message : "Database error"
-      );
+      if (!silent) {
+        pushToast(
+          "error",
+          "Could not load pipeline",
+          err instanceof Error ? err.message : "Database error"
+        );
+      }
     } finally {
       setIsLoading(false);
     }
@@ -126,6 +128,34 @@ export function DashboardClient() {
   useEffect(() => {
     void fetchLeads();
   }, [fetchLeads]);
+
+  // Serverless-safe live sync (keeps Open Pixel, Demo Clicks & Replies fresh on Vercel)
+  useEffect(() => {
+    const syncIfIdle = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        !isScraping &&
+        !isAutoRunning &&
+        !isRunningCron
+      ) {
+        void fetchLeads(true);
+      }
+    };
+
+    const interval = setInterval(syncIfIdle, 15000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncIfIdle();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [fetchLeads, isScraping, isAutoRunning, isRunningCron]);
 
   // Real-time Server-Sent Events (SSE) subscription
   useEffect(() => {

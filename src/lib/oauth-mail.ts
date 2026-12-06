@@ -101,32 +101,22 @@ export function mailProviderToOAuthKey(provider: string): OAuthProviderKey | nul
   return null;
 }
 
-let oauthTableEnsured = false;
-
-async function ensureOAuthConfigTable(): Promise<void> {
-  if (oauthTableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "OAuthProviderConfig" (
-      "provider" TEXT NOT NULL PRIMARY KEY,
-      "clientId" TEXT NOT NULL DEFAULT '',
-      "clientSecret" TEXT NOT NULL DEFAULT '',
-      "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-  oauthTableEnsured = true;
-}
-
 export async function getOAuthProviderCredentials(
   provider: OAuthProviderKey
 ): Promise<OAuthAppCredentials> {
-  await ensureOAuthConfigTable();
   const spec = OAUTH_PROVIDER_SPECS[provider];
-  const rows = await prisma.$queryRawUnsafe<
-    Array<{ provider: string; clientId: string; clientSecret: string }>
-  >(`SELECT * FROM "OAuthProviderConfig" WHERE "provider" = ? LIMIT 1`, provider);
+  let row: { clientId: string; clientSecret: string } | null = null;
+  try {
+    row = await prisma.oAuthProviderConfig.findUnique({
+      where: { provider },
+      select: { clientId: true, clientSecret: true },
+    });
+  } catch {
+    row = null;
+  }
 
-  const clientId = (rows[0]?.clientId || process.env[spec.envClientId] || "").trim();
-  const clientSecret = (rows[0]?.clientSecret || process.env[spec.envClientSecret] || "").trim();
+  const clientId = (row?.clientId || process.env[spec.envClientId] || "").trim();
+  const clientSecret = (row?.clientSecret || process.env[spec.envClientSecret] || "").trim();
 
   return {
     provider,
@@ -170,7 +160,6 @@ export async function saveOAuthProviderCredentials(params: {
   clientId: string;
   clientSecret?: string;
 }): Promise<OAuthAppCredentials> {
-  await ensureOAuthConfigTable();
   const existing = await getOAuthProviderCredentials(params.provider);
   const nextId = params.clientId.trim();
   const nextSecret =
@@ -178,29 +167,33 @@ export async function saveOAuthProviderCredentials(params: {
       ? params.clientSecret.trim()
       : existing.clientSecret;
 
-  const nowIso = new Date().toISOString();
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "OAuthProviderConfig" ("provider", "clientId", "clientSecret", "updatedAt")
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT("provider") DO UPDATE SET
-       "clientId" = excluded."clientId",
-       "clientSecret" = excluded."clientSecret",
-       "updatedAt" = excluded."updatedAt"`,
-    params.provider,
-    nextId,
-    nextSecret,
-    nowIso
-  );
+  await prisma.oAuthProviderConfig.upsert({
+    where: { provider: params.provider },
+    create: {
+      provider: params.provider,
+      clientId: nextId,
+      clientSecret: nextSecret,
+    },
+    update: {
+      clientId: nextId,
+      clientSecret: nextSecret,
+    },
+  });
 
-  // Also sync to local .env cleanly
+  // Also sync to process.env and local .env (skip filesystem writes on read-only Vercel serverless)
   const spec = OAUTH_PROVIDER_SPECS[params.provider];
-  try {
-    await upsertEnvPairs({
-      [spec.envClientId]: nextId,
-      [spec.envClientSecret]: nextSecret,
-    });
-  } catch {
-    // Non-fatal; stored in SQLite
+  process.env[spec.envClientId] = nextId;
+  process.env[spec.envClientSecret] = nextSecret;
+
+  if (process.env.VERCEL !== "1") {
+    try {
+      await upsertEnvPairs({
+        [spec.envClientId]: nextId,
+        [spec.envClientSecret]: nextSecret,
+      });
+    } catch {
+      // Non-fatal; stored in PostgreSQL
+    }
   }
 
   return getOAuthProviderCredentials(params.provider);
@@ -212,7 +205,7 @@ async function upsertEnvPairs(pairs: Record<string, string>): Promise<void> {
   try {
     content = await fs.readFile(envPath, "utf8");
   } catch {
-    content = 'DATABASE_URL="file:./dev.db"\n';
+    content = process.env.DATABASE_URL ? `DATABASE_URL="${process.env.DATABASE_URL}"\n` : "";
   }
   const lines = content.split(/\r?\n/);
   const seen = new Set<string>();

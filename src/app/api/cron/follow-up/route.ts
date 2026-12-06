@@ -10,6 +10,10 @@ import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
 import { safeJsonParse, type ReviewSnippet, type WebsiteStatus } from "@/lib/types";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+export const dynamic = "force-dynamic";
+
 function isAuthorizedCron(req: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET?.trim();
   if (!cronSecret) return true;

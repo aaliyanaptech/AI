@@ -18,30 +18,8 @@ export interface CreatedTrackingLinks {
   clickTrackUrl: string | null;
 }
 
-let trackingTableEnsured = false;
-
 export async function ensureEmailTrackingTable(): Promise<void> {
-  if (trackingTableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "EmailTracking" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "leadId" TEXT NOT NULL,
-      "recipient" TEXT NOT NULL,
-      "targetUrl" TEXT NOT NULL DEFAULT '',
-      "sentAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      "openCount" INTEGER NOT NULL DEFAULT 0,
-      "firstOpenAt" DATETIME,
-      "lastOpenAt" DATETIME,
-      "clickCount" INTEGER NOT NULL DEFAULT 0,
-      "firstClickAt" DATETIME,
-      "lastClickAt" DATETIME,
-      "lastUserAgent" TEXT NOT NULL DEFAULT ''
-    )
-  `);
-  await prisma.$executeRawUnsafe(
-    `CREATE INDEX IF NOT EXISTS "EmailTracking_leadId_idx" ON "EmailTracking"("leadId")`
-  );
-  trackingTableEnsured = true;
+  // Managed natively by Prisma schema on PostgreSQL
 }
 
 function isLocalhostOrigin(origin: string): boolean {
@@ -59,23 +37,20 @@ export async function createEmailTrackingRecord(params: {
   targetUrl?: string | null;
   publicOrigin: string;
 }): Promise<CreatedTrackingLinks> {
-  await ensureEmailTrackingTable();
   const trackingId = crypto.randomBytes(12).toString("hex");
   const cleanTarget = (params.targetUrl ?? "").trim();
-  const nowIso = new Date().toISOString();
 
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "EmailTracking" ("id", "leadId", "recipient", "targetUrl", "sentAt")
-     VALUES (?, ?, ?, ?, ?)`,
-    trackingId,
-    params.leadId,
-    params.recipient.trim().toLowerCase(),
-    cleanTarget,
-    nowIso
-  );
+  await prisma.emailTracking.create({
+    data: {
+      id: trackingId,
+      leadId: params.leadId,
+      recipient: params.recipient.trim().toLowerCase(),
+      targetUrl: cleanTarget,
+      sentAt: new Date(),
+    },
+  });
 
   const cleanOrigin = params.publicOrigin.trim().replace(/\/$/, "");
-  // Avoid embedding unreachable localhost pixel URLs when running locally (unless public HTTPS URL is configured)
   const fallbackPublic = (process.env.PUBLIC_TRACKING_URL || "").trim().replace(/\/$/, "");
   const effectiveOrigin = !isLocalhostOrigin(cleanOrigin)
     ? cleanOrigin
@@ -95,70 +70,42 @@ export async function createEmailTrackingRecord(params: {
 }
 
 export async function getLeadTrackingSummaryMap(): Promise<Map<string, LeadTrackingSummary>> {
-  await ensureEmailTrackingTable();
-  const rows = await prisma
-    .$queryRawUnsafe<
-      Array<{
-        leadId: string;
-        openCount: number | bigint;
-        lastOpenedAt: string | null;
-        clickCount: number | bigint;
-        lastClickedAt: string | null;
-      }>
-    >(
-      `SELECT
-         "leadId",
-         COALESCE(SUM("openCount"), 0) AS "openCount",
-         MAX("lastOpenAt") AS "lastOpenedAt",
-         COALESCE(SUM("clickCount"), 0) AS "clickCount",
-         MAX("lastClickAt") AS "lastClickedAt"
-       FROM "EmailTracking"
-       GROUP BY "leadId"`
-    )
+  const grouped = await prisma.emailTracking
+    .groupBy({
+      by: ["leadId"],
+      _sum: { openCount: true, clickCount: true },
+      _max: { lastOpenAt: true, lastClickAt: true },
+    })
     .catch(() => []);
 
   const map = new Map<string, LeadTrackingSummary>();
-  for (const r of rows) {
+  for (const r of grouped) {
     map.set(r.leadId, {
       leadId: r.leadId,
-      openCount: Number(r.openCount) || 0,
-      lastOpenedAt: r.lastOpenedAt ? String(r.lastOpenedAt) : null,
-      clickCount: Number(r.clickCount) || 0,
-      lastClickedAt: r.lastClickedAt ? String(r.lastClickedAt) : null,
+      openCount: r._sum.openCount ?? 0,
+      lastOpenedAt: r._max.lastOpenAt ? r._max.lastOpenAt.toISOString() : null,
+      clickCount: r._sum.clickCount ?? 0,
+      lastClickedAt: r._max.lastClickAt ? r._max.lastClickAt.toISOString() : null,
     });
   }
   return map;
 }
 
 export async function getLeadTrackingSummary(leadId: string): Promise<LeadTrackingSummary> {
-  await ensureEmailTrackingTable();
-  const rows = await prisma
-    .$queryRawUnsafe<
-      Array<{
-        openCount: number | bigint;
-        lastOpenedAt: string | null;
-        clickCount: number | bigint;
-        lastClickedAt: string | null;
-      }>
-    >(
-      `SELECT
-         COALESCE(SUM("openCount"), 0) AS "openCount",
-         MAX("lastOpenAt") AS "lastOpenedAt",
-         COALESCE(SUM("clickCount"), 0) AS "clickCount",
-         MAX("lastClickAt") AS "lastClickedAt"
-       FROM "EmailTracking"
-       WHERE "leadId" = ?`,
-      leadId
-    )
-    .catch(() => []);
+  const agg = await prisma.emailTracking
+    .aggregate({
+      where: { leadId },
+      _sum: { openCount: true, clickCount: true },
+      _max: { lastOpenAt: true, lastClickAt: true },
+    })
+    .catch(() => null);
 
-  const r = rows[0];
   return {
     leadId,
-    openCount: Number(r?.openCount ?? 0) || 0,
-    lastOpenedAt: r?.lastOpenedAt ? String(r.lastOpenedAt) : null,
-    clickCount: Number(r?.clickCount ?? 0) || 0,
-    lastClickedAt: r?.lastClickedAt ? String(r.lastClickedAt) : null,
+    openCount: agg?._sum.openCount ?? 0,
+    lastOpenedAt: agg?._max.lastOpenAt ? agg._max.lastOpenAt.toISOString() : null,
+    clickCount: agg?._sum.clickCount ?? 0,
+    lastClickedAt: agg?._max.lastClickAt ? agg._max.lastClickAt.toISOString() : null,
   };
 }
 
@@ -212,45 +159,35 @@ export async function recordEmailOpen(params: {
   trackingId: string;
   userAgent: string;
 }): Promise<{ recorded: boolean; openCount: number }> {
-  await ensureEmailTrackingTable();
-  const rows = await prisma
-    .$queryRawUnsafe<
-      Array<{
-        id: string;
-        leadId: string;
-        sentAt: string;
-        openCount: number;
-      }>
-    >(`SELECT "id", "leadId", "sentAt", "openCount" FROM "EmailTracking" WHERE "id" = ? LIMIT 1`, params.trackingId)
-    .catch(() => []);
+  const row = await prisma.emailTracking
+    .findUnique({
+      where: { id: params.trackingId },
+      select: { id: true, leadId: true, sentAt: true, openCount: true, firstOpenAt: true },
+    })
+    .catch(() => null);
 
-  const row = rows[0];
   if (!row) return { recorded: false, openCount: 0 };
 
   if (isLikelySecurityScanner(params.userAgent)) {
-    return { recorded: false, openCount: Number(row.openCount) || 0 };
+    return { recorded: false, openCount: row.openCount };
   }
 
   // Ignore instant pre-fetches within 4 seconds of email send
-  const sentAtMs = new Date(row.sentAt).getTime();
-  if (!Number.isNaN(sentAtMs) && Date.now() - sentAtMs < 4000) {
-    return { recorded: false, openCount: Number(row.openCount) || 0 };
+  if (Date.now() - row.sentAt.getTime() < 4000) {
+    return { recorded: false, openCount: row.openCount };
   }
 
-  const nowIso = new Date().toISOString();
-  const nextCount = (Number(row.openCount) || 0) + 1;
-  await prisma.$executeRawUnsafe(
-    `UPDATE "EmailTracking"
-     SET "openCount" = "openCount" + 1,
-         "firstOpenAt" = COALESCE("firstOpenAt", ?),
-         "lastOpenAt" = ?,
-         "lastUserAgent" = ?
-     WHERE "id" = ?`,
-    nowIso,
-    nowIso,
-    params.userAgent.slice(0, 220),
-    row.id
-  );
+  const now = new Date();
+  const nextCount = row.openCount + 1;
+  await prisma.emailTracking.update({
+    where: { id: row.id },
+    data: {
+      openCount: { increment: 1 },
+      firstOpenAt: row.firstOpenAt ?? now,
+      lastOpenAt: now,
+      lastUserAgent: params.userAgent.slice(0, 220),
+    },
+  });
 
   await broadcastTrackedLeadUpdate(
     row.leadId,
@@ -264,25 +201,24 @@ export async function recordEmailClick(params: {
   trackingId: string;
   userAgent: string;
 }): Promise<{ targetUrl: string | null; clickCount: number }> {
-  await ensureEmailTrackingTable();
-  const rows = await prisma
-    .$queryRawUnsafe<
-      Array<{
-        id: string;
-        leadId: string;
-        targetUrl: string;
-        clickCount: number;
-      }>
-    >(
-      `SELECT "id", "leadId", "targetUrl", "clickCount" FROM "EmailTracking" WHERE "id" = ? LIMIT 1`,
-      params.trackingId
-    )
-    .catch(() => []);
+  const row = await prisma.emailTracking
+    .findUnique({
+      where: { id: params.trackingId },
+      select: {
+        id: true,
+        leadId: true,
+        targetUrl: true,
+        clickCount: true,
+        openCount: true,
+        firstOpenAt: true,
+        lastOpenAt: true,
+        firstClickAt: true,
+      },
+    })
+    .catch(() => null);
 
-  const row = rows[0];
   if (!row || !row.targetUrl) return { targetUrl: null, clickCount: 0 };
 
-  // Validate stored targetUrl is strictly http(s)
   let safeUrl: string | null = null;
   try {
     const parsed = new URL(row.targetUrl);
@@ -295,26 +231,20 @@ export async function recordEmailClick(params: {
   if (!safeUrl) return { targetUrl: null, clickCount: 0 };
 
   if (!isLikelySecurityScanner(params.userAgent)) {
-    const nowIso = new Date().toISOString();
-    const nextClicks = (Number(row.clickCount) || 0) + 1;
-    // A real link click also confirms the email was opened (even if images were blocked!)
-    await prisma.$executeRawUnsafe(
-      `UPDATE "EmailTracking"
-       SET "clickCount" = "clickCount" + 1,
-           "firstClickAt" = COALESCE("firstClickAt", ?),
-           "lastClickAt" = ?,
-           "openCount" = CASE WHEN "openCount" = 0 THEN 1 ELSE "openCount" END,
-           "firstOpenAt" = COALESCE("firstOpenAt", ?),
-           "lastOpenAt" = COALESCE("lastOpenAt", ?),
-           "lastUserAgent" = ?
-       WHERE "id" = ?`,
-      nowIso,
-      nowIso,
-      nowIso,
-      nowIso,
-      params.userAgent.slice(0, 220),
-      row.id
-    );
+    const now = new Date();
+    const nextClicks = row.clickCount + 1;
+    await prisma.emailTracking.update({
+      where: { id: row.id },
+      data: {
+        clickCount: { increment: 1 },
+        firstClickAt: row.firstClickAt ?? now,
+        lastClickAt: now,
+        openCount: row.openCount === 0 ? 1 : row.openCount,
+        firstOpenAt: row.firstOpenAt ?? now,
+        lastOpenAt: row.lastOpenAt ?? now,
+        lastUserAgent: params.userAgent.slice(0, 220),
+      },
+    });
 
     await broadcastTrackedLeadUpdate(
       row.leadId,
@@ -324,7 +254,7 @@ export async function recordEmailClick(params: {
     return { targetUrl: safeUrl, clickCount: nextClicks };
   }
 
-  return { targetUrl: safeUrl, clickCount: Number(row.clickCount) || 0 };
+  return { targetUrl: safeUrl, clickCount: row.clickCount };
 }
 
 // 43-byte 1x1 fully transparent GIF

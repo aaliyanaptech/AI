@@ -7,7 +7,8 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build",
+    "postinstall": "prisma generate",
+    "build": "node scripts/vercel-build.mjs",
     "start": "next start",
     "lint": "next lint",
     "db:push": "prisma db push",

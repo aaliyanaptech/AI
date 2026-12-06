@@ -11,6 +11,8 @@ import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings, getIntegrationStatus } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 30;
 
 const accountSchema = z.object({
   id: z.string().optional(),

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { recordEmailOpen, TRANSPARENT_1X1_GIF } from "@/lib/email-tracking";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+export const maxDuration = 15;
 
 export async function GET(
   req: NextRequest,

@@ -2,11 +2,9 @@ generator client {
   provider = "prisma-client-js"
 }
 
-// SQLite by default for zero-config local setup.
-// To use PostgreSQL in production, change provider to "postgresql"
-// and point DATABASE_URL to your Postgres connection string.
+// PostgreSQL (Neon / Supabase / Railway Postgres) — Lifetime Free ready on Vercel.
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -142,11 +140,6 @@ model ExtraAiConfig {
   updatedAt        DateTime @updatedAt
 }
 
-<<<<<<< HEAD
-=======
-// Created at runtime by ensureContactedEmailLogTable() in src/lib/dedup.ts.
-// Declared here so `prisma db push` does not try to drop it.
->>>>>>> a0e639f8a75d1fd2f1d73cc77a4837ecb1f67680
 model ContactedEmailLog {
   email         String   @id
   businessKey   String   @default("")

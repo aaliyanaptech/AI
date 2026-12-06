@@ -5,19 +5,8 @@ export interface DuplicateCheckResult {
   reason?: string;
 }
 
-let contactedLogTableEnsured = false;
-
 export async function ensureContactedEmailLogTable(): Promise<void> {
-  if (contactedLogTableEnsured) return;
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "ContactedEmailLog" (
-      "email" TEXT NOT NULL PRIMARY KEY,
-      "businessKey" TEXT NOT NULL DEFAULT '',
-      "websiteDomain" TEXT NOT NULL DEFAULT '',
-      "sentAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-  contactedLogTableEnsured = true;
+  // Managed natively by Prisma schema on PostgreSQL
 }
 
 export function normalizeEmailKey(email: string | null | undefined): string {
@@ -71,50 +60,61 @@ export async function recordContactedEmail(params: {
 }): Promise<void> {
   const emailKey = normalizeEmailKey(params.email);
   if (!emailKey) return;
-  await ensureContactedEmailLogTable();
   const businessKey = normalizeBusinessCityKey(params.businessName, params.city);
   const websiteDomain = normalizeWebsiteDomain(params.website);
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "ContactedEmailLog" ("email", "businessKey", "websiteDomain", "sentAt")
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT("email") DO UPDATE SET
-       "businessKey" = CASE WHEN excluded."businessKey" <> '' THEN excluded."businessKey" ELSE "ContactedEmailLog"."businessKey" END,
-       "websiteDomain" = CASE WHEN excluded."websiteDomain" <> '' THEN excluded."websiteDomain" ELSE "ContactedEmailLog"."websiteDomain" END,
-       "sentAt" = excluded."sentAt"`,
-    emailKey,
-    businessKey,
-    websiteDomain,
-    new Date().toISOString()
-  );
+
+  const existing = await prisma.contactedEmailLog
+    .findUnique({ where: { email: emailKey } })
+    .catch(() => null);
+
+  await prisma.contactedEmailLog.upsert({
+    where: { email: emailKey },
+    create: {
+      email: emailKey,
+      businessKey,
+      websiteDomain,
+      sentAt: new Date(),
+    },
+    update: {
+      businessKey: businessKey || existing?.businessKey || "",
+      websiteDomain: websiteDomain || existing?.websiteDomain || "",
+      sentAt: new Date(),
+    },
+  });
 }
 
 export async function hasEmailAlreadyBeenSent(email: string): Promise<boolean> {
   const emailKey = normalizeEmailKey(email);
   if (!emailKey) return false;
-  await ensureContactedEmailLogTable();
 
   const [logged, existingThread, existingEmailedLead] = await Promise.all([
-    prisma
-      .$queryRawUnsafe<Array<{ email: string }>>(
-        `SELECT "email" FROM "ContactedEmailLog" WHERE lower("email") = ? LIMIT 1`,
-        emailKey
-      )
-      .catch(() => []),
-    prisma
-      .$queryRawUnsafe<Array<{ id: string }>>(
-        `SELECT "id" FROM "EmailThread" WHERE "direction" = 'OUTBOUND' AND lower("recipient") = ? LIMIT 1`,
-        emailKey
-      )
-      .catch(() => []),
-    prisma
-      .$queryRawUnsafe<Array<{ id: string }>>(
-        `SELECT "id" FROM "Lead" WHERE "emailStatus" <> 'NOT_SENT' AND lower(COALESCE("extractedEmail", '')) = ? LIMIT 1`,
-        emailKey
-      )
-      .catch(() => []),
+    prisma.contactedEmailLog
+      .findFirst({
+        where: { email: { equals: emailKey, mode: "insensitive" } },
+        select: { email: true },
+      })
+      .catch(() => null),
+    prisma.emailThread
+      .findFirst({
+        where: {
+          direction: "OUTBOUND",
+          recipient: { equals: emailKey, mode: "insensitive" },
+        },
+        select: { id: true },
+      })
+      .catch(() => null),
+    prisma.lead
+      .findFirst({
+        where: {
+          emailStatus: { not: "NOT_SENT" },
+          extractedEmail: { equals: emailKey, mode: "insensitive" },
+        },
+        select: { id: true },
+      })
+      .catch(() => null),
   ]);
 
-  return logged.length > 0 || existingThread.length > 0 || existingEmailedLead.length > 0;
+  return Boolean(logged || existingThread || existingEmailedLead);
 }
 
 export class LeadDuplicateAnalyzer {
@@ -144,10 +144,10 @@ export class LeadDuplicateAnalyzer {
         where: { direction: "OUTBOUND" },
         select: { recipient: true },
       }),
-      prisma
-        .$queryRawUnsafe<
-          Array<{ email: string; businessKey: string; websiteDomain: string }>
-        >(`SELECT "email", "businessKey", "websiteDomain" FROM "ContactedEmailLog"`)
+      prisma.contactedEmailLog
+        .findMany({
+          select: { email: true, businessKey: true, websiteDomain: true },
+        })
         .catch(() => []),
     ]);
 

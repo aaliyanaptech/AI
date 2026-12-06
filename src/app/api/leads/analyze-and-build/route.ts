@@ -7,6 +7,9 @@ import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
 import { safeJsonParse, type ReviewSnippet, type WebsiteStatus } from "@/lib/types";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 const buildSchema = z.object({
   leadId: z.string().min(1).optional(),
   leadIds: z.array(z.string().min(1)).optional(),

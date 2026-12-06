@@ -18,6 +18,9 @@ import {
   type WebsiteStatus,
 } from "@/lib/types";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 const outreachSchema = z.object({
   leadId: z.string().min(1),
   customEmail: z.string().email().optional(),

@@ -7,6 +7,9 @@ import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
 import { deployHtmlToVercel } from "@/lib/vercel-deploy";
 
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
 const deploySchema = z.object({
   leadId: z.string().min(1),
 });
