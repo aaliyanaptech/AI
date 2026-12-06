@@ -21,11 +21,13 @@ export async function deployHtmlToVercel(params: {
     );
   }
 
-  const safeProjectName = `demo-${slug}`
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "-")
-    .replace(/-+/g, "-")
-    .slice(0, 58);
+  const safeProjectName =
+    `demo-${slug}`
+      .toLowerCase()
+      .replace(/[^a-z0-9-]/g, "-")
+      .replace(/-+/g, "-")
+      .slice(0, 58)
+      .replace(/^-+|-+$/g, "") || `demo-site-${Date.now()}`;
 
   const endpoint = new URL("https://api.vercel.com/v13/deployments");
   endpoint.searchParams.set("skipAutoDetectionConfirmation", "1");
@@ -46,8 +48,9 @@ export async function deployHtmlToVercel(params: {
     },
   };
 
-  if (settings.vercelProjectId) {
-    body.project = settings.vercelProjectId;
+  const cleanProjectId = settings.vercelProjectId?.trim();
+  if (cleanProjectId) {
+    body.project = cleanProjectId;
   }
 
   const res = await fetch(endpoint.toString(), {

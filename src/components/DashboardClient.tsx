@@ -765,15 +765,15 @@ export function DashboardClient() {
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
                   realtimeConnected
                     ? "bg-[#10B981]/15 text-[#34D399]"
-                    : "bg-amber-500/15 text-amber-300"
+                    : "bg-sky-500/15 text-sky-300"
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    realtimeConnected ? "bg-[#10B981]" : "bg-amber-400"
+                    realtimeConnected ? "bg-[#10B981]" : "bg-sky-400 animate-pulse"
                   }`}
                 />
-                {realtimeConnected ? "SSE CONNECTED" : "RECONNECTING"}
+                {realtimeConnected ? "LIVE STREAM" : "LIVE SYNC"}
               </span>
             </div>
             {activityLogs.length > 0 && (
