@@ -51,6 +51,14 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
   const outreachStyle: EffectiveSettings["outreachStyle"] =
     extra?.outreachStyle === "direct_demo" ? "direct_demo" : "permission_first";
 
+  const hostVercelProjectId = (process.env.VERCEL_PROJECT_ID ?? "").trim();
+  const rawVercelProjectId =
+    process.env.VERCEL === "1"
+      ? (row?.vercelProjectId ?? "").trim()
+      : pick(rowExists, row?.vercelProjectId, "VERCEL_PROJECT_ID");
+  const safeVercelProjectId =
+    hostVercelProjectId && rawVercelProjectId === hostVercelProjectId ? "" : rawVercelProjectId;
+
   return {
     serperApiKey: pick(extraExists, extra?.serperApiKey, "SERPER_API_KEY"),
     serpApiKey: pick(rowExists, row?.serpApiKey, "SERPAPI_KEY"),
@@ -64,7 +72,7 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     aiProvider,
     outreachStyle,
     vercelToken: pick(rowExists, row?.vercelToken, "VERCEL_TOKEN"),
-    vercelProjectId: pick(rowExists, row?.vercelProjectId, "VERCEL_PROJECT_ID"),
+    vercelProjectId: safeVercelProjectId,
     smtpHost: pick(rowExists, row?.smtpHost, "SMTP_HOST"),
     smtpPort: row?.smtpPort ?? (Number(process.env.SMTP_PORT) || 587),
     smtpUser: pick(rowExists, row?.smtpUser, "SMTP_USER"),

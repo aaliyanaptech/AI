@@ -48,8 +48,17 @@ export async function deployHtmlToVercel(params: {
     },
   };
 
-  const cleanProjectId = settings.vercelProjectId?.trim();
-  if (cleanProjectId) {
+  const cleanProjectId = (settings.vercelProjectId ?? "").trim();
+  const hostVercelProjectId = (process.env.VERCEL_PROJECT_ID ?? "").trim();
+  // Never deploy client demos into the host LeadForge AI app's own Vercel project,
+  // and only pass valid lowercase project slugs to /v13/deployments.
+  if (
+    cleanProjectId &&
+    cleanProjectId !== hostVercelProjectId &&
+    !cleanProjectId.startsWith("prj_") &&
+    /^[a-z0-9._-]{1,100}$/.test(cleanProjectId) &&
+    !cleanProjectId.includes("---")
+  ) {
     body.project = cleanProjectId;
   }
 
