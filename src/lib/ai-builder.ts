@@ -356,13 +356,14 @@ export async function analyzeAndBuildWebsite(
   const profile = resolveNicheDesignProfile({
     category: lead.category,
     businessName: lead.businessName,
+    city: lead.city,
     businessDescription: lead.businessDescription,
   });
 
   const ratingLine =
     lead.rating > 0
-      ? `${lead.rating} stars (${lead.reviewCount} verified reviews)`
-      : "Local directory listing (no verified star rating scraped — do NOT invent fake ratings or review counts)";
+      ? `${lead.rating} stars (${lead.reviewCount} verified Google reviews)`
+      : "Local directory listing (no verified star rating scraped — NEVER invent fake stars or review counts)";
 
   const painPointsBlock =
     lead.websitePainPoints && lead.websitePainPoints.hooks.length > 0
@@ -374,37 +375,48 @@ export async function analyzeAndBuildWebsite(
   const telDigits = phoneToWhatsappDigits(lead.phone);
   const telHref = telDigits ? `tel:+${telDigits.length === 10 ? `1${telDigits}` : telDigits}` : "#contact";
 
-  const combinedPrompt = `You are a Principal Creative Technologist & Award-Winning Web Designer (Awwwards + Apple + @CODE.XR caliber).
-Do TWO tasks in ONE single response for this real local business:
+  const combinedPrompt = `You are a Principal Brand Designer at a boutique $10,000+ web studio (Awwwards + Apple + Linear caliber).
+Do TWO tasks in ONE single response for this specific real local business:
 - Business Name: ${lead.businessName}
 - Industry / Niche: ${lead.category}
 - City: ${lead.city}
-- Address: ${lead.address ?? lead.city}
+- Street Address: ${lead.address ?? lead.city}
 - Phone: ${lead.phone ?? "Available via instant inquiry form"} (tel link: ${telHref})
 - Email: ${lead.extractedEmail ?? "Available via instant inquiry form"}
-- Website Situation: ${isRedesign ? `Existing site (${lead.existingWebsite}, Title: ${lead.scrapedPageTitle ?? "N/A"}) — Build a jaw-dropping "2026 Upgraded Edition" redesign.` : "NO website — Build a flagship $5,000+ custom agency landing page from scratch."}
+- Existing Website Context: ${isRedesign ? `Existing site (${lead.existingWebsite} | Title: ${lead.scrapedPageTitle ?? "N/A"} | Meta: ${lead.scrapedMetaDescription ?? "N/A"}) — Redesign into a flagship modern website tailored uniquely to ${lead.businessName}.` : "NO website yet — Design a flagship custom local business website from scratch."}
 - Real Website Audit Findings: ${painPointsBlock}
-- Rating: ${ratingLine}
+- Verified Rating: ${ratingLine}
 - Scraped Reviews: ${JSON.stringify(lead.reviewsSummary)}
-- Business Context: ${lead.businessDescription ?? "N/A"}
+- Business Description: ${lead.businessDescription ?? "N/A"}
 
-NICHE VISUAL IDENTITY & 3D ENGINE (ALREADY INJECTED AUTOMATICALLY BY OUR RUNTIME):
-- Selected 3D Theme World: ${profile.label}
-- Mood & Art Direction: ${profile.artDirectionPrompt}
-- Editorial Story Chapters: ${profile.storyChapters.join(" -> ")}
-- Core CSS Variables Available Automatically (support both Dark & Light Mode toggle seamlessly!):
-  --lf-bg, --lf-bg-elevated, --lf-surface, --lf-border, --lf-text, --lf-muted, --lf-accent, --lf-accent-2
-- Built-in Runtime Classes & Attributes YOU MUST USE:
-  - Hero section: <section id="lf-3d-hero" class="lf-hero-3d-host ..."> (Our real-time interactive WebGL Three.js 3D sculpture automatically renders inside this hero on the right side on desktop and reacts to mouse + scroll! Keep hero copy cleanly left-aligned in a max-w-2xl / lg:w-[58%] column so the live 3D centerpiece shines unobstructed on the right!)
-  - Typography: class="lf-font-display" for hero/section titles, class="lf-gradient-text" for 1-3 highlight words.
-  - Interactive 3D Tilt Glass Cards: class="lf-glass-card rounded-3xl ..." with data-tilt and data-reveal attributes (automatically gets 3D mouse-tilt + glossy cursor spotlight glow + lift micro-interaction!).
-  - Primary CTA Button: class="lf-btn-primary ..."
-  - Animated Metric Counters: add data-counter="VALUE" on KPI numbers (e.g. data-counter="4.9★" or data-counter="24h" or data-counter="100%").
-  - Smooth Scroll Parallax: add data-parallax="0.1" or data-parallax="-0.08" on floating accent cards/badges.
-  - Interactive Tabs: use data-lf-tab-group wrapper with data-lf-tab="key" buttons and data-lf-panel="key" panels (no manual tab JS needed!).
-  - Theme Switch Button in Navbar: add data-lf-theme-toggle to a crisp Sun/Moon toggle button in the top navbar.
+UNIQUE BESPOKE ART DIRECTION FOR ${lead.businessName.toUpperCase()} (MUST FOLLOW STRICTLY SO EVERY CLIENT SITE LOOKS ONE-OF-A-KIND):
+- Default Visual Mode: ${profile.defaultTheme.toUpperCase()} MODE FIRST (automatically styled via CSS variables --lf-bg, --lf-bg-elevated, --lf-surface, --lf-border, --lf-text, --lf-muted, --lf-accent, --lf-accent-2, with a live Light/Dark toggle in the navbar!).
+- Brand Tone: ${profile.brandTonePrompt}
+- Assigned Layout Structure (${profile.layout.name}):
+  * HERO LAYOUT: ${profile.layout.heroInstructions}
+  * SECTION RHYTHM: ${profile.layout.sectionRhythmInstructions}
+- Assigned Copy & Headline Angle: ${profile.headlineAngle}
+  * NEVER write cliché generic headlines like "Precision [Category] for [City]". Write a fresh, memorable, human-sounding headline specific to ${lead.businessName}'s name, craft, and ${lead.city} audience!
+- Story Chapters: ${profile.storyChapters.join(" · ")}
 
-OUTPUT FORMAT (STRICT — USE THESE EXACT DELIMITERS, NO MARKDOWN CODE FENCES):
+ABSOLUTE QUALITY & ANTI-SLOP RULES (VIOLATING THESE RUINS THE SITE):
+1. NEVER print technical/meta/internal words like "WebGL", "Three.js", "Active Renderer", "v2026", "3D Sculpture", "Rendering in your browser", or theme preset names anywhere on the visible webpage! Every single box and headline must read 100% like a real human-designed website for ${lead.businessName}.
+2. NEVER create an empty or fake "3D preview card" box in the hero! Our runtime already renders a subtle atmospheric 3D ambient backdrop behind <section id="lf-3d-hero"> automatically — your hero layout should contain ONLY real, crisp, high-value business content & CTAs per the Assigned Layout Structure above.
+3. NEVER use external <img> URLs (no Unsplash/Pexels links that can break). Use crisp inline Lucide-style SVG icons, clean inline SVG mini-charts/visuals, and refined CSS typography/glass hierarchy.
+4. ALWAYS style surfaces and text using our CSS variables: style="background:var(--lf-bg);color:var(--lf-text)" or Tailwind arbitrary classes bg-[var(--lf-bg)], bg-[var(--lf-bg-elevated)], text-[var(--lf-text)], text-[var(--lf-muted)], border-[var(--lf-border)] so BOTH Light Mode and Dark Mode look razor-sharp!
+
+BUILT-IN RUNTIME HOOKS (ALREADY POWERED AUTOMATICALLY):
+- <section id="lf-3d-hero" class="lf-hero-3d-host ...">: Hosts the subtle ambient 3D hero backdrop automatically. Keep comfortable top/bottom padding (pt-28 pb-24).
+- class="lf-font-display": Applies this client's bespoke display font.
+- class="lf-gradient-text": Refined 2-tone brand accent text (use sparingly on 1-3 words max).
+- class="lf-glass-card" + data-tilt + data-reveal: Adds subtle 3D hover lift + glossy cursor spotlight.
+- class="lf-btn-primary": Signature gradient primary CTA button.
+- data-counter="VALUE": Smoothly animates KPI numbers on scroll.
+- data-lf-tab-group / data-lf-tab="k" / data-lf-panel="k": Zero-JS interactive tabs.
+- data-lf-theme-toggle: Place on a clean Sun/Moon icon button inside the navbar to switch Light <-> Dark live.
+- id="lf-estimate-summary" & data-lf-apply-estimate: Place id="lf-estimate-summary" on the live calculated estimate output inside the interactive estimator, and put data-lf-apply-estimate on the "Use This Estimate" button!
+
+OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
 
 <<<AUDIT_JSON>>>
 {
@@ -423,23 +435,18 @@ OUTPUT FORMAT (STRICT — USE THESE EXACT DELIMITERS, NO MARKDOWN CODE FENCES):
 </html>
 <<<HTML_END>>>
 
-STRICT HTML5 ARCHITECTURE & DESIGN REQUIREMENTS:
-1. Include <meta charset="UTF-8" />, <meta name="viewport" content="width=device-width, initial-scale=1.0" />, <title>${lead.businessName} — ${lead.category} in ${lead.city}</title>, and Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>).
-2. Use semantic variable styling (style="background:var(--lf-bg);color:var(--lf-text)" / bg-[var(--lf-bg)] / text-[var(--lf-text)] / text-[var(--lf-muted)] / border-[var(--lf-border)]) so Light Mode & Dark Mode both look immaculate.
-3. Build these 8 cohesive sections with generous vertical spacing and zero clutter:
-   a) **Sticky Frosted Glass Navbar**: Brand monogram + ${lead.businessName}, 3-4 anchor links, Light/Dark toggle button (data-lf-theme-toggle), direct Call button (${telHref}), and Primary CTA (.lf-btn-primary).
-   b) **Cinematic 3D Interactive Hero (<section id="lf-3d-hero" class="lf-hero-3d-host min-h-[92vh] flex items-center ...">)**: Niche badge pill (${profile.moodTagline}), bold oversized editorial headline (5xl-7xl) with .lf-gradient-text highlight, crisp subheadline tailored to ${lead.city}, 2 strong CTA buttons, a compact floating glass live-status mini-card (with animated pulse dot), and a subtle "SCROLL TO EXPLORE" indicator. Leave right column open on desktop (lg:grid-cols-12 where copy uses lg:col-span-7) for the real-time 3D sculpture!
-   c) **@CODE.XR-Style Glass KPI Bento Strip**: 4 .lf-glass-card tiles with data-tilt, data-reveal, crisp inline SVG icons, and data-counter values (use real rating/review count if > 0; otherwise authentic local response/craft/warranty highlights — NEVER invent fake review counts!).
-   d) **Apple/SWIRL-Style 3-Chapter Interactive Storytelling Section**: Uses chapters (${profile.storyChapters.join(" · ")}) inside a smooth interactive tabbed showcase (data-lf-tab-group with 3 data-lf-tab buttons + 3 rich data-lf-panel views featuring inline SVG visual metric bars/sparklines and data-parallax badges).
-   e) **Tailored Services Bento Grid**: 4 specific high-value services for ${lead.category} in ${lead.city} inside .lf-glass-card tiles with data-tilt, data-reveal, custom inline SVG icons (NO external img tags or broken Unsplash URLs!), clear benefits, and 1-click "Request Quote" anchor links.
-   f) **Working Interactive Niche Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} Write clean, self-contained vanilla JS inside a <script> tag at the bottom so clicking chips/sliders live-updates the displayed estimate and clicking "Use This Estimate" scrolls smoothly to #contact and pre-fills the message textarea!
-   g) **Verified Local Trust & Proof Section**: If scraped reviews exist, showcase them in .lf-glass-card cards with data-tilt; if no reviews were scraped, showcase a sleek "Built for ${lead.city}" 3-pillar service guarantee & local standards grid (zero fabricated ratings!).
-   h) **High-Converting Contact / Booking Section (#contact) + Minimal Luxury Footer**: Clean split layout with business address/phone/hours card + interactive quote form (vanilla JS submit handler displaying an instant tailored confirmation state with reference ID), plus clean footer crediting ${settings.agencyName}. Do NOT add any fixed bottom banner (our host injects the Claim Bar automatically).
-4. Keep HTML crisp, valid, well-structured, and completely closed with </body></html>. Do NOT wrap delimiters in markdown code fences.`;
+PAGE SECTIONS TO CRAFT CLEANLY:
+1. **Minimal Sticky Navbar**: Crisp monogram + ${lead.businessName}, 3-4 clean nav links, Light/Dark toggle button (data-lf-theme-toggle), direct Call link (${telHref}), and Primary CTA (.lf-btn-primary).
+2. **Bespoke Hero (<section id="lf-3d-hero" class="lf-hero-3d-host pt-28 pb-24 ...">)**: Follow the Assigned Hero Layout (${profile.layout.name}) and Headline Angle closely! Include clear above-the-fold Call + Quote CTAs and authentic local proof (ONLY real rating/review counts if > 0; never invent fake reviews).
+3. **Interactive Process / Craft Story Showcase**: Use data-lf-tab-group with the 3 chapters (${profile.storyChapters.join(" · ")}) and rich visual cards (e.g. clean inline SVG quality/turnaround bars, local checklist, transparent standards). ${profile.layout.id === "contrast_band" ? 'Wrap this section in class="lf-contrast-dark bg-slate-950 text-white" for dramatic Light-to-Dark editorial pacing!' : ""}
+4. **Tailored Services Showcase**: 4 genuinely distinct services specific to ${lead.businessName} (${lead.category} in ${lead.city}), styled per ${profile.layout.name}, with crisp inline SVG icons and direct #contact anchor links.
+5. **Working Interactive Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} Ensure the button with data-lf-apply-estimate ALSO runs vanilla JS to write the formatted summary directly into the textarea inside #contact and smooth-scrolls to #contact!
+6. **Verified Local Reviews / Local Trust Standards**: Showcase real scraped reviews if provided (with author names); if none were scraped, present a sharp 3-pillar local quality & turnaround guarantee specific to ${lead.city} (zero fabricated star counts!).
+7. **High-Converting Split Contact / Booking Section (#contact) + Clean Footer**: Business address (${lead.address ?? lead.city}), direct phone (${lead.phone ?? "Request callback"}), interactive form with vanilla JS submit confirmation showing a clean booking reference ID, and minimal footer crediting ${settings.agencyName}. Do NOT add any bottom fixed floating banner (handled externally).`;
 
   const res = await runLiveTextGeneration({
     systemInstruction:
-      "You are an Awwwards-winning creative technologist and conversion architect. Produce breathtaking, clean, valid standalone HTML5 pages tailored to the business's exact industry and customer presence. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly with zero markdown code fences.",
+      "You are an elite boutique brand web designer. Every website you create must look unmistakably tailored to that single business's identity, layout archetype, and default Light/Dark palette — never generic, never containing developer/WebGL/renderer labels. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly without markdown code fences.",
     prompt: combinedPrompt,
     settings,
     jsonMode: false,
@@ -486,10 +493,10 @@ STRICT HTML5 ARCHITECTURE & DESIGN REQUIREMENTS:
       (isRedesign ? "Existing Site — High Redesign Potential" : "No Website — High Opportunity"),
     headlineRecommendation:
       parsedAudit.headlineRecommendation ||
-      `Upgrade ${lead.businessName} in ${lead.city} with an interactive ${profile.label} showcase`,
+      `Upgrade ${lead.businessName} in ${lead.city} with a bespoke ${profile.layout.name} website`,
     summary:
       parsedAudit.summary ||
-      `Live AI analysis & ${profile.label} landing page built for ${lead.businessName} (${lead.category} in ${lead.city}).`,
+      `Live AI analysis & custom ${profile.fingerprintLabel} landing page built for ${lead.businessName} (${lead.category} in ${lead.city}).`,
     issues:
       Array.isArray(parsedAudit.issues) && parsedAudit.issues.length > 0
         ? parsedAudit.issues.map(String)
@@ -503,11 +510,11 @@ STRICT HTML5 ARCHITECTURE & DESIGN REQUIREMENTS:
       Array.isArray(parsedAudit.improvements) && parsedAudit.improvements.length > 0
         ? parsedAudit.improvements.map(String)
         : [
-            `Custom ${profile.label} interactive hero tailored to ${lead.category}`,
-            `Live ${profile.interactiveWidgetTitle} + Light/Dark luxury mode`,
+            `Bespoke ${profile.fingerprintLabel} design tailored to ${lead.businessName}`,
+            `Live ${profile.interactiveWidgetTitle} + Light/Dark mode`,
           ],
     estimatedConversionLift: parsedAudit.estimatedConversionLift || "+55% to +95% inquiries",
-    modelUsed: `${res.modelUsed} · ${profile.label}`,
+    modelUsed: `${res.modelUsed} · ${profile.fingerprintLabel}`,
     auditedAt: new Date().toISOString(),
   };
 
