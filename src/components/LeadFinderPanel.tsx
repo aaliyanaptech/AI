@@ -15,15 +15,26 @@ import {
   Search,
   Check,
   Briefcase,
+  Globe,
+  Layers,
 } from "lucide-react";
 import {
   TOP_NICHE_GROUPS,
-  US_STATES_AND_CITIES,
-  findStateByCode,
+  getRegionsForCountry,
+  findRegionByCode,
 } from "@/lib/lead-presets";
 import type { LinkedInRolePreset } from "@/lib/linkedin-scraper";
+import {
+  COUNTRY_PROFILES,
+  OFFER_PROFILES,
+  type OfferTrack,
+  type TargetCountryCode,
+} from "@/lib/offer-country";
 
 type DiscoverySource = "google_maps" | "linkedin";
+
+const COUNTRY_OPTIONS: TargetCountryCode[] = ["us", "ca", "gb", "au", "ae"];
+const OFFER_OPTIONS: OfferTrack[] = ["website", "erp_system", "ai_automation", "client_portal"];
 
 const LINKEDIN_ROLE_OPTIONS: Array<{ id: LinkedInRolePreset; label: string }> = [
   { id: "all", label: "All Decision Makers (Founder / Owner / CEO)" },
@@ -43,6 +54,8 @@ interface LeadFinderPanelProps {
     requireEmail: boolean;
     source: DiscoverySource;
     roleFilter: LinkedInRolePreset;
+    offerType: OfferTrack;
+    targetCountry: TargetCountryCode;
   }) => Promise<void>;
 }
 
@@ -51,6 +64,8 @@ type OpenMenu = "category" | "state" | "city" | null;
 export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanelProps) {
   const [source, setSource] = useState<DiscoverySource>("google_maps");
   const [roleFilter, setRoleFilter] = useState<LinkedInRolePreset>("all");
+  const [targetCountry, setTargetCountry] = useState<TargetCountryCode>("us");
+  const [offerType, setOfferType] = useState<OfferTrack>("website");
   const [category, setCategory] = useState("Dental Clinic");
   const [stateCode, setStateCode] = useState("TX");
   const [city, setCity] = useState("Austin");
@@ -82,10 +97,23 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
     };
   }, []);
 
+  const countryProfile = COUNTRY_PROFILES[targetCountry];
+  const regionsForCountry = useMemo(() => getRegionsForCountry(targetCountry), [targetCountry]);
+
   const selectedState = useMemo(
-    () => findStateByCode(stateCode) ?? US_STATES_AND_CITIES.find((s) => s.code === "TX")!,
-    [stateCode]
+    () => findRegionByCode(targetCountry, stateCode) ?? regionsForCountry[0],
+    [targetCountry, stateCode, regionsForCountry]
   );
+
+  const handleSelectCountry = (nextCountry: TargetCountryCode) => {
+    setTargetCountry(nextCountry);
+    const nextProf = COUNTRY_PROFILES[nextCountry];
+    setStateCode(nextProf.defaultRegionCode);
+    setCity(nextProf.defaultCity);
+    setStateSearch("");
+    setCitySearch("");
+    setOpenMenu(null);
+  };
 
   const filteredNicheGroups = useMemo(() => {
     const q = nicheSearch.trim().toLowerCase();
@@ -100,11 +128,11 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
 
   const filteredStates = useMemo(() => {
     const q = stateSearch.trim().toLowerCase();
-    if (!q) return US_STATES_AND_CITIES;
-    return US_STATES_AND_CITIES.filter(
+    if (!q) return regionsForCountry;
+    return regionsForCountry.filter(
       (s) => s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
     );
-  }, [stateSearch]);
+  }, [regionsForCountry, stateSearch]);
 
   const filteredCities = useMemo(() => {
     const q = citySearch.trim().toLowerCase();
@@ -114,7 +142,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
 
   const handleSelectState = (newCode: string) => {
     setStateCode(newCode);
-    const nextState = findStateByCode(newCode);
+    const nextState = findRegionByCode(targetCountry, newCode);
     if (nextState && nextState.cities.length > 0) {
       setCity(nextState.cities[0]);
     }
@@ -130,10 +158,20 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
     if (!cleanCategory || !cleanCity || isScraping) return;
 
     setOpenMenu(null);
-    // Preserve exact "City, ST" format expected by live scrapers (unless user typed custom comma)
-    const formattedLocation = cleanCity.includes(",")
-      ? cleanCity
-      : `${cleanCity}, ${selectedState.code}`;
+    let formattedLocation = cleanCity;
+    if (!cleanCity.includes(",")) {
+      if (targetCountry === "us") {
+        formattedLocation = `${cleanCity}, ${selectedState.code}`;
+      } else if (targetCountry === "ca") {
+        formattedLocation = `${cleanCity}, ${selectedState.code}, Canada`;
+      } else if (targetCountry === "gb") {
+        formattedLocation = `${cleanCity}, UK`;
+      } else if (targetCountry === "au") {
+        formattedLocation = `${cleanCity}, ${selectedState.code}, Australia`;
+      } else {
+        formattedLocation = `${cleanCity}, UAE`;
+      }
+    }
 
     await onGenerateLeads({
       category: cleanCategory,
@@ -143,6 +181,8 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
       requireEmail,
       source,
       roleFilter,
+      offerType,
+      targetCountry,
     });
   };
 
@@ -204,53 +244,110 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
         </div>
       </div>
 
-      {/* Discovery Source Mode Switch (Google Maps vs LinkedIn Founders & Owners) */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0F] p-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSource("google_maps")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-              source === "google_maps"
-                ? "bg-[#F97316] text-white shadow-amber-glow"
-                : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-            }`}
-          >
-            <MapPin className="h-3.5 w-3.5" />
-            <span>Google Maps (Local Businesses)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSource("linkedin")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-              source === "linkedin"
-                ? "bg-[#0A66C2] text-white shadow-[0_0_20px_rgba(10,102,194,0.35)]"
-                : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
-            }`}
-          >
-            <Briefcase className="h-3.5 w-3.5" />
-            <span>LinkedIn (Founders &amp; Owners)</span>
-          </button>
+      {/* Discovery Source, Target Country & Multi-Offer Pitch Mode */}
+      <div className="mb-4 flex flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-[#0B0B0F] p-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSource("google_maps")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                source === "google_maps"
+                  ? "bg-[#F97316] text-white shadow-amber-glow"
+                  : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+              }`}
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              <span>Google Maps</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSource("linkedin")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                source === "linkedin"
+                  ? "bg-[#0A66C2] text-white shadow-[0_0_20px_rgba(10,102,194,0.35)]"
+                  : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+              }`}
+            >
+              <Briefcase className="h-3.5 w-3.5" />
+              <span>LinkedIn (Founders &amp; Owners)</span>
+            </button>
+          </div>
+
+          {/* Country Selector (US, Canada, UK, Australia, UAE) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <Globe className="h-3 w-3" />
+              <span>Market:</span>
+            </span>
+            {COUNTRY_OPTIONS.map((code) => {
+              const cp = COUNTRY_PROFILES[code];
+              const active = targetCountry === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleSelectCountry(code)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                    active
+                      ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-200"
+                      : "border-white/[0.07] bg-[#14141B] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
+                  }`}
+                >
+                  {cp.shortLabel} ({cp.currencySymbol.trim()})
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {source === "linkedin" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.05] pt-2">
+          {/* Offer Track Selector (Website / Custom ERP / AI Automation / Client Portal) */}
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              Target Role:
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+              <Layers className="h-3 w-3" />
+              <span>Offer Pitch:</span>
             </span>
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value as LinkedInRolePreset)}
-              className="h-8 rounded-lg border border-white/[0.1] bg-[#14141B] px-2.5 text-xs font-medium text-sky-200 focus:border-[#0A66C2] focus:outline-none"
-            >
-              {LINKEDIN_ROLE_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+            {OFFER_OPTIONS.map((id) => {
+              const op = OFFER_PROFILES[id];
+              const active = offerType === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setOfferType(id)}
+                  title={op.tagline}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                    active
+                      ? "border-violet-400/50 bg-violet-500/20 text-violet-100"
+                      : "border-white/[0.07] bg-[#14141B] text-zinc-400 hover:border-white/20 hover:text-zinc-200"
+                  }`}
+                >
+                  {op.label}
+                </button>
+              );
+            })}
           </div>
-        )}
+
+          {source === "linkedin" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Role:
+              </span>
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value as LinkedInRolePreset)}
+                className="h-7 rounded-lg border border-white/[0.1] bg-[#14141B] px-2 text-[11px] font-medium text-sky-200 focus:border-[#0A66C2] focus:outline-none"
+              >
+                {LINKEDIN_ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
       </div>
 
       <form
@@ -357,10 +454,10 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
           )}
         </div>
 
-        {/* 2. Target State (All 50 US States + DC) */}
+        {/* 2. Target Region (US States / Canadian Provinces / UK Regions / AU / UAE) */}
         <div className="relative">
           <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-            Target State
+            {countryProfile.regionLabel}
           </label>
           <button
             type="button"
@@ -396,7 +493,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
                     autoFocus
                     value={stateSearch}
                     onChange={(e) => setStateSearch(e.target.value)}
-                    placeholder="Search all 50 states..."
+                    placeholder={`Search ${countryProfile.regionLabel.toLowerCase()}...`}
                     className="h-8 w-full rounded-lg border border-white/[0.08] bg-[#0B0B0F] pl-8 pr-2.5 text-xs text-white placeholder-zinc-500 focus:border-[#F97316] focus:outline-none"
                   />
                 </div>

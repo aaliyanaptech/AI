@@ -476,6 +476,8 @@ export function DashboardClient() {
     requireEmail: boolean;
     source: "google_maps" | "linkedin";
     roleFilter: "all" | "founder_owner" | "ceo_president" | "doctor_practice" | "partner_director";
+    offerType: "website" | "erp_system" | "ai_automation" | "client_portal";
+    targetCountry: "us" | "ca" | "gb" | "au" | "ae";
   }) => {
     setIsScraping(true);
     let scrapedLeads: LeadDTO[] = [];
@@ -490,6 +492,8 @@ export function DashboardClient() {
           requireEmail: params.requireEmail,
           source: params.source,
           roleFilter: params.roleFilter,
+          offerType: params.offerType,
+          targetCountry: params.targetCountry,
         }),
       });
       const data = (await res.json()) as {
@@ -857,6 +861,32 @@ export function DashboardClient() {
     }
   };
 
+  const handleUpdateLeadPitch = async (
+    leadId: string,
+    updates: {
+      offerType?: "website" | "erp_system" | "ai_automation" | "client_portal";
+      targetCountry?: "us" | "ca" | "gb" | "au" | "ae";
+    }
+  ) => {
+    try {
+      const res = await fetch(`/api/leads/${leadId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      });
+      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      if (!res.ok || !data.lead) throw new Error(data.error || "Failed to update lead pitch");
+      upsertLeadInState(data.lead);
+      pushToast(
+        "success",
+        "Offer & Market Updated",
+        "Click Rebuild with AI to regenerate the demo & pitch for this track."
+      );
+    } catch (err) {
+      pushToast("error", "Update Failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
   const handleDeleteLead = async (leadId: string) => {
     try {
       const res = await fetch(`/api/leads/${leadId}`, { method: "DELETE" });
@@ -1145,6 +1175,7 @@ export function DashboardClient() {
         onSendDraftReply={handleSendDraftReply}
         onGenerateProposal={handleGenerateProposal}
         onUpdateEmail={handleUpdateEmail}
+        onUpdateLeadPitch={handleUpdateLeadPitch}
       />
 
       {/* Toast Stack */}

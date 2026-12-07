@@ -4,6 +4,7 @@ import { verifyEmailMxDeliverability } from "./deliverability";
 import { sendTransactionalEmail } from "./email-sender";
 import { createEmailTrackingRecord, getLeadTrackingSummary } from "./email-tracking";
 import { serializeLead } from "./lead-serializer";
+import { normalizeOfferTrack, resolveLeadCountry } from "./offer-country";
 import { prisma } from "./prisma";
 import { emitActivityLog, emitRealtimeEvent } from "./realtime";
 import type { EffectiveSettings } from "./settings";
@@ -128,6 +129,8 @@ export async function sendNextSequenceStepForLead(params: {
       websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
         ? "NEEDS_REDESIGN"
         : "NO_WEBSITE") as WebsiteStatus,
+      offerType: normalizeOfferTrack(lead.offerType),
+      targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
     },
     demoUrl: lead.demoUrl,
     step: nextStep,

@@ -10,6 +10,8 @@ const patchLeadSchema = z.object({
     .enum(["NOT_SENT", "EMAILED", "FOLLOW_UP_SENT", "REPLIED", "MEETING_BOOKED"])
     .optional(),
   meetingNotes: z.string().max(400).optional(),
+  offerType: z.enum(["website", "erp_system", "ai_automation", "client_portal"]).optional(),
+  targetCountry: z.enum(["us", "ca", "gb", "au", "ae"]).optional(),
 });
 
 export async function GET(
@@ -57,6 +59,8 @@ export async function PATCH(
         ...(parsed.data.meetingNotes !== undefined
           ? { meetingNotes: parsed.data.meetingNotes }
           : {}),
+        ...(parsed.data.offerType ? { offerType: parsed.data.offerType } : {}),
+        ...(parsed.data.targetCountry ? { targetCountry: parsed.data.targetCountry } : {}),
       },
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });

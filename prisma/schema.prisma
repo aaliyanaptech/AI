@@ -43,6 +43,8 @@ model Lead {
   followUpSentAt         DateTime?
   meetingBookedAt        DateTime?
   meetingNotes           String?
+  offerType              String        @default("website") // website | erp_system | ai_automation | client_portal
+  targetCountry          String        @default("us") // us | ca | gb | au | ae
   sourceProvider         String        @default("openstreetmap") // google_places | serpapi | openstreetmap
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
@@ -152,6 +154,8 @@ model ExtraAiConfig {
   alertEmail            String   @default("")
   enableEmailAlerts     Boolean  @default(true)
   websiteDesignStyle    String   @default("3d_luxury")
+  defaultOfferType      String   @default("website")
+  defaultCountry        String   @default("us")
   updatedAt             DateTime @updatedAt
 }
 

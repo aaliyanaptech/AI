@@ -42,6 +42,7 @@ export async function GET(
       agencyName: settings.agencyName,
       bookingLink: settings.calendarBookingLink,
       appOrigin: resolvePublicOrigin(req),
+      offerType: lead.offerType,
     });
 
     return new NextResponse(enhancedHtml, {

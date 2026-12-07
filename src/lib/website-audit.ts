@@ -1,9 +1,9 @@
-import type { WebsitePainPointAudit, WebsiteStatus } from "./types";
+import type { OfferTrack, WebsitePainPointAudit, WebsiteStatus } from "./types";
 
 /**
  * Inspects a real live business website's HTML and response latency to produce
- * objective, verifiable conversion pain points used in Stage 3 audits and
- * hyper-personalized Stage 6 cold outreach first lines.
+ * objective, verifiable conversion, automation & operational/ERP pain points used in
+ * Stage 3 audits and hyper-personalized Stage 6 cold outreach first lines.
  */
 export function analyzeHtmlPainPoints(params: {
   url: string;
@@ -30,6 +30,21 @@ export function analyzeHtmlPainPoints(params: {
     );
   const hasH1 = /<h1\b[^>]*>[\s\S]*?<\/h1>/i.test(html);
   const hasMetaDesc = /<meta[^>]+name=["']description["'][^>]+content=["'][^"']{15,}/i.test(html);
+
+  // Operational, AI Automation & ERP signals
+  const hasLiveChat =
+    /(?:intercom|drift\.com|tawk\.to|crisp\.chat|tidio|livechatinc|podium\.com|birdeye|hubspot\.com\/conversations|zendesk|chat-widget|ai\s+assistant|live\s+chat)/i.test(
+      lower
+    );
+  const hasOnlineBooking =
+    /(?:calendly\.com|acuityscheduling|squareup\.com\/appointments|jobber|housecallpro|servicetitan|mindbody|janeapp|opentable|vagaro|book\s+online|schedule\s+online|instant\s+booking)/i.test(
+      lower
+    );
+  const hasClientPortal =
+    /(?:client\s+portal|customer\s+portal|track\s+(?:your\s+)?order|my\s+account|sign\s+in|customer\s+login|order\s+online|pay\s+invoice|pay\s+bill)/i.test(
+      lower
+    );
+  const hasPdfCatalog = /href=["'][^"']*\.pdf(?:[?#][^"']*)?["']/i.test(html);
 
   const hooks: string[] = [];
   const label = businessName ? `${businessName}'s site` : "your website";
@@ -65,6 +80,15 @@ export function analyzeHtmlPainPoints(params: {
       `Mobile visitors don't have a 1-tap click-to-call button above the fold to reach your team immediately.`
     );
   }
+  if (hasPdfCatalog && !hasClientPortal) {
+    hooks.push(
+      `Product/pricing info is still served as static PDFs with no self-serve customer ordering, stock, or billing portal.`
+    );
+  } else if (!hasLiveChat && !hasOnlineBooking) {
+    hooks.push(
+      `There's no 24/7 automated chat or instant online booking widget to qualify and capture evening/weekend enquiries automatically.`
+    );
+  }
   if (!hasH1 || !hasMetaDesc) {
     hooks.push(
       `Key local SEO tags (${!hasH1 ? "main H1 headline" : "meta description"}) are missing on the homepage, which holds back local Google rankings.`
@@ -88,9 +112,56 @@ export function analyzeHtmlPainPoints(params: {
     mentionsReviews,
     hasH1,
     hasMetaDesc,
-    hooks: hooks.slice(0, 4),
+    hasLiveChat,
+    hasOnlineBooking,
+    hasClientPortal,
+    hasPdfCatalog,
+    hooks: hooks.slice(0, 5),
     primaryHook: hooks[0],
   };
+}
+
+/** Returns the sharpest offer-specific opening observation for Website, ERP, AI Automation, or Client Portal outreach */
+export function pickOfferTailoredPainHook(params: {
+  audit?: WebsitePainPointAudit | null;
+  offerType: OfferTrack;
+  businessName: string;
+  city: string;
+  category: string;
+}): string {
+  const { audit, offerType, businessName, city, category } = params;
+
+  if (offerType === "erp_system") {
+    if (audit?.hasPdfCatalog && !audit?.hasClientPortal) {
+      return `I noticed ${businessName} still shares catalog/order info via static PDFs without an online inventory, quote, or customer billing portal.`;
+    }
+    if (audit && audit.hasClientPortal === false) {
+      return `It looks like ${businessName} doesn't have a live customer order, stock, or billing portal yet — which usually means staff spend hours chasing quotes, dispatch sheets, and invoices manually.`;
+    }
+    return `Most ${category} operations in ${city} still juggle spreadsheets, phone orders, and separate billing tools instead of one unified stock-to-invoice portal.`;
+  }
+
+  if (offerType === "ai_automation") {
+    if (audit && audit.hasLiveChat === false && audit.hasOnlineBooking === false) {
+      return `I checked ${businessName}'s site and noticed there's no 24/7 AI chat or instant online booking flow — meaning after-hours and missed-call leads have to wait until the next business day.`;
+    }
+    if (audit && audit.hasLiveChat === false) {
+      return `${businessName}'s site doesn't have an instant 24/7 AI assistant to answer pricing questions and qualify leads in under 15 seconds while your team is busy.`;
+    }
+    return `Automating missed-call text-backs, instant lead qualification, and follow-ups helps ${category} teams in ${city} book jobs before leads call a competitor.`;
+  }
+
+  if (offerType === "client_portal") {
+    if (audit && audit.hasClientPortal === false) {
+      return `I noticed ${businessName} doesn't offer a branded client portal yet where customers can track job progress, approve quotes, and pay invoices without phoning the office.`;
+    }
+    return `Giving ${businessName}'s ${city} customers a sleek self-serve booking, live status-tracking, and billing portal cuts admin calls in half.`;
+  }
+
+  return (
+    audit?.primaryHook ||
+    `Giving local ${city} searchers a fast mobile-first quote experience on ${businessName}'s site can noticeably lift calls and bookings.`
+  );
 }
 
 export function buildNoWebsitePainPointAudit(params: {

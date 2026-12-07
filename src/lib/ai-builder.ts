@@ -8,6 +8,14 @@ import {
   resolveNicheDesignProfile,
   type AiCreativeOverride,
 } from "./demo-3d-engine";
+import {
+  formatLocalCurrencyPrice,
+  normalizeOfferTrack,
+  OFFER_PROFILES,
+  resolveLeadCountry,
+  type OfferTrack,
+  type TargetCountryCode,
+} from "./offer-country";
 import { emitActivityLog } from "./realtime";
 import type { EffectiveSettings } from "./settings";
 import type {
@@ -19,6 +27,7 @@ import type {
   WebsitePainPointAudit,
   WebsiteStatus,
 } from "./types";
+import { pickOfferTailoredPainHook } from "./website-audit";
 
 export class ConfigurationError extends Error {
   public readonly statusCode: number;
@@ -46,6 +55,8 @@ export interface LeadAiContext {
   scrapedMetaDescription: string | null;
   websitePainPoints?: WebsitePainPointAudit | null;
   websiteStatus: WebsiteStatus;
+  offerType?: OfferTrack;
+  targetCountry?: TargetCountryCode;
 }
 
 // High-quota Free-Tier Gemini models first (so 20/day gemini-4-hydrogen cap doesn't block free users!)
@@ -452,8 +463,184 @@ export async function analyzeAndBuildWebsite(
 ): Promise<{ audit: AiWebsiteAudit; html: string; modelUsed: string }> {
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
   const is3dLuxury = settings.websiteDesignStyle !== "clean_editorial";
+  const offerTrack = normalizeOfferTrack(lead.offerType);
+  const offerProfile = OFFER_PROFILES[offerTrack];
+  const country = resolveLeadCountry(lead.targetCountry, lead.city);
 
-  // Phase A: Live AI Creative Director analyzes niche + customer presence to pick the custom animation engine
+  const ratingLine =
+    lead.rating > 0
+      ? `${lead.rating} stars (${lead.reviewCount} verified Google reviews)`
+      : "Local directory listing (no verified star rating scraped — NEVER invent fake stars or review counts)";
+
+  const painPointsBlock =
+    lead.websitePainPoints && lead.websitePainPoints.hooks.length > 0
+      ? `Measured Live Gaps (Load ${lead.websitePainPoints.loadTimeMs ?? "N/A"}ms, HTTPS: ${lead.websitePainPoints.hasHttps ? "Yes" : "No"}, Live Chat: ${lead.websitePainPoints.hasLiveChat ? "Yes" : "No"}, Client Portal: ${lead.websitePainPoints.hasClientPortal ? "Yes" : "No"}): ${lead.websitePainPoints.hooks.join(" | ")}`
+      : pickOfferTailoredPainHook({
+          audit: lead.websitePainPoints,
+          offerType: offerTrack,
+          businessName: lead.businessName,
+          city: lead.city,
+          category: lead.category,
+        });
+
+  const telDigits = phoneToWhatsappDigits(lead.phone);
+  const telHref = telDigits ? `tel:+${telDigits.length === 10 && country.code !== "gb" ? `1${telDigits}` : telDigits}` : "#contact";
+
+  // Dedicated high-ticket interactive software/automation prototype tracks (ERP / AI Automation / Client Portal)
+  if (offerTrack !== "website") {
+    const softwareProfile = resolveNicheDesignProfile(
+      {
+        category: lead.category,
+        businessName: lead.businessName,
+        city: lead.city,
+        businessDescription: lead.businessDescription,
+      },
+      {
+        animationEngine: "motion_bento",
+        creativeReason: `Interactive ${offerProfile.label} prototype built for ${lead.businessName} (${country.name}, ${country.currencyCode}) with live clickable workflows, @CODE.XR sliding tabs, and Light/Dark mode.`,
+      }
+    );
+
+    emitActivityLog({
+      stage: 3,
+      level: "info",
+      message: `Building ${offerProfile.label} interactive prototype (${country.shortLabel} · ${country.currencyCode}) for ${lead.businessName}...`,
+    });
+
+    const trackSpecificSpec =
+      offerTrack === "erp_system"
+        ? `BUILD A LIVE INTERACTIVE MINI-ERP & OPERATIONS PORTAL PROTOTYPE FOR ${lead.businessName} (${lead.category}):
+- Design this like a jaw-dropping modern SaaS operations dashboard (@CODE.XR Dashboard V64 caliber — sleek top bar + sidebar/tab workspace, glass bento KPI cards with data-tilt & data-counter, self-drawing SVG chart with data-lf-draw-svg, animated utilization bars with data-lf-bar, and Light/Dark toggle via data-lf-theme-toggle!).
+- Use data-lf-tab-group with 4 interactive tabs that smoothly glide with our sliding spring pill:
+  1) **Operations Overview**: 4 real-feeling KPI Bento cards tailored to ${lead.category} (e.g. Active Orders/Jobs, Items/Stock Value in ${country.currencySymbol}, Pending Invoices in ${country.currencySymbol}, On-Time Dispatch %), an inline SVG monthly revenue/throughput chart (path with data-lf-draw-svg), and live low-stock / bottleneck alert cards.
+  2) **Live Inventory & Job Queue**: Real working vanilla-JS search input + status filter chips (All / In Stock / Low Stock / In Progress) dynamically filtering 8 realistic ${lead.category} SKUs/jobs with live stock counts, reorder alerts, and clickable "+ Restock" / "Advance Status" buttons that update the DOM live!
+  3) **1-Click Quote & Invoice Builder**: Real working vanilla-JS interactive invoice calculator tailored to ${lead.category} — owner clicks 4-5 realistic industry line items, adjusts quantities, watches live Subtotal, Tax, and Grand Total update in ${country.currencySymbol} inside id="lf-estimate-summary", and clicks "Generate Invoice Preview" to show a crisp formatted invoice confirmation (plus a data-lf-apply-estimate CTA button to request this exact custom ERP!).
+  4) **Dispatch & Accounts**: Interactive order cards where clicking "Move to Next Stage" smoothly advances orders across Ordered -> Scheduled -> Out for Delivery -> Invoiced.
+- Include a crisp bottom #contact section ("Want this custom ERP built around ${lead.businessName}'s exact SKUs & QuickBooks/Xero?") with a working inquiry form.`
+        : offerTrack === "ai_automation"
+          ? `BUILD A LIVE INTERACTIVE 24/7 AI RECEPTIONIST & AUTOMATION SIMULATOR FOR ${lead.businessName} (${lead.category}):
+- Design a sleek, high-trust interactive AI experience (Light/Dark toggle via data-lf-theme-toggle, glass bento cards with data-tilt & data-counter, sliding tabs via data-lf-tab-group).
+- HERO & MAIN INTERACTIVE SIMULATOR (right above the fold!):
+  * Left/Center: **Working Interactive AI Receptionist Chat Simulator** branded specifically as "${lead.businessName} 24/7 AI Assistant" — include 4 clickable realistic customer question buttons specific to ${lead.category} (e.g. pricing estimate, urgent same-week booking, after-hours enquiry, warranty/turnaround) PLUS a working text input where the owner can type ANY question and hit Send!
+  * Write clean, self-contained vanilla JS so clicking a prompt or sending text shows realistic typing dots (600ms) -> replies with a helpful, tailored ${lead.category} response using ${country.currencySymbol} pricing ranges -> AND dynamically updates a live **"Autonomous Actions Triggered"** side feed showing checkmarks: "✓ Lead Qualified (12s) -> ✓ SMS Confirmation Sent -> ✓ Calendar Slot Held -> ✓ Synced to CRM"!
+- **Interactive Missed-Call & Speed-to-Lead ROI Calculator**: 2 sliders (Missed Calls / Enquiries per week + Average Job Value in ${country.currencySymbol}) dynamically calculating Monthly & Annual Recovered Revenue inside id="lf-estimate-summary" + button with data-lf-apply-estimate!
+- **4-Step Autonomous Workflow Bento**: Visual cards (1. Instant 15s Reply -> 2. Smart Qualification -> 3. Auto Booking -> 4. 7-Day Quote Follow-Up & Review Request) with animated data-lf-bar progress indicators.
+- Clean #contact section to book a custom AI setup call for ${lead.businessName}.`
+          : `BUILD A LIVE INTERACTIVE BRANDED CLIENT PORTAL & BOOKING APP PROTOTYPE FOR ${lead.businessName} (${lead.category}):
+- Design an ultra-crisp, mobile-ready customer portal app branded "${lead.businessName} Client Portal" (Light/Dark toggle via data-lf-theme-toggle, glass bento cards with data-tilt & data-counter, sliding spring-pill tabs via data-lf-tab-group).
+- Include 4 interactive portal tabs:
+  1) **Live Job / Order Tracker**: Interactive clickable milestone stepper (Booked -> In Progress -> Quality Check -> Ready/Complete) where clicking any stage updates a live animated progress bar, active status badge, and customer update timeline!
+  2) **Instant Booking & Reschedule**: Interactive date/time-slot picker + service type selector specific to ${lead.category} that confirms a live booking with confirmation code!
+  3) **Quotes & Online Billing**: Crisp itemized quote & invoice card in ${country.currencySymbol} with a working "Approve Quote & Pay Deposit" interactive button showing an instant paid/approved receipt state and updating id="lf-estimate-summary"!
+  4) **Messages & Photo Proof**: Clean client-to-team update thread where the user can post a sample message and see it appear immediately.
+- Clean #contact section ("Launch this branded portal on portal.${lead.businessName.toLowerCase().replace(/[^a-z0-9]/g, "")}.com in 10 days") with working inquiry form.`;
+
+    const softwarePrompt = `You are a Principal Product Designer & Full-Stack Prototype Engineer crafting a bespoke interactive software demo for a real business:
+- Business Name: ${lead.businessName}
+- Industry: ${lead.category}
+- Location: ${lead.city} (${country.name})
+- Local Currency: ${country.currencySymbol} (${country.currencyCode}) — ALL prices/estimates/invoices MUST use ${country.currencySymbol}!
+- Regional Spelling & Tone: ${country.spellingNote} ${country.toneGuidance}
+- Address: ${lead.address ?? lead.city} | Phone: ${lead.phone ?? "Available via form"} (${telHref})
+- Real Operational Context: ${painPointsBlock}
+- Verified Reviews/Reputation: ${ratingLine}
+- Existing Website: ${lead.existingWebsite ?? "None"} (${lead.scrapedPageTitle ?? "N/A"})
+
+${trackSpecificSpec}
+
+ABSOLUTE QUALITY RULES:
+1. NEVER print technical meta words like "WebGL", "Three.js", "Active Renderer", "Motion Bento", or "Demo Template". Make it feel 100% like a bespoke live software prototype engineered exclusively for ${lead.businessName}.
+2. NEVER use external <img> URLs — use crisp inline SVG icons and inline SVG charts (data-lf-draw-svg).
+3. Style surfaces/text using our CSS variables (bg-[var(--lf-bg)], bg-[var(--lf-bg-elevated)], text-[var(--lf-text)], text-[var(--lf-muted)], border-[var(--lf-border)]) so BOTH Light & Dark mode look immaculate!
+4. Include Tailwind CSS CDN (<script src="https://cdn.tailwindcss.com"></script>), a clean Light/Dark toggle button (data-lf-theme-toggle) in the top header, and do NOT add any fixed bottom floating banner (our Claim Bar attaches externally).
+
+OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
+
+<<<AUDIT_JSON>>>
+{
+  "opportunityScore": 91,
+  "statusLabel": "${offerProfile.label} Opportunity",
+  "headlineRecommendation": "one crisp sentence about the operational/revenue upgrade for ${lead.businessName}",
+  "summary": "two concise sentences about how this ${offerProfile.label} removes bottlenecks for ${lead.businessName}",
+  "issues": ["operational gap 1", "gap 2", "gap 3", "gap 4"],
+  "improvements": ["upgrade 1", "upgrade 2", "upgrade 3", "upgrade 4"],
+  "estimatedConversionLift": "${offerTrack === "erp_system" ? "10–18 hrs/wk saved" : offerTrack === "ai_automation" ? "+40% to +75% booked leads" : "50% fewer status calls"}"
+}
+<<<HTML_START>>>
+<!DOCTYPE html>
+<html lang="en">
+...complete standalone interactive HTML5 prototype...
+</html>
+<<<HTML_END>>>`;
+
+    const res = await runLiveTextGeneration({
+      systemInstruction:
+        "You are an elite SaaS UI/UX engineer building ultra-polished, fully interactive single-file HTML5 software & automation prototypes tailored to a real business. Every tab, filter, calculator, and simulator must genuinely work with clean vanilla JavaScript. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly with zero markdown fences.",
+      prompt: softwarePrompt,
+      settings,
+      jsonMode: false,
+      maxTokens: 7800,
+    });
+
+    const raw = res.text;
+    let parsedAudit: Partial<AiWebsiteAudit> = {};
+    let rawHtml = raw;
+    const auditMatch = raw.match(/<<<AUDIT_JSON>>>([\s\S]*?)<<<HTML_START>>>/i);
+    if (auditMatch) {
+      try {
+        parsedAudit = parseJsonObjectLoose<Partial<AiWebsiteAudit>>(auditMatch[1]);
+      } catch {
+        parsedAudit = {};
+      }
+    }
+    const htmlMatch = raw.match(/<<<HTML_START>>>([\s\S]*?)(?:<<<HTML_END>>>|$)/i);
+    if (htmlMatch) rawHtml = htmlMatch[1];
+
+    const cleanedHtml = ensureClosedHtmlDocument(extractHtmlDocument(rawHtml));
+    if (
+      !cleanedHtml.toLowerCase().includes("<!doctype html") &&
+      !cleanedHtml.toLowerCase().includes("<html")
+    ) {
+      throw new Error(`AI model (${res.modelUsed}) did not return valid HTML5. Please click AI Build again.`);
+    }
+
+    const finalHtml = enhanceDemoHtmlWith3DEngine({
+      html: cleanedHtml,
+      profile: softwareProfile,
+      businessName: lead.businessName,
+      enable3D: false, // Clean SaaS/Dashboard clarity — motion_bento sliding tabs, tilt & charts stay 100% active!
+    });
+
+    const audit: AiWebsiteAudit = {
+      opportunityScore: Math.min(100, Math.max(1, Number(parsedAudit.opportunityScore) || 90)),
+      statusLabel: parsedAudit.statusLabel || `${offerProfile.label} · High ROI`,
+      headlineRecommendation:
+        parsedAudit.headlineRecommendation ||
+        `Launch a bespoke ${offerProfile.label} for ${lead.businessName} in ${lead.city}`,
+      summary:
+        parsedAudit.summary ||
+        `Interactive ${offerProfile.label} prototype built specifically for ${lead.businessName} (${country.name}, ${country.currencyCode}).`,
+      issues:
+        Array.isArray(parsedAudit.issues) && parsedAudit.issues.length > 0
+          ? parsedAudit.issues.map(String)
+          : [painPointsBlock],
+      improvements:
+        Array.isArray(parsedAudit.improvements) && parsedAudit.improvements.length > 0
+          ? parsedAudit.improvements.map(String)
+          : [`Custom ${offerProfile.label} prototype with live interactive workflows in ${country.currencyCode}`],
+      estimatedConversionLift:
+        parsedAudit.estimatedConversionLift ||
+        (offerTrack === "erp_system" ? "10–18 hrs/wk saved" : "+45% to +80% captured leads"),
+      animationEngine: `${offerProfile.shortBadge} Interactive App (${country.shortLabel})`,
+      creativeDirectionReason: softwareProfile.creativeReason,
+      modelUsed: `${res.modelUsed} · ${offerProfile.shortBadge} (${country.shortLabel})`,
+      auditedAt: new Date().toISOString(),
+    };
+
+    return { audit, html: finalHtml, modelUsed: res.modelUsed };
+  }
+
+  // Standard Website Offer Track -> Live AI Creative Director + 5-Engine Adaptive Motion System
   const aiCreative = await planCreativeDirection(lead, settings);
   const profile = resolveNicheDesignProfile(
     {
@@ -469,23 +656,8 @@ export async function analyzeAndBuildWebsite(
   emitActivityLog({
     stage: 3,
     level: "info",
-    message: `AI Creative Director picked "${profile.animationEngineName}" (${profile.paletteName}, ${profile.defaultTheme}-first) for ${lead.businessName}: ${profile.creativeReason}`,
+    message: `AI Creative Director picked "${profile.animationEngineName}" (${profile.paletteName}, ${profile.defaultTheme}-first, ${country.shortLabel}) for ${lead.businessName}: ${profile.creativeReason}`,
   });
-
-  const ratingLine =
-    lead.rating > 0
-      ? `${lead.rating} stars (${lead.reviewCount} verified Google reviews)`
-      : "Local directory listing (no verified star rating scraped — NEVER invent fake stars or review counts)";
-
-  const painPointsBlock =
-    lead.websitePainPoints && lead.websitePainPoints.hooks.length > 0
-      ? `Measured Live Website Gaps (Load ${lead.websitePainPoints.loadTimeMs ?? "N/A"}ms, HTTPS: ${lead.websitePainPoints.hasHttps ? "Yes" : "No"}, Click-to-Call: ${lead.websitePainPoints.hasPhoneLink ? "Yes" : "No"}, Quote Form: ${lead.websitePainPoints.hasQuoteForm ? "Yes" : "No"}): ${lead.websitePainPoints.hooks.join(" | ")}`
-      : isRedesign
-        ? "Existing website appears outdated and lacks interactive mobile conversion polish."
-        : "Business currently has NO website — losing high-intent local searchers every day.";
-
-  const telDigits = phoneToWhatsappDigits(lead.phone);
-  const telHref = telDigits ? `tel:+${telDigits.length === 10 ? `1${telDigits}` : telDigits}` : "#contact";
 
   const engineExtraContext =
     profile.animationEngine === "morph_stage"
@@ -513,7 +685,8 @@ export async function analyzeAndBuildWebsite(
 Do TWO tasks in ONE single response for this specific real local business:
 - Business Name: ${lead.businessName}
 - Industry / Niche: ${lead.category}
-- City: ${lead.city}
+- City & Country: ${lead.city} (${country.name})
+- Local Currency & Spelling: ${country.currencySymbol} (${country.currencyCode}). ${country.spellingNote}
 - Street Address: ${lead.address ?? lead.city}
 - Phone: ${lead.phone ?? "Available via instant inquiry form"} (tel link: ${telHref})
 - Email: ${lead.extractedEmail ?? "Available via instant inquiry form"}
@@ -525,7 +698,7 @@ Do TWO tasks in ONE single response for this specific real local business:
 
 CREATIVE DIRECTOR BRIEF FOR ${lead.businessName.toUpperCase()} (STRICTLY EXECUTE THIS EXACT EXPERIENCE):
 - Default Visual Mode: ${profile.defaultTheme.toUpperCase()} MODE FIRST (automatically powered by CSS variables --lf-bg, --lf-bg-elevated, --lf-surface, --lf-border, --lf-text, --lf-muted, --lf-accent, --lf-accent-2 + live Light/Dark navbar toggle!).
-- Brand Tone: ${profile.brandTonePrompt}
+- Brand Tone: ${profile.brandTonePrompt} ${country.toneGuidance}
 - Headline Direction: ${profile.bespokeHeadline ? `Use or refine this bespoke brand headline: "${profile.bespokeHeadline}" (${profile.bespokeSubheadline ?? profile.headlineAngle})` : profile.headlineAngle}
 - Assigned Layout Structure (${profile.layout.name}): ${profile.layout.sectionRhythmInstructions}
 - Story Chapters: ${profile.storyChapters.join(" · ")}
@@ -538,7 +711,8 @@ ABSOLUTE QUALITY & ANTI-SLOP RULES (VIOLATING THESE RUINS THE SITE):
 2. NEVER create a fake placeholder "3D renderer preview box"! Every hero block must contain genuine, high-value client content.
 3. NEVER use external <img> URLs (no Unsplash/Pexels links that can break). Use crisp inline Lucide-style SVG icons, custom inline SVG brand graphics/charts, and refined typography/glass hierarchy.
 4. ALWAYS style surfaces and text using our CSS variables (bg-[var(--lf-bg)], bg-[var(--lf-bg-elevated)], text-[var(--lf-text)], text-[var(--lf-muted)], border-[var(--lf-border)]) so BOTH Light Mode and Dark Mode look razor-sharp!
-5. Common runtime hooks you can freely use across sections: class="lf-font-display", class="lf-gradient-text", class="lf-glass-card" + data-tilt + data-reveal, class="lf-btn-primary" + data-lf-magnetic, data-counter="VALUE", data-parallax="0.08", data-lf-tab-group / data-lf-tab / data-lf-panel, data-lf-theme-toggle (in navbar), id="lf-estimate-summary" & data-lf-apply-estimate (for quote pre-fill!).
+5. ALL prices/estimates shown on the site MUST use ${country.currencySymbol} (${country.currencyCode}).
+6. Common runtime hooks you can freely use across sections: class="lf-font-display", class="lf-gradient-text", class="lf-glass-card" + data-tilt + data-reveal, class="lf-btn-primary" + data-lf-magnetic, data-counter="VALUE", data-parallax="0.08", data-lf-tab-group / data-lf-tab / data-lf-panel, data-lf-theme-toggle (in navbar), id="lf-estimate-summary" & data-lf-apply-estimate (for quote pre-fill!).
 
 OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
 
@@ -564,13 +738,13 @@ PAGE SECTIONS TO CRAFT CLEANLY:
 2. **Signature Animated Hero (<section id="lf-3d-hero" ...>)**: Execute the Chosen Animation Engine Blueprint above accurately! Include clear Call + Quote CTAs and authentic local proof (ONLY real rating/review counts if > 0; never invent fake reviews).
 3. **Interactive Feature / Story / Comparison Section**: Execute the signature interactive showcase for this chosen animation engine (Sticky Scroll Chapters for scroll_story, Draggable Before/After Slider for spotlight_architect, Sliding-Pill Motion Bento Tabs for motion_bento, or Craft Process Tabs for morph_stage / ambient_silk).
 4. **Tailored Services Showcase**: 4 genuinely distinct services specific to ${lead.businessName} (${lead.category} in ${lead.city}) with crisp inline SVG icons and direct #contact anchor links.
-5. **Working Interactive Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} (If morph_stage already has the live hero customizer, keep a compact quick-quote jump card or full volume breakdown syncing cleanly with #contact textarea via data-lf-apply-estimate!)
+5. **Working Interactive Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} (Use ${country.currencySymbol} pricing! If morph_stage already has the live hero customizer, keep a compact quick-quote jump card syncing cleanly with #contact textarea via data-lf-apply-estimate!)
 6. **Verified Local Reviews / Local Trust Standards**: Showcase real scraped reviews if provided; otherwise a sharp 3-pillar local quality & turnaround guarantee specific to ${lead.city} (zero fabricated ratings!).
 7. **High-Converting Split Contact / Booking Section (#contact) + Clean Footer**: Address (${lead.address ?? lead.city}), direct phone (${lead.phone ?? "Request callback"}), interactive quote form with vanilla JS submit confirmation showing a clean booking reference ID, and minimal footer crediting ${settings.agencyName}. Do NOT add any bottom fixed floating banner (handled externally).`;
 
   const res = await runLiveTextGeneration({
     systemInstruction:
-      "You are an elite boutique brand web designer. Execute the Creative Director's chosen animation engine and exact data-lf-* hooks cleanly so every client website feels genuinely custom-built for their niche and presence — zero generic templates, zero developer/WebGL labels. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly without markdown code fences.",
+      "You are an elite boutique brand web designer. Execute the Creative Director's chosen animation engine and exact data-lf-* hooks cleanly so every client website feels genuinely custom-built for their niche, country, and presence — zero generic templates, zero developer/WebGL labels. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly without markdown code fences.",
     prompt: combinedPrompt,
     settings,
     jsonMode: false,
@@ -638,7 +812,7 @@ PAGE SECTIONS TO CRAFT CLEANLY:
             `Live ${profile.interactiveWidgetTitle} + Light/Dark mode`,
           ],
     estimatedConversionLift: parsedAudit.estimatedConversionLift || "+55% to +95% inquiries",
-    animationEngine: profile.animationEngineName,
+    animationEngine: `${profile.animationEngineName} (${country.shortLabel})`,
     creativeDirectionReason: profile.creativeReason,
     modelUsed: `${res.modelUsed} · ${profile.fingerprintLabel}`,
     auditedAt: new Date().toISOString(),
@@ -656,6 +830,10 @@ export async function generateColdOutreachEmail(params: {
   const { lead, demoUrl, audit, settings } = params;
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
   const isPermissionFirst = settings.outreachStyle !== "direct_demo";
+  const offerTrack = normalizeOfferTrack(lead.offerType);
+  const offer = OFFER_PROFILES[offerTrack];
+  const country = resolveLeadCountry(lead.targetCountry, lead.city);
+
   const recipient = resolveOutreachRecipient({
     storedContactName: lead.contactName,
     businessName: lead.businessName,
@@ -666,28 +844,41 @@ export async function generateColdOutreachEmail(params: {
     scrapedMetaDescription: lead.scrapedMetaDescription,
   });
 
-  const painPointsBlock =
-    lead.websitePainPoints?.primaryHook
-      ? `VERIFIED LIVE WEBSITE PAIN POINTS (use ONE concrete observation as your personalized opening line right after the greeting — do NOT be generic):
-Primary Observation: ${lead.websitePainPoints.primaryHook}
-${lead.websitePainPoints.hooks.length > 1 ? `Additional Measured Findings:\n- ${lead.websitePainPoints.hooks.slice(1, 3).join("\n- ")}` : ""}`
-      : `Observation Hint: ${isRedesign ? `Their current website (${lead.existingWebsite}) can convert more mobile & local Google visitors.` : "They show up locally without a dedicated high-converting quote website."}`;
+  const primaryOfferHook = pickOfferTailoredPainHook({
+    audit: lead.websitePainPoints,
+    offerType: offerTrack,
+    businessName: lead.businessName,
+    city: lead.city,
+    category: lead.category,
+  });
+
+  const painPointsBlock = `VERIFIED OBSERVATION FOR THIS OFFER (${offer.label} — use ONE concrete observation as your personalized opening line right after the greeting):
+Primary Observation: ${primaryOfferHook}${
+    lead.websitePainPoints?.hooks && lead.websitePainPoints.hooks.length > 1
+      ? `\nAdditional Findings:\n- ${lead.websitePainPoints.hooks.slice(1, 3).join("\n- ")}`
+      : ""
+  }`;
+
+  const subjectExamples = offer.emailSubjectExamples
+    .map((ex) => `"${ex.replace("{business}", lead.businessName)}"`)
+    .join(" or ");
 
   const styleInstructions = isPermissionFirst
     ? `STRATEGY: PERMISSION-FIRST (HIGHEST PRIMARY INBOX & REPLY RATE):
 - Write an ultra-short, warm, human email of ONLY 38-58 words total (excluding signature).
 - DO NOT include ANY URLs, links, http://, https://, or domain links in the body (zero links keeps the email in Primary Inbox instead of Promotions/Spam).
-- Open immediately after the greeting with the SPECIFIC measured observation from the pain points below (shows you genuinely checked ${lead.businessName}), then mention you already mocked up a custom live homepage preview fixing it.
-- End with a soft, zero-pressure question like: "Mind if I send the preview link over to take a quick look?"`
-    : `STRATEGY: DIRECT LIVE DEMO PREVIEW:
+- Open immediately after the greeting with the SPECIFIC observation above (showing you genuinely reviewed ${lead.businessName}), then mention you already mocked up a ${offer.demoAssetNoun} tailored for them.
+- End with a soft, zero-pressure question like: "${country.code === "gb" ? "Would it be alright if I sent the preview link across for a quick look?" : "Mind if I send the preview link over to take a quick look?"}"`
+    : `STRATEGY: DIRECT LIVE PROTOTYPE PREVIEW:
 - Write a super crisp, human email of 65-95 words total (excluding signature).
-- Open immediately after the greeting with the SPECIFIC measured observation from the pain points below, then share the custom live demo link directly: ${demoUrl}
+- Open immediately after the greeting with the SPECIFIC observation above, then share the ${offer.demoAssetNoun} directly: ${demoUrl}
 - End with a soft question asking if they'd like a quick 10-minute walkthrough (or ${settings.calendarBookingLink || "to reply if they'd like tweaks"}).`;
 
   const llm = await runLiveTextGeneration({
     systemInstruction:
-      'You are an elite B2B outbound copywriter who maximizes cold email reply rates. Rules: (1) Subject line MUST be boring, natural, lowercase-friendly, 3-6 words (e.g. "quick question about Acme Dental" or "Acme Dental homepage idea") — NEVER use ALL CAPS, emojis, exclamation marks, or spam words like FREE, OFFER, GUARANTEED, 100%, CLICK HERE. (2) NEVER use square brackets, curly braces, or placeholders like [Name], [Last Name], [First Name], or [Clinic]. (3) Start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
-    prompt: `Write a high-reply cold outreach email to ${lead.businessName} (${lead.category} in ${lead.city}).
+      `You are an elite B2B outbound copywriter pitching ${offer.label} (${offer.tagline}) in ${country.name}. Rules: (1) Subject line MUST be boring, natural, lowercase-friendly, 3-7 words (e.g. ${subjectExamples}) — NEVER use ALL CAPS, emojis, exclamation marks, or spam words like FREE, OFFER, GUARANTEED, 100%, CLICK HERE. (2) NEVER use square brackets, curly braces, or placeholders like [Name], [Last Name], or [Company]. (3) Start with the exact greeting line provided. (4) ${country.toneGuidance} ${country.spellingNote} Return ONLY valid JSON: { "subject": string, "body": string }.`,
+    prompt: `Write a high-reply cold outreach email to ${lead.businessName} (${lead.category} in ${lead.city}, ${country.name}).
+OFFER TRACK: ${offer.label} — ${offer.tagline}
 EXACT Opening Greeting Line (MUST start the email body with this exact line — DO NOT change it):
 ${recipient.greetingLine}
 
@@ -696,9 +887,9 @@ ${painPointsBlock}
 ${styleInstructions}
 
 Recipient Context: ${recipient.usedRealName ? `Verified contact person name: ${recipient.contactName}` : `No individual contact name found — address them naturally as the ${lead.businessName} team.`}
-Website Situation: ${isRedesign ? `Has an existing website (${lead.existingWebsite}) that can be modernized` : "Currently has no website"}.
+Website Situation: ${isRedesign ? `Has an existing website (${lead.existingWebsite})` : "Currently has no website"}.
 Rating Info: ${lead.rating > 0 ? `${lead.rating} stars across ${lead.reviewCount} reviews` : "Local business listing"}.
-Audit Highlight: ${audit?.headlineRecommendation ?? "Custom responsive website preview ready"}.
+Prototype Highlight: ${audit?.headlineRecommendation ?? `Custom ${offer.demoAssetNoun} ready`}.
 Sender Signature (keep minimal, signature card is appended automatically):
 ${settings.agencyName}
 
@@ -745,6 +936,10 @@ export async function generateSequenceFollowUpEmail(params: {
   settings: EffectiveSettings;
 }): Promise<{ subject: string; body: string }> {
   const { lead, demoUrl, step, originalSubject, openCount = 0, settings } = params;
+  const offerTrack = normalizeOfferTrack(lead.offerType);
+  const offer = OFFER_PROFILES[offerTrack];
+  const country = resolveLeadCountry(lead.targetCountry, lead.city);
+
   const recipient = resolveOutreachRecipient({
     storedContactName: lead.contactName,
     businessName: lead.businessName,
@@ -757,38 +952,40 @@ export async function generateSequenceFollowUpEmail(params: {
 
   const baseSubj = (originalSubject || `quick question about ${lead.businessName}`).trim();
   const threadedSubject = /^re:/i.test(baseSubj) ? baseSubj : `Re: ${baseSubj}`;
-  const painHook =
-    lead.websitePainPoints?.primaryHook ||
-    (lead.reviewCount > 15
-      ? `showcasing your ${lead.reviewCount} Google reviews alongside a fast 1-tap quote form`
-      : `giving local ${lead.city} searchers an instant mobile-first quote experience`);
+  const painHook = pickOfferTailoredPainHook({
+    audit: lead.websitePainPoints,
+    offerType: offerTrack,
+    businessName: lead.businessName,
+    city: lead.city,
+    category: lead.category,
+  });
 
   let stepDirective = "";
   if (step === 2) {
-    stepDirective = `SEQUENCE TOUCH #2 (Day 3 — LIVE DEMO REVEAL IN SAME THREAD):
+    stepDirective = `SEQUENCE TOUCH #2 (Day 3 — LIVE ${offer.shortBadge.toUpperCase()} PROTOTYPE REVEAL IN SAME THREAD):
 - Write 40-65 words max.
-- Briefly bump your earlier note ("Bumping this up so it doesn't get buried — went ahead and published the live preview so you don't even have to reply to see it:")
-- Include the EXACT live demo URL: ${demoUrl}
+- Briefly bump your earlier note ("Bumping this up so it doesn't get buried — went ahead and published the ${offer.demoAssetNoun} so you can test it directly:")
+- Include the EXACT live preview URL: ${demoUrl}
 - Tie in 1 concrete win: ${painHook}
-- End softly: "Worth a quick 20-second look? Happy to tweak colors/copy if you want."${openCount > 0 ? "\n- Note: Keep the tone warm and conversational — never mention tracking or opens." : ""}`;
+- End softly: "Worth a quick 30-second look? Happy to tailor it around your exact workflow if useful."${openCount > 0 ? "\n- Note: Keep the tone warm and conversational — never mention tracking or opens." : ""}`;
   } else if (step === 3) {
-    stepDirective = `SEQUENCE TOUCH #3 (Day 6 — SPECIFIC CONVERSION/SPEED ANGLE):
+    stepDirective = `SEQUENCE TOUCH #3 (Day 6 — SPECIFIC ROI / TIME-SAVED ANGLE FOR ${offer.label.toUpperCase()}):
 - Write 35-55 words max.
-- Focus on ONE practical angle for ${lead.businessName} in ${lead.city}: ${painHook}.
-- Mention the preview is still live at ${demoUrl} and takes zero engineering work from their side.
-- End with a simple yes/no question: "Want me to record a 90-second Loom walkthrough or send over how it works?"`;
+- Focus on ONE practical outcome for ${lead.businessName} in ${lead.city}: ${painHook}.
+- Mention the ${offer.demoAssetNoun} is still live at ${demoUrl} and requires zero technical lift from their team.
+- End with a simple yes/no question: "Want me to send a quick 90-second walkthrough video showing how it plugs into your setup?"`;
   } else {
     stepDirective = `SEQUENCE TOUCH #4 (Day 10 — POLITE 2-LINE BREAKUP EMAIL):
 - Write ONLY 25-42 words total — super respectful, zero guilt, zero pressure.
-- DO NOT include URLs in the breakup email (or at most reference "the mockup I built for ${lead.businessName}").
-- Ask politely if they've already got website updates covered right now so you know whether to archive their preview link or keep it live for later.
-- Breakup emails often get the highest reply rate — keep it effortless to answer in 2 words.`;
+- DO NOT include URLs in the breakup email (at most reference "the ${offer.demoAssetNoun} I put together for ${lead.businessName}").
+- Ask politely if they already have ${offer.label.toLowerCase()} covered right now so you know whether to archive the preview or keep it open for later.`;
   }
 
   const llm = await runLiveTextGeneration({
     systemInstruction:
-      'You write high-reply B2B follow-up emails in an existing email thread. Always keep the subject prefixed with "Re:". NEVER use exclamation marks in the subject, emojis, spam words (FREE, OFFER, GUARANTEE), or bracket placeholders like [Name] or [Last Name]. Always start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.',
-    prompt: `Write follow-up step ${step}/4 for ${lead.businessName} (${lead.category} in ${lead.city}).
+      `You write high-reply B2B follow-up emails in an existing email thread for ${offer.label} in ${country.name}. ${country.toneGuidance} ${country.spellingNote} Always keep the subject prefixed with "Re:". NEVER use exclamation marks in the subject, emojis, spam words (FREE, OFFER, GUARANTEE), or bracket placeholders like [Name]. Always start with the exact greeting line provided. Return ONLY valid JSON: { "subject": string, "body": string }.`,
+    prompt: `Write follow-up step ${step}/4 for ${lead.businessName} (${lead.category} in ${lead.city}, ${country.name}).
+OFFER TRACK: ${offer.label}
 EXACT Opening Greeting Line (MUST start the body with this exact line):
 ${recipient.greetingLine}
 
@@ -948,89 +1145,101 @@ export async function generateLeadProposal(params: {
   settings: EffectiveSettings;
 }): Promise<LeadProposal> {
   const { lead, demoUrl, audit, settings } = params;
+  const offerTrack = normalizeOfferTrack(lead.offerType);
+  const offer = OFFER_PROFILES[offerTrack];
+  const country = resolveLeadCountry(lead.targetCountry, lead.city);
+
+  const primaryOfferHook = pickOfferTailoredPainHook({
+    audit: lead.websitePainPoints,
+    offerType: offerTrack,
+    businessName: lead.businessName,
+    city: lead.city,
+    category: lead.category,
+  });
+
   const fallbackPainPoints =
     lead.websitePainPoints?.hooks && lead.websitePainPoints.hooks.length > 0
-      ? lead.websitePainPoints.hooks
+      ? [primaryOfferHook, ...lead.websitePainPoints.hooks.filter((h) => h !== primaryOfferHook)].slice(0, 4)
       : audit?.issues && audit.issues.length > 0
         ? audit.issues
+        : [primaryOfferHook];
+
+  const defaultPackages: LeadProposal["packages"] = offer.usdProposalTiers.map((tier, idx) => ({
+    id: tier.id,
+    name: tier.name,
+    price: formatLocalCurrencyPrice(tier.usd, country),
+    badge: idx === 1 ? "Most Popular" : undefined,
+    tagline: tier.tagline,
+    deliverables: tier.deliverables,
+    turnaround: tier.turnaround,
+    recommended: idx === 1,
+  }));
+
+  const defaultTimeline =
+    offerTrack === "erp_system"
+      ? [
+          {
+            day: "Week 1",
+            title: "Workflow Discovery & Data Import",
+            detail: `Map ${lead.businessName}'s exact SKUs, pricing tiers, billing rules, and team roles.`,
+          },
+          {
+            day: "Week 2–3",
+            title: "Core Inventory, Quote & Billing Build",
+            detail: "Live staging portal with your real catalog, invoice templates, and accounting sync.",
+          },
+          {
+            day: "Go-Live",
+            title: "Team Onboarding & Handover",
+            detail: "Staff training, live switch-over, and dedicated post-launch engineering support.",
+          },
+        ]
+      : offerTrack === "ai_automation"
+        ? [
+            {
+              day: "Day 1–2",
+              title: "AI Training & Script Alignment",
+              detail: `Train your 24/7 AI assistant on ${lead.businessName}'s services, FAQ, and pricing boundaries.`,
+            },
+            {
+              day: "Day 3–5",
+              title: "Calendar, SMS & CRM Integration",
+              detail: "Wire missed-call text-backs, instant lead routing, and automated follow-up triggers.",
+            },
+            {
+              day: "Day 7+",
+              title: "Live Launch & Conversion Tuning",
+              detail: "Monitor real conversations and optimize booking conversion rates automatically.",
+            },
+          ]
         : [
-            `Turn mobile local searchers in ${lead.city} into instant quote & call leads`,
-            `Highlight your ${lead.reviewCount > 0 ? `${lead.reviewCount} Google reviews` : "local reputation"} above the fold`,
-            "Sub-1s loading speed + click-to-call & lead capture form",
+            {
+              day: "Day 1",
+              title: "Quick 10-Min Kickoff & Brand Check",
+              detail: "Confirm your logo, service list, phone number, and any copy or workflow tweaks.",
+            },
+            {
+              day: "Day 2–3",
+              title: "Domain, Integrations & Live Setup",
+              detail: `Connect your custom domain, SSL security, and wire instant notifications for ${lead.businessName}.`,
+            },
+            {
+              day: "Launch",
+              title: "Go Live & Handover",
+              detail: "Full mobile, speed & workflow verification before flipping the switch live.",
+            },
           ];
 
-  const defaultPackages: LeadProposal["packages"] = [
-    {
-      id: "starter",
-      name: "Launch Website",
-      price: "$499",
-      tagline: `Launch your custom ${lead.businessName} site on your domain in 48 hours`,
-      deliverables: [
-        "Complete responsive landing page tailored for " + lead.category,
-        "Connected to your custom domain + free SSL",
-        "1-tap Click-to-Call & Quote Request Email Alerts",
-        "Mobile speed optimization & basic Google SEO tags",
-      ],
-      turnaround: "48 Hours",
-      recommended: false,
-    },
-    {
-      id: "growth",
-      name: "Growth + Local SEO",
-      price: "$999",
-      badge: "Most Popular",
-      tagline: `Built to rank higher in ${lead.city} and convert more callers`,
-      deliverables: [
-        "Everything in Launch Website + multi-section service showcase",
-        "Live Google Reviews integration & trust conversion blocks",
-        "Local SEO schema markup + Google Business Profile sync",
-        "Booking calendar + SMS/Email lead instant routing",
-        "30 days priority copy & photo updates",
-      ],
-      turnaround: "3–4 Days",
-      recommended: true,
-    },
-    {
-      id: "partner",
-      name: "Full Digital Partner",
-      price: "$1,499",
-      tagline: "Complete website, ongoing updates, hosting & conversion tracking",
-      deliverables: [
-        "Full custom multi-page web experience for " + lead.businessName,
-        "Dedicated high-speed hosting, backups & uptime monitoring",
-        "Monthly conversion & speed tune-ups + unlimited small edits",
-        "Priority WhatsApp/Email support directly with our senior team",
-      ],
-      turnaround: "5 Days",
-      recommended: false,
-    },
-  ];
-
-  const defaultTimeline = [
-    {
-      day: "Day 1",
-      title: "Quick 10-Min Kickoff & Brand Check",
-      detail: "Confirm your logo, service list, phone number, and any copy tweaks you want.",
-    },
-    {
-      day: "Day 2",
-      title: "Domain, Quote Form & Review Integration",
-      detail: `Connect your custom domain, SSL security, and wire instant lead notifications for ${lead.businessName}.`,
-    },
-    {
-      day: "48h Launch",
-      title: "Go Live & Handover",
-      detail: "Full mobile speed & lead-form testing before flipping the switch live.",
-    },
-  ];
+  const tierPriceSpec = defaultPackages.map((p) => `${p.name}: ${p.price} (${p.turnaround})`).join(" | ");
 
   try {
     const llm = await runLiveTextGeneration({
-      systemInstruction:
-        "You are a senior web agency strategist writing concise, transparent, high-converting proposal copy for a local US business owner. Never invent fake statistics; keep pricing clear and realistic ($499 / $999 / $1,499). Return ONLY strictly valid JSON.",
-      prompt: `Generate a tailored client proposal JSON for ${lead.businessName} (${lead.category} in ${lead.city}).
+      systemInstruction: `You are a senior digital agency & software strategist writing concise, transparent, high-converting proposal copy for a ${country.name} business owner pitching ${offer.label}. ${country.toneGuidance} ${country.spellingNote} Keep pricing strictly in ${country.currencyCode} (${country.currencySymbol}) matching these exact tiers: ${tierPriceSpec}. Never invent fake statistics. Return ONLY strictly valid JSON.`,
+      prompt: `Generate a tailored client proposal JSON for ${lead.businessName} (${lead.category} in ${lead.city}, ${country.name}).
 Agency: ${settings.agencyName}
-Live Preview Already Built: ${demoUrl || "Custom homepage preview ready"}
+Offer Track: ${offer.label} — ${offer.tagline}
+Live Interactive Preview Already Built: ${demoUrl || `Custom ${offer.demoAssetNoun} ready`}
+Currency: ${country.currencySymbol} (${country.currencyCode})
 Measured Findings / Audit:
 - ${fallbackPainPoints.join("\n- ")}
 
@@ -1040,9 +1249,9 @@ Return JSON with exact keys:
   "summary": string (2 concise sentences tailored to ${lead.businessName}),
   "painPointsSolved": string[] (3-4 crisp items),
   "packages": [
-    { "id": "starter", "name": "Launch Website", "price": "$499", "tagline": string, "deliverables": string[4], "turnaround": "48 Hours", "recommended": false },
-    { "id": "growth", "name": "Growth + Local SEO", "price": "$999", "badge": "Most Popular", "tagline": string, "deliverables": string[4..5], "turnaround": "3-4 Days", "recommended": true },
-    { "id": "partner", "name": "Full Digital Partner", "price": "$1,499", "tagline": string, "deliverables": string[4], "turnaround": "5 Days", "recommended": false }
+    { "id": "${defaultPackages[0].id}", "name": "${defaultPackages[0].name}", "price": "${defaultPackages[0].price}", "tagline": string, "deliverables": string[4], "turnaround": "${defaultPackages[0].turnaround}", "recommended": false },
+    { "id": "${defaultPackages[1].id}", "name": "${defaultPackages[1].name}", "price": "${defaultPackages[1].price}", "badge": "Most Popular", "tagline": string, "deliverables": string[4..5], "turnaround": "${defaultPackages[1].turnaround}", "recommended": true },
+    { "id": "${defaultPackages[2].id}", "name": "${defaultPackages[2].name}", "price": "${defaultPackages[2].price}", "tagline": string, "deliverables": string[4], "turnaround": "${defaultPackages[2].turnaround}", "recommended": false }
   ],
   "guarantee": string (1 crisp zero-risk guarantee sentence)
 }`,
@@ -1055,15 +1264,15 @@ Return JSON with exact keys:
       Array.isArray(parsed.packages) && parsed.packages.length >= 2
         ? parsed.packages.slice(0, 3).map((p, idx) => ({
             id: p.id || defaultPackages[idx]?.id || `pkg_${idx}`,
-            name: p.name || defaultPackages[idx]?.name || "Website Package",
-            price: p.price || defaultPackages[idx]?.price || "$999",
+            name: p.name || defaultPackages[idx]?.name || offer.label,
+            price: p.price || defaultPackages[idx]?.price || formatLocalCurrencyPrice(999, country),
             badge: p.badge || (idx === 1 ? "Most Popular" : undefined),
             tagline: p.tagline || defaultPackages[idx]?.tagline || "",
             deliverables:
               Array.isArray(p.deliverables) && p.deliverables.length > 0
                 ? p.deliverables.map(String)
                 : defaultPackages[idx]?.deliverables ?? [],
-            turnaround: p.turnaround || defaultPackages[idx]?.turnaround || "48 Hours",
+            turnaround: p.turnaround || defaultPackages[idx]?.turnaround || "1 Week",
             recommended: typeof p.recommended === "boolean" ? p.recommended : idx === 1,
           }))
         : defaultPackages;
@@ -1071,10 +1280,10 @@ Return JSON with exact keys:
     return {
       headline:
         parsed.headline ||
-        `Custom Website & Lead Growth Proposal for ${lead.businessName}`,
+        `Custom ${offer.label} Proposal for ${lead.businessName}`,
       summary:
         parsed.summary ||
-        `We already built a live custom preview for ${lead.businessName} to help convert more local ${lead.city} searchers into booked calls and quote requests.`,
+        `We already built a live ${offer.demoAssetNoun} for ${lead.businessName} tailored to your ${lead.city} operations.`,
       painPointsSolved:
         Array.isArray(parsed.painPointsSolved) && parsed.painPointsSolved.length > 0
           ? parsed.painPointsSolved.map(String)
@@ -1083,19 +1292,19 @@ Return JSON with exact keys:
       timelineSteps: defaultTimeline,
       guarantee:
         parsed.guarantee ||
-        "Zero-risk launch: you review and approve every pixel on your live preview before going live on your domain.",
+        "Zero-risk launch: review and approve every screen on your live interactive staging preview before go-live.",
       generatedAt: new Date().toISOString(),
       modelUsed: llm.modelUsed,
     };
   } catch {
     return {
-      headline: `Custom Website & Lead Growth Proposal for ${lead.businessName}`,
-      summary: `We already built a live custom preview for ${lead.businessName} designed to turn local ${lead.city} visitors into direct calls and quote requests.`,
+      headline: `Custom ${offer.label} Proposal for ${lead.businessName}`,
+      summary: `We already built a live ${offer.demoAssetNoun} for ${lead.businessName} designed for ${lead.city} operations.`,
       painPointsSolved: fallbackPainPoints,
       packages: defaultPackages,
       timelineSteps: defaultTimeline,
       guarantee:
-        "Zero-risk launch: review and approve your finished site on our staging link before connecting your domain.",
+        "Zero-risk launch: review and approve every screen on your live interactive staging preview before go-live.",
       generatedAt: new Date().toISOString(),
       modelUsed: "template-fallback",
     };

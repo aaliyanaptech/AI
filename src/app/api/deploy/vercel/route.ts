@@ -52,6 +52,7 @@ export async function POST(req: NextRequest) {
       html: lead.generatedHtml,
       settings,
       appOrigin: resolvePublicOrigin(req),
+      offerType: lead.offerType,
     });
 
     const updated = await prisma.lead.update({

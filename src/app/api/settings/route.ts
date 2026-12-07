@@ -22,6 +22,8 @@ const settingsSchema = z.object({
   ollamaModel: z.string().optional(),
   aiProvider: z.enum(["auto", "groq", "gemini", "openrouter", "ollama", "openai"]).optional(),
   websiteDesignStyle: z.enum(["3d_luxury", "clean_editorial"]).optional(),
+  defaultOfferType: z.enum(["website", "erp_system", "ai_automation", "client_portal"]).optional(),
+  defaultCountry: z.enum(["us", "ca", "gb", "au", "ae"]).optional(),
   outreachStyle: z.enum(["permission_first", "direct_demo"]).optional(),
   enableMailboxRotation: z.boolean().optional(),
   sendDelaySeconds: z.coerce.number().int().min(0).max(180).optional(),

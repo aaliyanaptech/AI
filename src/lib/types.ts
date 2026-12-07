@@ -1,3 +1,7 @@
+import type { OfferTrack, TargetCountryCode } from "./offer-country";
+
+export type { OfferTrack, TargetCountryCode };
+
 export type WebsiteStatus = "NO_WEBSITE" | "NEEDS_REDESIGN";
 
 export type EmailStatus =
@@ -37,6 +41,10 @@ export interface WebsitePainPointAudit {
   mentionsReviews: boolean;
   hasH1: boolean;
   hasMetaDesc: boolean;
+  hasLiveChat?: boolean;
+  hasOnlineBooking?: boolean;
+  hasClientPortal?: boolean;
+  hasPdfCatalog?: boolean;
   hooks: string[];
   primaryHook: string;
 }
@@ -134,6 +142,8 @@ export interface LeadDTO {
   followUpSentAt: string | null;
   meetingBookedAt: string | null;
   meetingNotes: string | null;
+  offerType?: OfferTrack;
+  targetCountry?: TargetCountryCode;
   sourceProvider: string;
   createdAt: string;
   updatedAt: string;
@@ -219,6 +229,8 @@ export interface SettingsPayload {
   ollamaModel: string;
   aiProvider: "auto" | "groq" | "gemini" | "openrouter" | "ollama" | "openai";
   websiteDesignStyle: "3d_luxury" | "clean_editorial";
+  defaultOfferType: OfferTrack;
+  defaultCountry: TargetCountryCode;
   outreachStyle: "permission_first" | "direct_demo";
   enableMailboxRotation: boolean;
   sendDelaySeconds: number;

@@ -1081,13 +1081,14 @@ async function scrapeViaSerper(
   count: number,
   apiKey: string,
   onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>,
-  dedup?: DuplicateCheckHooks
+  dedup?: DuplicateCheckHooks,
+  countryGl = "us"
 ): Promise<ScrapedBusinessCandidate[]> {
   const trimmedKey = apiKey.trim();
   emitActivityLog({
     stage: 1,
     level: "info",
-    message: `Querying Serper.dev Google Maps live for "${category}" in ${city}...`,
+    message: `Querying Serper.dev Google Maps live (${countryGl.toUpperCase()}) for "${category}" in ${city}...`,
   });
 
   interface SerperPlaceItem {
@@ -1116,7 +1117,7 @@ async function scrapeViaSerper(
       },
       body: JSON.stringify({
         q: `${category} in ${city}`,
-        gl: "us",
+        gl: countryGl,
         hl: "en",
         page,
       }),
@@ -1231,6 +1232,7 @@ export async function scrapeLeadsRealtime(params: {
   category: string;
   city: string;
   count: number;
+  countryCode?: string;
   settings: EffectiveSettings;
   onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>;
   dedup?: DuplicateCheckHooks;
@@ -1239,7 +1241,8 @@ export async function scrapeLeadsRealtime(params: {
   provider: "serper" | "google_places" | "serpapi" | "openstreetmap";
   warning?: string;
 }> {
-  const { category, city, count, settings, onCandidate, dedup } = params;
+  const { category, city, count, countryCode = "us", settings, onCandidate, dedup } = params;
+  const serperGl = countryCode === "uk" ? "gb" : countryCode.toLowerCase() || "us";
   let warning: string | undefined;
 
   if (settings.serperApiKey) {
@@ -1250,7 +1253,8 @@ export async function scrapeLeadsRealtime(params: {
         count,
         settings.serperApiKey,
         onCandidate,
-        dedup
+        dedup,
+        serperGl
       );
       return { candidates, provider: "serper" };
     } catch (err) {

@@ -1,4 +1,5 @@
 import type { EmailThread, Lead } from "@prisma/client";
+import { normalizeOfferTrack, resolveLeadCountry } from "./offer-country";
 import {
   safeJsonParse,
   type AiWebsiteAudit,
@@ -61,6 +62,8 @@ export function serializeLead(lead: LeadWithEmails): LeadDTO {
     followUpSentAt: lead.followUpSentAt ? lead.followUpSentAt.toISOString() : null,
     meetingBookedAt: lead.meetingBookedAt ? lead.meetingBookedAt.toISOString() : null,
     meetingNotes: lead.meetingNotes,
+    offerType: normalizeOfferTrack(lead.offerType),
+    targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
     sourceProvider: lead.sourceProvider,
     createdAt: lead.createdAt.toISOString(),
     updatedAt: lead.updatedAt.toISOString(),

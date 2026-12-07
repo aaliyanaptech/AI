@@ -24,6 +24,8 @@ const scrapeSchema = z.object({
   roleFilter: z
     .enum(["all", "founder_owner", "ceo_president", "doctor_practice", "partner_director"])
     .default("all"),
+  offerType: z.enum(["website", "erp_system", "ai_automation", "client_portal"]).optional(),
+  targetCountry: z.enum(["us", "ca", "gb", "au", "ae"]).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -42,6 +44,8 @@ export async function POST(req: NextRequest) {
       getEffectiveSettings(),
       LeadDuplicateAnalyzer.loadFromDatabase(),
     ]);
+    const offerType = parsed.data.offerType ?? settings.defaultOfferType ?? "website";
+    const targetCountry = parsed.data.targetCountry ?? settings.defaultCountry ?? "us";
     const createdLeads: LeadDTO[] = [];
     let noEmailSkipped = 0;
 
@@ -120,6 +124,8 @@ export async function POST(req: NextRequest) {
               })
           ),
           websiteStatus: c.websiteStatus,
+          offerType,
+          targetCountry,
           pipelineStage: 2,
           emailStatus: "NOT_SENT",
           sourceProvider: c.sourceProvider,
@@ -159,6 +165,7 @@ export async function POST(req: NextRequest) {
         category,
         city,
         count,
+        countryCode: targetCountry,
         roleFilter,
         apiKey: settings.serperApiKey,
         onCandidate: handleCandidate,
@@ -170,6 +177,7 @@ export async function POST(req: NextRequest) {
         category,
         city,
         count,
+        countryCode: targetCountry,
         settings,
         onCandidate: handleCandidate,
         dedup: dedupHooks,

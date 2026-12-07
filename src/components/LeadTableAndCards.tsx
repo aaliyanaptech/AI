@@ -29,6 +29,12 @@ import {
   BarChart3,
   Download,
 } from "lucide-react";
+import {
+  buildShortLinkedInDm,
+  normalizeOfferTrack,
+  OFFER_PROFILES,
+  resolveLeadCountry,
+} from "@/lib/offer-country";
 import type { EmailStatus, LeadDTO } from "@/lib/types";
 import { CampaignAnalyticsPanel, exportLeadsToCsv } from "./CampaignAnalyticsPanel";
 
@@ -168,21 +174,23 @@ export function LeadTableAndCards({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [copiedDmLeadId, setCopiedDmLeadId] = useState<string | null>(null);
+  const [copiedDmLen, setCopiedDmLen] = useState<number>(0);
 
   const handleCopyLinkedInDm = async (lead: LeadDTO) => {
-    const firstName = lead.contactName?.replace(/^Dr\.\s+/i, "").split(/\s+/)[0];
-    const greet = lead.contactName
-      ? lead.contactName.startsWith("Dr.")
-        ? `Hi ${lead.contactName}`
-        : `Hi ${firstName}`
-      : `Hi ${lead.businessName} team`;
-    const dm = lead.demoUrl
-      ? `${greet} — I put together a quick live homepage concept for ${lead.businessName} and emailed it over. Thought I'd drop the preview link here too in case it got buried: ${lead.demoUrl}`
-      : `${greet} — I noticed a couple quick mobile/booking wins for ${lead.businessName} and mocked up a fresh homepage idea for you. Mind if I share the preview link here?`;
+    const dm = buildShortLinkedInDm({
+      businessName: lead.businessName,
+      contactName: lead.contactName,
+      demoUrl: lead.demoUrl,
+      offerType: lead.offerType,
+      targetCountry: lead.targetCountry,
+      city: lead.city,
+      maxChars: 200,
+    });
     try {
       await navigator.clipboard.writeText(dm);
       setCopiedDmLeadId(lead.id);
-      setTimeout(() => setCopiedDmLeadId(null), 1800);
+      setCopiedDmLen(dm.length);
+      setTimeout(() => setCopiedDmLeadId(null), 2000);
     } catch {
       // Clipboard fallback ignored
     }
@@ -617,9 +625,30 @@ export function LeadTableAndCards({
                       >
                         {lead.businessName}
                       </button>
-                      <span className="mt-0.5 text-xs text-zinc-500">
-                        {lead.category} · {lead.city}
-                      </span>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-zinc-500">
+                        <span>
+                          {lead.category} · {lead.city}
+                        </span>
+                        {(() => {
+                          const offer = OFFER_PROFILES[normalizeOfferTrack(lead.offerType)];
+                          const country = resolveLeadCountry(lead.targetCountry, lead.city);
+                          return (
+                            <span
+                              className={`rounded border px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase ${
+                                offer.id === "erp_system"
+                                  ? "border-amber-400/35 bg-amber-500/12 text-amber-300"
+                                  : offer.id === "ai_automation"
+                                    ? "border-violet-400/35 bg-violet-500/12 text-violet-300"
+                                    : offer.id === "client_portal"
+                                      ? "border-sky-400/35 bg-sky-500/12 text-sky-300"
+                                      : "border-white/10 bg-white/[0.04] text-zinc-400"
+                              }`}
+                            >
+                              {offer.shortBadge} · {country.shortLabel}
+                            </span>
+                          );
+                        })()}
+                      </div>
                       {(lead.contactName || lead.linkedinUrl) && (
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           {lead.linkedinUrl ? (
@@ -645,12 +674,12 @@ export function LeadTableAndCards({
                                 {copiedDmLeadId === lead.id ? (
                                   <>
                                     <Check className="h-2.5 w-2.5 text-[#34D399]" />
-                                    <span className="text-[#34D399]">Copied</span>
+                                    <span className="text-[#34D399]">Copied ({copiedDmLen}/200)</span>
                                   </>
                                 ) : (
                                   <>
                                     <Copy className="h-2.5 w-2.5" />
-                                    <span>Copy DM</span>
+                                    <span>Copy DM (&le;200)</span>
                                   </>
                                 )}
                               </button>

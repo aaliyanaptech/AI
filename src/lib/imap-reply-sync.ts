@@ -5,6 +5,7 @@ import { getLeadContactMetaMap } from "./contact-name";
 import { getLeadTrackingSummary } from "./email-tracking";
 import { resolveImapHostForSentSync } from "./imap-sent-sync";
 import { serializeLead } from "./lead-serializer";
+import { normalizeOfferTrack, resolveLeadCountry } from "./offer-country";
 import { listEmailAccounts } from "./mail-accounts";
 import { prisma } from "./prisma";
 import { emitActivityLog, emitRealtimeEvent } from "./realtime";
@@ -575,6 +576,8 @@ export async function syncAllImapReplies(
               websiteStatus: (matchedLead.websiteStatus === "NEEDS_REDESIGN"
                 ? "NEEDS_REDESIGN"
                 : "NO_WEBSITE") as WebsiteStatus,
+              offerType: normalizeOfferTrack(matchedLead.offerType),
+              targetCountry: resolveLeadCountry(matchedLead.targetCountry, matchedLead.city).code,
             },
             demoUrl: matchedLead.demoUrl || "",
             conversation: serializedHistory,

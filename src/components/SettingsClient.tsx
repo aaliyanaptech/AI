@@ -36,6 +36,8 @@ const DEFAULT_SETTINGS: SettingsPayload = {
   ollamaModel: "llama3.2",
   aiProvider: "auto",
   websiteDesignStyle: "3d_luxury",
+  defaultOfferType: "website",
+  defaultCountry: "us",
   outreachStyle: "permission_first",
   enableMailboxRotation: false,
   sendDelaySeconds: 25,

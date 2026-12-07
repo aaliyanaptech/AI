@@ -29,6 +29,14 @@ import {
   Webhook,
   FileText,
 } from "lucide-react";
+import {
+  COUNTRY_PROFILES,
+  normalizeOfferTrack,
+  OFFER_PROFILES,
+  resolveLeadCountry,
+  type OfferTrack,
+  type TargetCountryCode,
+} from "@/lib/offer-country";
 import { PIPELINE_STAGES, type LeadDTO } from "@/lib/types";
 import { EmailStatusBadge } from "./LeadTableAndCards";
 
@@ -53,6 +61,10 @@ interface LeadInspectorDrawerProps {
     regenerate?: boolean
   ) => Promise<{ proposalUrl: string; lead: LeadDTO } | null>;
   onUpdateEmail: (leadId: string, email: string) => Promise<void>;
+  onUpdateLeadPitch?: (
+    leadId: string,
+    updates: { offerType?: OfferTrack; targetCountry?: TargetCountryCode }
+  ) => Promise<void>;
 }
 
 export function LeadInspectorDrawer({
@@ -68,6 +80,7 @@ export function LeadInspectorDrawer({
   onSendDraftReply,
   onGenerateProposal,
   onUpdateEmail,
+  onUpdateLeadPitch,
 }: LeadInspectorDrawerProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "website" | "thread">(initialTab);
   const [codeView, setCodeView] = useState<"preview" | "code">("preview");
@@ -342,6 +355,50 @@ export function LeadInspectorDrawer({
                     <p className="rounded-lg bg-[#0B0B0F] p-2 font-mono text-[11px] text-zinc-400">
                       Scraped &lt;title&gt;: {lead.scrapedPageTitle}
                     </p>
+                  )}
+                  {onUpdateLeadPitch && (
+                    <div className="mt-2 grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-2.5">
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                          Offer Track
+                        </label>
+                        <select
+                          value={normalizeOfferTrack(lead.offerType)}
+                          onChange={(e) =>
+                            void onUpdateLeadPitch(lead.id, {
+                              offerType: e.target.value as OfferTrack,
+                            })
+                          }
+                          className="h-8 w-full rounded-lg border border-white/10 bg-[#0B0B0F] px-2 text-[11px] font-semibold text-violet-200 focus:border-violet-400 focus:outline-none"
+                        >
+                          {(Object.keys(OFFER_PROFILES) as OfferTrack[]).map((k) => (
+                            <option key={k} value={k}>
+                              {OFFER_PROFILES[k].label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                          Target Market
+                        </label>
+                        <select
+                          value={resolveLeadCountry(lead.targetCountry, lead.city).code}
+                          onChange={(e) =>
+                            void onUpdateLeadPitch(lead.id, {
+                              targetCountry: e.target.value as TargetCountryCode,
+                            })
+                          }
+                          className="h-8 w-full rounded-lg border border-white/10 bg-[#0B0B0F] px-2 text-[11px] font-semibold text-emerald-200 focus:border-emerald-400 focus:outline-none"
+                        >
+                          {(Object.keys(COUNTRY_PROFILES) as TargetCountryCode[]).map((c) => (
+                            <option key={c} value={c}>
+                              {COUNTRY_PROFILES[c].name} ({COUNTRY_PROFILES[c].currencySymbol.trim()})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
                   )}
                 </div>
 

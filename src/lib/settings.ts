@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { normalizeCountryCode, normalizeOfferTrack } from "./offer-country";
 import { prisma } from "./prisma";
 import type { IntegrationStatusSummary, SettingsPayload } from "./types";
 
@@ -53,6 +54,8 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
 
   const websiteDesignStyle: EffectiveSettings["websiteDesignStyle"] =
     extra?.websiteDesignStyle === "clean_editorial" ? "clean_editorial" : "3d_luxury";
+  const defaultOfferType = normalizeOfferTrack(extra?.defaultOfferType);
+  const defaultCountry = normalizeCountryCode(extra?.defaultCountry);
 
   const hostVercelProjectId = (process.env.VERCEL_PROJECT_ID ?? "").trim();
   const rawVercelProjectId =
@@ -74,6 +77,8 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     ollamaModel: pick(extraExists, extra?.ollamaModel, "OLLAMA_MODEL", "llama3.2"),
     aiProvider,
     websiteDesignStyle,
+    defaultOfferType,
+    defaultCountry,
     outreachStyle,
     enableMailboxRotation: extra?.enableMailboxRotation ?? false,
     sendDelaySeconds: Math.max(0, Math.min(180, extra?.sendDelaySeconds ?? 25)),
@@ -168,6 +173,8 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     ollamaModel: clean(payload.ollamaModel, current.ollamaModel),
     aiProvider: payload.aiProvider ?? current.aiProvider,
     websiteDesignStyle: payload.websiteDesignStyle ?? current.websiteDesignStyle,
+    defaultOfferType: payload.defaultOfferType ?? current.defaultOfferType,
+    defaultCountry: payload.defaultCountry ?? current.defaultCountry,
     outreachStyle: payload.outreachStyle ?? current.outreachStyle,
     enableMailboxRotation: payload.enableMailboxRotation ?? current.enableMailboxRotation,
     sendDelaySeconds:
@@ -261,6 +268,8 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       alertEmail: next.alertEmail,
       enableEmailAlerts: next.enableEmailAlerts,
       websiteDesignStyle: next.websiteDesignStyle,
+      defaultOfferType: next.defaultOfferType,
+      defaultCountry: next.defaultCountry,
     },
     update: {
       groqApiKey: next.groqApiKey,
@@ -275,6 +284,8 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       alertEmail: next.alertEmail,
       enableEmailAlerts: next.enableEmailAlerts,
       websiteDesignStyle: next.websiteDesignStyle,
+      defaultOfferType: next.defaultOfferType,
+      defaultCountry: next.defaultCountry,
     },
   });
 

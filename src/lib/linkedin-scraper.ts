@@ -230,6 +230,7 @@ async function findOfficialCompanyWebsiteViaSerper(params: {
   city: string;
   category: string;
   apiKey: string;
+  countryGl?: string;
 }): Promise<{ website: string | null; phone: string | null; address: string | null }> {
   try {
     const res = await fetch("https://google.serper.dev/search", {
@@ -240,7 +241,7 @@ async function findOfficialCompanyWebsiteViaSerper(params: {
       },
       body: JSON.stringify({
         q: `"${params.companyName}" ${params.city}`,
-        gl: "us",
+        gl: params.countryGl || "us",
         hl: "en",
         num: 6,
       }),
@@ -288,6 +289,7 @@ export async function scrapeViaLinkedInSerper(params: {
   category: string;
   city: string;
   count: number;
+  countryCode?: string;
   roleFilter?: LinkedInRolePreset;
   apiKey: string;
   onCandidate?: (candidate: ScrapedBusinessCandidate) => Promise<void>;
@@ -300,13 +302,14 @@ export async function scrapeViaLinkedInSerper(params: {
     );
   }
 
+  const countryGl = (params.countryCode === "uk" ? "gb" : params.countryCode || "us").toLowerCase();
   const roleClause = ROLE_BOOLEAN_CLAUSES[params.roleFilter ?? "all"] ?? ROLE_BOOLEAN_CLAUSES.all;
   const cityShort = params.city.split(",")[0].trim();
 
   emitActivityLog({
     stage: 1,
     level: "info",
-    message: `Searching public LinkedIn Founders & Owners for "${params.category}" in ${params.city} via Serper.dev...`,
+    message: `Searching public LinkedIn Founders & Owners (${countryGl.toUpperCase()}) for "${params.category}" in ${params.city} via Serper.dev...`,
   });
 
   const results: ScrapedBusinessCandidate[] = [];
@@ -326,7 +329,7 @@ export async function scrapeViaLinkedInSerper(params: {
       },
       body: JSON.stringify({
         q: query,
-        gl: "us",
+        gl: countryGl,
         hl: "en",
         num: 10,
         page,
@@ -382,6 +385,7 @@ export async function scrapeViaLinkedInSerper(params: {
         city: params.city,
         category: params.category,
         apiKey: trimmedKey,
+        countryGl,
       });
 
       const existingWebsite = webLookup.website;

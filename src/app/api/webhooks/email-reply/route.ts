@@ -5,6 +5,7 @@ import { sendHotLeadAlertEmail } from "@/lib/alerts";
 import { getLeadContactName } from "@/lib/contact-name";
 import { sendTransactionalEmail } from "@/lib/email-sender";
 import { serializeLead } from "@/lib/lead-serializer";
+import { normalizeOfferTrack, resolveLeadCountry } from "@/lib/offer-country";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
@@ -134,6 +135,8 @@ export async function POST(req: NextRequest) {
         websiteStatus: (refreshed.websiteStatus === "NEEDS_REDESIGN"
           ? "NEEDS_REDESIGN"
           : "NO_WEBSITE") as WebsiteStatus,
+        offerType: normalizeOfferTrack(refreshed.offerType),
+        targetCountry: resolveLeadCountry(refreshed.targetCountry, refreshed.city).code,
       },
       demoUrl,
       conversation: serializedBeforeReply.emails,

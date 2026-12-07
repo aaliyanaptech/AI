@@ -4,6 +4,7 @@ import { ConfigurationError, generateLeadProposal } from "@/lib/ai-builder";
 import { getLeadContactMetaMap } from "@/lib/contact-name";
 import { getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
+import { normalizeOfferTrack, resolveLeadCountry } from "@/lib/offer-country";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
@@ -86,6 +87,8 @@ export async function POST(req: NextRequest) {
         websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
           ? "NEEDS_REDESIGN"
           : "NO_WEBSITE") as WebsiteStatus,
+        offerType: normalizeOfferTrack(lead.offerType),
+        targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
       },
       demoUrl: lead.demoUrl,
       audit: safeJsonParse<AiWebsiteAudit | null>(lead.aiAuditSummary, null),

@@ -14,8 +14,9 @@ export async function deployHtmlToVercel(params: {
   html: string;
   settings: EffectiveSettings;
   appOrigin?: string;
+  offerType?: string | null;
 }): Promise<DeployResult> {
-  const { slug, businessName, html, settings, appOrigin } = params;
+  const { slug, businessName, html, settings, appOrigin, offerType } = params;
 
   if (!settings.vercelToken) {
     throw new ConfigurationError(
@@ -32,6 +33,7 @@ export async function deployHtmlToVercel(params: {
           agencyName: settings.agencyName,
           bookingLink: settings.calendarBookingLink,
           appOrigin,
+          offerType,
         })
       : html;
 

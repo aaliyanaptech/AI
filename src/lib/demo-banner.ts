@@ -1,3 +1,5 @@
+import { normalizeOfferTrack, OFFER_PROFILES } from "./offer-country";
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -33,12 +35,14 @@ export function injectClaimBannerIntoHtml(params: {
   agencyName: string;
   bookingLink?: string | null;
   appOrigin: string;
+  offerType?: string | null;
 }): string {
-  const { html, slug, businessName, agencyName, bookingLink, appOrigin } = params;
+  const { html, slug, businessName, agencyName, bookingLink, appOrigin, offerType } = params;
   if (!html || html.includes('id="leadforge-claim-bar"')) {
     return html;
   }
 
+  const offer = OFFER_PROFILES[normalizeOfferTrack(offerType)];
   const originClean = appOrigin.replace(/\/$/, "");
   const claimEndpoint = `${originClean}/api/demo-claim`;
   const proposalPageUrl = `${originClean}/proposal/${encodeURIComponent(slug)}`;
@@ -46,6 +50,16 @@ export function injectClaimBannerIntoHtml(params: {
 
   const escBusiness = escapeHtml(businessName);
   const escAgency = escapeHtml(agencyName || "LeadForge Digital");
+  const escPrefix = escapeHtml(offer.claimHeadlinePrefix);
+  const escCtaLabel = escapeHtml(offer.claimCtaLabel);
+  const escSubCopy =
+    offer.id === "erp_system"
+      ? `Crafted by ${escAgency} · Want this ERP tailored to your SKUs &amp; billing?`
+      : offer.id === "ai_automation"
+        ? `Crafted by ${escAgency} · Want this 24/7 AI Agent live on your site &amp; phone?`
+        : offer.id === "client_portal"
+          ? `Crafted by ${escAgency} · Want this branded portal live for your clients?`
+          : `Crafted by ${escAgency} · Want this live on your domain in 48 hours?`;
   const escSlugJson = JSON.stringify(slug);
   const escEndpointJson = JSON.stringify(claimEndpoint);
   const escBusinessJson = JSON.stringify(businessName);
@@ -76,11 +90,11 @@ export function injectClaimBannerIntoHtml(params: {
 </style>
 <div id="leadforge-claim-bar">
   <div class="lf-copy">
-    <strong>Custom Preview for ${escBusiness}</strong>
-    <span class="lf-sub">Crafted by ${escAgency} · Want this live on your domain in 48 hours?</span>
+    <strong>${escPrefix} ${escBusiness}</strong>
+    <span class="lf-sub">${escSubCopy}</span>
   </div>
   <div class="lf-actions">
-    <button type="button" class="lf-btn-primary" id="lf-open-claim">Claim This Website</button>
+    <button type="button" class="lf-btn-primary" id="lf-open-claim">${escCtaLabel}</button>
     ${validBooking ? `<a href="${escapeHtml(validBooking)}" target="_blank" rel="noopener noreferrer" class="lf-btn-secondary">Book 10-Min Call</a>` : `<a href="${escapeHtml(proposalPageUrl)}" target="_blank" rel="noopener noreferrer" class="lf-btn-secondary">View Packages</a>`}
     <button type="button" class="lf-close" id="lf-close-bar" aria-label="Dismiss preview bar">&times;</button>
   </div>

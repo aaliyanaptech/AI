@@ -5,6 +5,23 @@ export interface NicheGroup {
 
 export const TOP_NICHE_GROUPS: NicheGroup[] = [
   {
+    group: "ERP, Wholesale, Logistics & Industrial (High-Ticket)",
+    items: [
+      "Lumber & Building Supply",
+      "Wholesale Distributor",
+      "Metal Fabrication & CNC",
+      "Commercial Printing & Packaging",
+      "Custom Embroidery & Workwear",
+      "Freight & Trucking Logistics",
+      "Warehouse & 3PL Logistics",
+      "Custom Millwork & Cabinetry",
+      "Industrial Equipment Rental",
+      "Auto Parts Wholesaler",
+      "Food & Beverage Distributor",
+      "Manufacturing Plant",
+    ],
+  },
+  {
     group: "Medical, Dental & Wellness",
     items: [
       "Dental Clinic",
@@ -532,4 +549,147 @@ export const US_STATES_AND_CITIES: UsStateCities[] = [
 export function findStateByCode(code: string): UsStateCities | undefined {
   const upper = code.trim().toUpperCase();
   return US_STATES_AND_CITIES.find((s) => s.code === upper);
+}
+
+export const CA_PROVINCES_AND_CITIES: UsStateCities[] = [
+  {
+    code: "ON",
+    name: "Ontario",
+    cities: [
+      "Toronto", "Ottawa", "Mississauga", "Brampton", "Hamilton",
+      "London", "Markham", "Vaughan", "Kitchener", "Windsor", "Oakville", "Burlington",
+    ],
+  },
+  {
+    code: "BC",
+    name: "British Columbia",
+    cities: [
+      "Vancouver", "Surrey", "Burnaby", "Richmond", "Victoria",
+      "Kelowna", "Abbotsford", "Coquitlam", "Langley", "North Vancouver",
+    ],
+  },
+  {
+    code: "AB",
+    name: "Alberta",
+    cities: ["Calgary", "Edmonton", "Red Deer", "Lethbridge", "St. Albert", "Airdrie", "Medicine Hat"],
+  },
+  {
+    code: "QC",
+    name: "Quebec",
+    cities: ["Montreal", "Quebec City", "Laval", "Gatineau", "Longueuil", "Sherbrooke"],
+  },
+  {
+    code: "MB",
+    name: "Manitoba",
+    cities: ["Winnipeg", "Brandon", "Steinbach"],
+  },
+  {
+    code: "NS",
+    name: "Nova Scotia",
+    cities: ["Halifax", "Dartmouth", "Sydney", "Truro"],
+  },
+  {
+    code: "SK",
+    name: "Saskatchewan",
+    cities: ["Saskatoon", "Regina", "Prince Albert"],
+  },
+];
+
+export const UK_REGIONS_AND_CITIES: UsStateCities[] = [
+  {
+    code: "LDN",
+    name: "Greater London",
+    cities: ["London", "Croydon", "Stratford", "Canary Wharf", "Wimbledon", "Richmond", "Kensington", "Reading"],
+  },
+  {
+    code: "NW",
+    name: "North West England",
+    cities: ["Manchester", "Liverpool", "Salford", "Bolton", "Chester", "Preston", "Warrington"],
+  },
+  {
+    code: "WM",
+    name: "Midlands",
+    cities: ["Birmingham", "Coventry", "Nottingham", "Leicester", "Derby", "Wolverhampton", "Solihull"],
+  },
+  {
+    code: "YK",
+    name: "Yorkshire & North East",
+    cities: ["Leeds", "Sheffield", "Newcastle upon Tyne", "York", "Bradford", "Hull", "Harrogate"],
+  },
+  {
+    code: "SW",
+    name: "South & South West",
+    cities: ["Bristol", "Brighton", "Southampton", "Portsmouth", "Bath", "Oxford", "Cambridge", "Milton Keynes"],
+  },
+  {
+    code: "SCT",
+    name: "Scotland",
+    cities: ["Edinburgh", "Glasgow", "Aberdeen", "Dundee", "Inverness"],
+  },
+  {
+    code: "WLS",
+    name: "Wales & Northern Ireland",
+    cities: ["Cardiff", "Swansea", "Newport", "Belfast", "Derry"],
+  },
+];
+
+export const AU_STATES_AND_CITIES: UsStateCities[] = [
+  {
+    code: "NSW",
+    name: "New South Wales",
+    cities: ["Sydney", "Parramatta", "Newcastle", "Wollongong", "Central Coast"],
+  },
+  {
+    code: "VIC",
+    name: "Victoria",
+    cities: ["Melbourne", "Geelong", "Ballarat", "Bendigo"],
+  },
+  {
+    code: "QLD",
+    name: "Queensland",
+    cities: ["Brisbane", "Gold Coast", "Sunshine Coast", "Townsville", "Cairns"],
+  },
+  {
+    code: "WA",
+    name: "Western Australia",
+    cities: ["Perth", "Fremantle", "Joondalup", "Bunbury"],
+  },
+  {
+    code: "SA",
+    name: "South Australia & ACT",
+    cities: ["Adelaide", "Canberra", "Hobart"],
+  },
+];
+
+export const UAE_EMIRATES_AND_CITIES: UsStateCities[] = [
+  {
+    code: "DXB",
+    name: "Dubai",
+    cities: ["Dubai", "Business Bay", "JLT Dubai", "Al Quoz Dubai", "Dubai Marina"],
+  },
+  {
+    code: "AUH",
+    name: "Abu Dhabi",
+    cities: ["Abu Dhabi", "Al Ain", "Mussafah"],
+  },
+  {
+    code: "SHJ",
+    name: "Sharjah & Northern Emirates",
+    cities: ["Sharjah", "Ajman", "Ras Al Khaimah"],
+  },
+];
+
+export function getRegionsForCountry(countryCode: string): UsStateCities[] {
+  const c = countryCode.trim().toLowerCase();
+  if (c === "ca") return CA_PROVINCES_AND_CITIES;
+  if (c === "gb" || c === "uk") return UK_REGIONS_AND_CITIES;
+  if (c === "au") return AU_STATES_AND_CITIES;
+  if (c === "ae") return UAE_EMIRATES_AND_CITIES;
+  return US_STATES_AND_CITIES;
+}
+
+export function findRegionByCode(countryCode: string, regionCode: string): UsStateCities | undefined {
+  const regions = getRegionsForCountry(countryCode);
+  const upper = regionCode.trim().toUpperCase();
+  return regions.find((r) => r.code === upper) ?? regions[0];
 }
