@@ -2,8 +2,11 @@ import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
 import { resolveOutreachRecipient, sanitizeOutreachDraft } from "./contact-name";
 import {
+  ANIMATION_ENGINE_META,
   enhanceDemoHtmlWith3DEngine,
+  getNicheCreativeMenu,
   resolveNicheDesignProfile,
+  type AiCreativeOverride,
 } from "./demo-3d-engine";
 import { emitActivityLog } from "./realtime";
 import type { EffectiveSettings } from "./settings";
@@ -347,17 +350,126 @@ function ensureClosedHtmlDocument(html: string): string {
  * Single-call combined Audit + Award-Winning 3D Interactive HTML5 Landing Page builder
  * Cuts free-tier API quota usage by 50% while generating niche-matched 3D luxury demos!
  */
+/**
+ * Phase A: Live AI Creative Director
+ * Analyzes this specific client's niche, services, reviews, existing site tone, and market presence
+ * to choose the single best-fitting interactive animation engine, palette, Light/Dark default,
+ * layout archetype, typography, and bespoke copy angle — ensuring zero cloned websites even inside the same niche!
+ */
+async function planCreativeDirection(
+  lead: LeadAiContext,
+  settings: EffectiveSettings
+): Promise<AiCreativeOverride | null> {
+  const menu = getNicheCreativeMenu({
+    category: lead.category,
+    businessName: lead.businessName,
+    city: lead.city,
+    businessDescription: lead.businessDescription,
+  });
+
+  const engineCatalog = Object.values(ANIMATION_ENGINE_META)
+    .map((m) => `- "${m.id}" (${m.shortBadge}): ${m.bestFor}`)
+    .join("\n");
+
+  const prompt = `You are an Executive Creative Director planning a one-of-a-kind website animation & design strategy for this real business:
+- Business Name: ${lead.businessName}
+- Category / Niche: ${lead.category}
+- City: ${lead.city}
+- Existing Website: ${lead.existingWebsite ?? "None (first flagship website)"}
+- Scraped Page Title: ${lead.scrapedPageTitle ?? "N/A"}
+- Scraped Meta Description: ${lead.scrapedMetaDescription ?? "N/A"}
+- Business Description: ${lead.businessDescription ?? "N/A"}
+- Verified Rating: ${lead.rating > 0 ? `${lead.rating} stars (${lead.reviewCount} reviews)` : "No scraped star rating"}
+- Website Audit Gaps: ${lead.websitePainPoints?.hooks?.join(" | ") ?? "N/A"}
+
+AVAILABLE INTERACTIVE ANIMATION ENGINES (choose the SINGLE best match for THIS business's niche & presence):
+${engineCatalog}
+
+CURATED DESIGN MENUS FOR THIS NICHE:
+- Palettes (pick index): ${JSON.stringify(menu.palettes)}
+- Layouts (pick id): ${JSON.stringify(menu.layouts)}
+- Font Pairings (pick index): ${JSON.stringify(menu.fonts)}
+- Anti-Cloning Diversity Hint for this specific business: strongly consider "${menu.suggestedEngine}" + palette index ${menu.suggestedPaletteIndex} unless another engine clearly fits this business's specific offerings much better!
+
+RETURN STRICT JSON ONLY:
+{
+  "animationEngine": "morph_stage" | "motion_bento" | "scroll_story" | "spotlight_architect" | "ambient_silk",
+  "creativeReason": "1 crisp sentence explaining WHY this animation style matches ${lead.businessName}'s specific niche & customer presence.",
+  "paletteIndex": 0,
+  "defaultTheme": "light" | "dark",
+  "layoutId": "editorial_split" | "bento_studio" | "centered_luxury" | "swiss_editorial" | "contrast_band" | "kinetic_modern",
+  "fontIndex": 0,
+  "bespokeHeadline": "Fresh, memorable 4-8 word brand headline tailored to ${lead.businessName} (NEVER generic 'Precision X for Y')",
+  "bespokeSubheadline": "1 concise sentence tailored to ${lead.city} customers",
+  "morphSlides": [
+    {
+      "label": "Short Package Name (2 words max)",
+      "watermark": "ONEWORD",
+      "title": "Compelling 3-5 word showcase title",
+      "subtitle": "1 concise sentence describing this specific service/product",
+      "basePrice": 25,
+      "unitLabel": "per unit or package",
+      "bgDark": "#0a1612",
+      "bgLight": "#f2faf6",
+      "accent": "#10b981",
+      "highlight1": "Short Benefit 1",
+      "highlight2": "Short Benefit 2",
+      "turnaround": "e.g. 3–5 Days"
+    }
+  ],
+  "beforeAfter": {
+    "title": "Tailored transformation headline for ${lead.businessName}",
+    "beforeLabel": "BEFORE · SHORT LABEL",
+    "afterLabel": "AFTER · SHORT LABEL",
+    "beforePoints": ["pain point 1", "pain point 2", "pain point 3"],
+    "afterPoints": ["upgrade 1", "upgrade 2", "upgrade 3"]
+  }
+}
+
+RULES:
+- If you choose "morph_stage", you MUST provide 4 distinct tailored objects inside "morphSlides" with 4 noticeably different dark/light background tints & accent hex colors (like FROTH's multi-flavor morph!).
+- If you choose "spotlight_architect", you MUST tailor "beforeAfter" specifically to ${lead.businessName}'s actual trade/service.
+- Keep JSON clean and valid with zero markdown fences.`;
+
+  try {
+    const res = await runLiveTextGeneration({
+      systemInstruction:
+        "You are an Awwwards Creative Director. Analyze each business's real presence and return valid JSON choosing the exact right interactive animation system and visual identity.",
+      prompt,
+      settings,
+      jsonMode: true,
+      maxTokens: 1100,
+    });
+    return parseJsonObjectLoose<AiCreativeOverride>(res.text);
+  } catch {
+    return null;
+  }
+}
+
 export async function analyzeAndBuildWebsite(
   lead: LeadAiContext,
   settings: EffectiveSettings
 ): Promise<{ audit: AiWebsiteAudit; html: string; modelUsed: string }> {
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
   const is3dLuxury = settings.websiteDesignStyle !== "clean_editorial";
-  const profile = resolveNicheDesignProfile({
-    category: lead.category,
-    businessName: lead.businessName,
-    city: lead.city,
-    businessDescription: lead.businessDescription,
+
+  // Phase A: Live AI Creative Director analyzes niche + customer presence to pick the custom animation engine
+  const aiCreative = await planCreativeDirection(lead, settings);
+  const profile = resolveNicheDesignProfile(
+    {
+      category: lead.category,
+      businessName: lead.businessName,
+      city: lead.city,
+      businessDescription: lead.businessDescription,
+    },
+    aiCreative
+  );
+  const engineMeta = ANIMATION_ENGINE_META[profile.animationEngine];
+
+  emitActivityLog({
+    stage: 3,
+    level: "info",
+    message: `AI Creative Director picked "${profile.animationEngineName}" (${profile.paletteName}, ${profile.defaultTheme}-first) for ${lead.businessName}: ${profile.creativeReason}`,
   });
 
   const ratingLine =
@@ -375,6 +487,28 @@ export async function analyzeAndBuildWebsite(
   const telDigits = phoneToWhatsappDigits(lead.phone);
   const telHref = telDigits ? `tel:+${telDigits.length === 10 ? `1${telDigits}` : telDigits}` : "#contact";
 
+  const engineExtraContext =
+    profile.animationEngine === "morph_stage"
+      ? `\nTAILORED 4-SLIDE MORPH STAGE DATA (already loaded in runtime — render slide 0 initially as default HTML and put 4 switcher dots [data-lf-morph-dot="0".."3"] labeled with these exact slide labels):\n${JSON.stringify(
+          profile.morphSlides.map((s, idx) => ({
+            index: idx,
+            label: s.label,
+            watermark: s.watermark,
+            title: s.title,
+            subtitle: s.subtitle,
+            basePrice: s.basePrice,
+            unitLabel: s.unitLabel,
+            highlight1: s.highlight1,
+            highlight2: s.highlight2,
+            turnaround: s.turnaround,
+          })),
+          null,
+          2
+        )}`
+      : profile.animationEngine === "spotlight_architect"
+        ? `\nTAILORED BEFORE / AFTER COMPARISON CONTENT (render inside [data-lf-compare]):\n${JSON.stringify(profile.beforeAfter, null, 2)}`
+        : "";
+
   const combinedPrompt = `You are a Principal Brand Designer at a boutique $10,000+ web studio (Awwwards + Apple + Linear caliber).
 Do TWO tasks in ONE single response for this specific real local business:
 - Business Name: ${lead.businessName}
@@ -389,32 +523,22 @@ Do TWO tasks in ONE single response for this specific real local business:
 - Scraped Reviews: ${JSON.stringify(lead.reviewsSummary)}
 - Business Description: ${lead.businessDescription ?? "N/A"}
 
-UNIQUE BESPOKE ART DIRECTION FOR ${lead.businessName.toUpperCase()} (MUST FOLLOW STRICTLY SO EVERY CLIENT SITE LOOKS ONE-OF-A-KIND):
-- Default Visual Mode: ${profile.defaultTheme.toUpperCase()} MODE FIRST (automatically styled via CSS variables --lf-bg, --lf-bg-elevated, --lf-surface, --lf-border, --lf-text, --lf-muted, --lf-accent, --lf-accent-2, with a live Light/Dark toggle in the navbar!).
+CREATIVE DIRECTOR BRIEF FOR ${lead.businessName.toUpperCase()} (STRICTLY EXECUTE THIS EXACT EXPERIENCE):
+- Default Visual Mode: ${profile.defaultTheme.toUpperCase()} MODE FIRST (automatically powered by CSS variables --lf-bg, --lf-bg-elevated, --lf-surface, --lf-border, --lf-text, --lf-muted, --lf-accent, --lf-accent-2 + live Light/Dark navbar toggle!).
 - Brand Tone: ${profile.brandTonePrompt}
-- Assigned Layout Structure (${profile.layout.name}):
-  * HERO LAYOUT: ${profile.layout.heroInstructions}
-  * SECTION RHYTHM: ${profile.layout.sectionRhythmInstructions}
-- Assigned Copy & Headline Angle: ${profile.headlineAngle}
-  * NEVER write cliché generic headlines like "Precision [Category] for [City]". Write a fresh, memorable, human-sounding headline specific to ${lead.businessName}'s name, craft, and ${lead.city} audience!
+- Headline Direction: ${profile.bespokeHeadline ? `Use or refine this bespoke brand headline: "${profile.bespokeHeadline}" (${profile.bespokeSubheadline ?? profile.headlineAngle})` : profile.headlineAngle}
+- Assigned Layout Structure (${profile.layout.name}): ${profile.layout.sectionRhythmInstructions}
 - Story Chapters: ${profile.storyChapters.join(" · ")}
 
-ABSOLUTE QUALITY & ANTI-SLOP RULES (VIOLATING THESE RUINS THE SITE):
-1. NEVER print technical/meta/internal words like "WebGL", "Three.js", "Active Renderer", "v2026", "3D Sculpture", "Rendering in your browser", or theme preset names anywhere on the visible webpage! Every single box and headline must read 100% like a real human-designed website for ${lead.businessName}.
-2. NEVER create an empty or fake "3D preview card" box in the hero! Our runtime already renders a subtle atmospheric 3D ambient backdrop behind <section id="lf-3d-hero"> automatically — your hero layout should contain ONLY real, crisp, high-value business content & CTAs per the Assigned Layout Structure above.
-3. NEVER use external <img> URLs (no Unsplash/Pexels links that can break). Use crisp inline Lucide-style SVG icons, clean inline SVG mini-charts/visuals, and refined CSS typography/glass hierarchy.
-4. ALWAYS style surfaces and text using our CSS variables: style="background:var(--lf-bg);color:var(--lf-text)" or Tailwind arbitrary classes bg-[var(--lf-bg)], bg-[var(--lf-bg-elevated)], text-[var(--lf-text)], text-[var(--lf-muted)], border-[var(--lf-border)] so BOTH Light Mode and Dark Mode look razor-sharp!
+CHOSEN INTERACTIVE ANIMATION ENGINE BLUEPRINT (CRITICAL — BUILD THESE EXACT DATA ATTRIBUTES SO THE MOTION RUNTIME POWERS EVERYTHING!):
+${engineMeta.promptBlueprint}${engineExtraContext}
 
-BUILT-IN RUNTIME HOOKS (ALREADY POWERED AUTOMATICALLY):
-- <section id="lf-3d-hero" class="lf-hero-3d-host ...">: Hosts the subtle ambient 3D hero backdrop automatically. Keep comfortable top/bottom padding (pt-28 pb-24).
-- class="lf-font-display": Applies this client's bespoke display font.
-- class="lf-gradient-text": Refined 2-tone brand accent text (use sparingly on 1-3 words max).
-- class="lf-glass-card" + data-tilt + data-reveal: Adds subtle 3D hover lift + glossy cursor spotlight.
-- class="lf-btn-primary": Signature gradient primary CTA button.
-- data-counter="VALUE": Smoothly animates KPI numbers on scroll.
-- data-lf-tab-group / data-lf-tab="k" / data-lf-panel="k": Zero-JS interactive tabs.
-- data-lf-theme-toggle: Place on a clean Sun/Moon icon button inside the navbar to switch Light <-> Dark live.
-- id="lf-estimate-summary" & data-lf-apply-estimate: Place id="lf-estimate-summary" on the live calculated estimate output inside the interactive estimator, and put data-lf-apply-estimate on the "Use This Estimate" button!
+ABSOLUTE QUALITY & ANTI-SLOP RULES (VIOLATING THESE RUINS THE SITE):
+1. NEVER print technical/meta/internal words like "WebGL", "Three.js", "Active Renderer", "Morph Stage", "Motion Bento", "v2026", "3D Sculpture", "Rendering in your browser", or preset names ANYWHERE in visible webpage text! Every headline, badge, and card must read 100% like a real human-designed website for ${lead.businessName}.
+2. NEVER create a fake placeholder "3D renderer preview box"! Every hero block must contain genuine, high-value client content.
+3. NEVER use external <img> URLs (no Unsplash/Pexels links that can break). Use crisp inline Lucide-style SVG icons, custom inline SVG brand graphics/charts, and refined typography/glass hierarchy.
+4. ALWAYS style surfaces and text using our CSS variables (bg-[var(--lf-bg)], bg-[var(--lf-bg-elevated)], text-[var(--lf-text)], text-[var(--lf-muted)], border-[var(--lf-border)]) so BOTH Light Mode and Dark Mode look razor-sharp!
+5. Common runtime hooks you can freely use across sections: class="lf-font-display", class="lf-gradient-text", class="lf-glass-card" + data-tilt + data-reveal, class="lf-btn-primary" + data-lf-magnetic, data-counter="VALUE", data-parallax="0.08", data-lf-tab-group / data-lf-tab / data-lf-panel, data-lf-theme-toggle (in navbar), id="lf-estimate-summary" & data-lf-apply-estimate (for quote pre-fill!).
 
 OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
 
@@ -437,20 +561,20 @@ OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
 
 PAGE SECTIONS TO CRAFT CLEANLY:
 1. **Minimal Sticky Navbar**: Crisp monogram + ${lead.businessName}, 3-4 clean nav links, Light/Dark toggle button (data-lf-theme-toggle), direct Call link (${telHref}), and Primary CTA (.lf-btn-primary).
-2. **Bespoke Hero (<section id="lf-3d-hero" class="lf-hero-3d-host pt-28 pb-24 ...">)**: Follow the Assigned Hero Layout (${profile.layout.name}) and Headline Angle closely! Include clear above-the-fold Call + Quote CTAs and authentic local proof (ONLY real rating/review counts if > 0; never invent fake reviews).
-3. **Interactive Process / Craft Story Showcase**: Use data-lf-tab-group with the 3 chapters (${profile.storyChapters.join(" · ")}) and rich visual cards (e.g. clean inline SVG quality/turnaround bars, local checklist, transparent standards). ${profile.layout.id === "contrast_band" ? 'Wrap this section in class="lf-contrast-dark bg-slate-950 text-white" for dramatic Light-to-Dark editorial pacing!' : ""}
-4. **Tailored Services Showcase**: 4 genuinely distinct services specific to ${lead.businessName} (${lead.category} in ${lead.city}), styled per ${profile.layout.name}, with crisp inline SVG icons and direct #contact anchor links.
-5. **Working Interactive Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} Ensure the button with data-lf-apply-estimate ALSO runs vanilla JS to write the formatted summary directly into the textarea inside #contact and smooth-scrolls to #contact!
-6. **Verified Local Reviews / Local Trust Standards**: Showcase real scraped reviews if provided (with author names); if none were scraped, present a sharp 3-pillar local quality & turnaround guarantee specific to ${lead.city} (zero fabricated star counts!).
-7. **High-Converting Split Contact / Booking Section (#contact) + Clean Footer**: Business address (${lead.address ?? lead.city}), direct phone (${lead.phone ?? "Request callback"}), interactive form with vanilla JS submit confirmation showing a clean booking reference ID, and minimal footer crediting ${settings.agencyName}. Do NOT add any bottom fixed floating banner (handled externally).`;
+2. **Signature Animated Hero (<section id="lf-3d-hero" ...>)**: Execute the Chosen Animation Engine Blueprint above accurately! Include clear Call + Quote CTAs and authentic local proof (ONLY real rating/review counts if > 0; never invent fake reviews).
+3. **Interactive Feature / Story / Comparison Section**: Execute the signature interactive showcase for this chosen animation engine (Sticky Scroll Chapters for scroll_story, Draggable Before/After Slider for spotlight_architect, Sliding-Pill Motion Bento Tabs for motion_bento, or Craft Process Tabs for morph_stage / ambient_silk).
+4. **Tailored Services Showcase**: 4 genuinely distinct services specific to ${lead.businessName} (${lead.category} in ${lead.city}) with crisp inline SVG icons and direct #contact anchor links.
+5. **Working Interactive Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} (If morph_stage already has the live hero customizer, keep a compact quick-quote jump card or full volume breakdown syncing cleanly with #contact textarea via data-lf-apply-estimate!)
+6. **Verified Local Reviews / Local Trust Standards**: Showcase real scraped reviews if provided; otherwise a sharp 3-pillar local quality & turnaround guarantee specific to ${lead.city} (zero fabricated ratings!).
+7. **High-Converting Split Contact / Booking Section (#contact) + Clean Footer**: Address (${lead.address ?? lead.city}), direct phone (${lead.phone ?? "Request callback"}), interactive quote form with vanilla JS submit confirmation showing a clean booking reference ID, and minimal footer crediting ${settings.agencyName}. Do NOT add any bottom fixed floating banner (handled externally).`;
 
   const res = await runLiveTextGeneration({
     systemInstruction:
-      "You are an elite boutique brand web designer. Every website you create must look unmistakably tailored to that single business's identity, layout archetype, and default Light/Dark palette — never generic, never containing developer/WebGL/renderer labels. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly without markdown code fences.",
+      "You are an elite boutique brand web designer. Execute the Creative Director's chosen animation engine and exact data-lf-* hooks cleanly so every client website feels genuinely custom-built for their niche and presence — zero generic templates, zero developer/WebGL labels. Follow <<<AUDIT_JSON>>> and <<<HTML_START>>> ... <<<HTML_END>>> strictly without markdown code fences.",
     prompt: combinedPrompt,
     settings,
     jsonMode: false,
-    maxTokens: 7400,
+    maxTokens: 7600,
   });
 
   const raw = res.text;
@@ -493,7 +617,7 @@ PAGE SECTIONS TO CRAFT CLEANLY:
       (isRedesign ? "Existing Site — High Redesign Potential" : "No Website — High Opportunity"),
     headlineRecommendation:
       parsedAudit.headlineRecommendation ||
-      `Upgrade ${lead.businessName} in ${lead.city} with a bespoke ${profile.layout.name} website`,
+      `Upgrade ${lead.businessName} in ${lead.city} with ${profile.animationEngineName}`,
     summary:
       parsedAudit.summary ||
       `Live AI analysis & custom ${profile.fingerprintLabel} landing page built for ${lead.businessName} (${lead.category} in ${lead.city}).`,
@@ -510,10 +634,12 @@ PAGE SECTIONS TO CRAFT CLEANLY:
       Array.isArray(parsedAudit.improvements) && parsedAudit.improvements.length > 0
         ? parsedAudit.improvements.map(String)
         : [
-            `Bespoke ${profile.fingerprintLabel} design tailored to ${lead.businessName}`,
+            `Custom ${profile.animationEngineName} tailored to ${lead.businessName}`,
             `Live ${profile.interactiveWidgetTitle} + Light/Dark mode`,
           ],
     estimatedConversionLift: parsedAudit.estimatedConversionLift || "+55% to +95% inquiries",
+    animationEngine: profile.animationEngineName,
+    creativeDirectionReason: profile.creativeReason,
     modelUsed: `${res.modelUsed} · ${profile.fingerprintLabel}`,
     auditedAt: new Date().toISOString(),
   };

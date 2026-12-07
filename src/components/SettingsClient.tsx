@@ -479,14 +479,14 @@ export function SettingsClient() {
                     className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
                   >
                     <option value="3d_luxury">
-                      3D Interactive Luxury (Niche Three.js 3D + 3D Tilt Cards + Light/Dark Mode + Quote Calculator)
+                      AI Adaptive 5-Engine Motion (Auto-Picks FROTH Morph · Motion Bento · Scroll Story · Before/After · Ambient Luxury)
                     </option>
                     <option value="clean_editorial">
-                      Clean Editorial Fast (Light/Dark + 3D Tilt Cards + Quote Calculator, No WebGL)
+                      Clean Editorial Fast (Light/Dark + Interactive Tabs &amp; Quote Calculator, No WebGL)
                     </option>
                   </select>
                   <p className="mt-1 text-[11px] text-zinc-500">
-                    Automatically adapts 3D geometry, palette, typography, and interactive quote calculator to each lead&apos;s industry.
+                    AI Creative Director analyzes each lead&apos;s niche &amp; presence to choose a unique animation engine, palette, layout, and quote widget.
                   </p>
                 </div>
               </div>

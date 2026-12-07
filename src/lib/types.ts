@@ -71,6 +71,8 @@ export interface AiWebsiteAudit {
   issues: string[];
   improvements: string[];
   estimatedConversionLift: string;
+  animationEngine?: string;
+  creativeDirectionReason?: string;
   modelUsed: string;
   auditedAt: string;
 }

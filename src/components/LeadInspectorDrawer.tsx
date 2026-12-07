@@ -478,6 +478,22 @@ export function LeadInspectorDrawer({
 
                   <p className="text-xs leading-relaxed text-zinc-300">{lead.aiAudit.summary}</p>
 
+                  {lead.aiAudit.animationEngine && (
+                    <div className="flex items-start gap-2.5 rounded-xl border border-violet-500/30 bg-violet-500/[0.08] px-3.5 py-2.5 text-xs">
+                      <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" />
+                      <div>
+                        <p className="font-bold text-violet-200">
+                          AI Creative Director Engine: {lead.aiAudit.animationEngine}
+                        </p>
+                        {lead.aiAudit.creativeDirectionReason && (
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-violet-200/80">
+                            {lead.aiAudit.creativeDirectionReason}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div className="rounded-xl border border-red-500/20 bg-red-500/[0.04] p-3.5">
                       <p className="mb-2 flex items-center gap-1.5 text-xs font-bold text-red-300">
