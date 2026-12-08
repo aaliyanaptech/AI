@@ -3,6 +3,7 @@ import { normalizeOfferTrack, resolveLeadCountry } from "./offer-country";
 import {
   safeJsonParse,
   type AiWebsiteAudit,
+  type DealStageOverride,
   type EmailDirection,
   type EmailMessageType,
   type EmailStatus,
@@ -64,6 +65,13 @@ export function serializeLead(lead: LeadWithEmails): LeadDTO {
     meetingNotes: lead.meetingNotes,
     offerType: normalizeOfferTrack(lead.offerType),
     targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
+    dealValue: typeof lead.dealValue === "number" ? lead.dealValue : 0,
+    dealStage: (lead.dealStage === "WON" ||
+    lead.dealStage === "LOST" ||
+    lead.dealStage === "PROPOSAL_SENT"
+      ? lead.dealStage
+      : "") as DealStageOverride,
+    privateNotes: lead.privateNotes ?? null,
     sourceProvider: lead.sourceProvider,
     createdAt: lead.createdAt.toISOString(),
     updatedAt: lead.updatedAt.toISOString(),

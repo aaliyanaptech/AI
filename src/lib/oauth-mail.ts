@@ -487,14 +487,14 @@ function buildRfc2822MultipartEmail(params: {
   replyTo: string;
   subject: string;
   text: string;
-  html: string;
+  html?: string;
   inReplyTo?: string;
   references?: string[];
 }): string {
-  const boundary = `leadforge_boundary_${Date.now().toString(36)}`;
   const encodedSubject = `=?UTF-8?B?${Buffer.from(params.subject, "utf8").toString("base64")}?=`;
+  const hasHtml = Boolean(params.html && params.html.trim().length > 0);
 
-  const headers = [
+  const baseHeaders = [
     `From: ${params.from}`,
     `To: ${params.to}`,
     `Reply-To: ${params.replyTo}`,
@@ -504,26 +504,38 @@ function buildRfc2822MultipartEmail(params: {
       ? [`References: ${params.references.join(" ")}`]
       : []),
     `MIME-Version: 1.0`,
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
   ];
 
-  const raw = [
-    ...headers,
-    ``,
-    `--${boundary}`,
-    `Content-Type: text/plain; charset="UTF-8"`,
-    `Content-Transfer-Encoding: base64`,
-    ``,
-    Buffer.from(params.text, "utf8").toString("base64"),
-    ``,
-    `--${boundary}`,
-    `Content-Type: text/html; charset="UTF-8"`,
-    `Content-Transfer-Encoding: base64`,
-    ``,
-    Buffer.from(params.html, "utf8").toString("base64"),
-    ``,
-    `--${boundary}--`,
-  ].join("\r\n");
+  let raw: string;
+  if (!hasHtml) {
+    raw = [
+      ...baseHeaders,
+      `Content-Type: text/plain; charset="UTF-8"`,
+      `Content-Transfer-Encoding: base64`,
+      ``,
+      Buffer.from(params.text, "utf8").toString("base64"),
+    ].join("\r\n");
+  } else {
+    const boundary = `leadforge_boundary_${Date.now().toString(36)}`;
+    raw = [
+      ...baseHeaders,
+      `Content-Type: multipart/alternative; boundary="${boundary}"`,
+      ``,
+      `--${boundary}`,
+      `Content-Type: text/plain; charset="UTF-8"`,
+      `Content-Transfer-Encoding: base64`,
+      ``,
+      Buffer.from(params.text, "utf8").toString("base64"),
+      ``,
+      `--${boundary}`,
+      `Content-Type: text/html; charset="UTF-8"`,
+      `Content-Transfer-Encoding: base64`,
+      ``,
+      Buffer.from(params.html!, "utf8").toString("base64"),
+      ``,
+      `--${boundary}--`,
+    ].join("\r\n");
+  }
 
   return Buffer.from(raw, "utf8")
     .toString("base64")
@@ -626,6 +638,7 @@ export async function sendViaOAuthAccount(params: {
   }
 
   if (account.provider === "outlook") {
+    const hasHtml = Boolean(finalHtml && finalHtml.trim().length > 0);
     const res = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
       method: "POST",
       headers: {
@@ -635,10 +648,9 @@ export async function sendViaOAuthAccount(params: {
       body: JSON.stringify({
         message: {
           subject,
-          body: {
-            contentType: "HTML",
-            content: finalHtml,
-          },
+          body: hasHtml
+            ? { contentType: "HTML", content: finalHtml }
+            : { contentType: "Text", content: finalText },
           toRecipients: [{ emailAddress: { address: to } }],
           replyTo: [{ emailAddress: { address: replyTo } }],
           ...(inReplyTo || (references && references.length > 0)
@@ -685,7 +697,7 @@ export async function sendViaOAuthAccount(params: {
       replyTo,
       subject,
       text: finalText,
-      html: finalHtml,
+      ...(finalHtml && finalHtml.trim().length > 0 ? { html: finalHtml } : {}),
       ...(inReplyTo ? { inReplyTo } : {}),
       ...(references && references.length > 0 ? { references: references.join(" ") } : {}),
     });

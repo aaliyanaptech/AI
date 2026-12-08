@@ -67,7 +67,7 @@ export default async function ProposalPage({
   const hdrs = await headers();
   const host = hdrs.get("x-forwarded-host") || hdrs.get("host") || "";
   const proto = hdrs.get("x-forwarded-proto") || "https";
-  const fallbackDemoUrl = host ? `${proto}://${host}/preview/${lead.slug}` : `/preview/${lead.slug}`;
+  const fallbackDemoUrl = host ? `${proto}://${host}/demo/${lead.slug}` : `/demo/${lead.slug}`;
 
   return (
     <ProposalClient

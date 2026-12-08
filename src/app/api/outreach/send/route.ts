@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { enrichFromWebsiteUrl } from "@/lib/scraper";
 import { getEffectiveSettings } from "@/lib/settings";
+import { getLeadLocalTimeInfo } from "@/lib/timezone";
 import {
   safeJsonParse,
   type AiWebsiteAudit,
@@ -27,6 +28,7 @@ export const maxDuration = 60;
 const outreachSchema = z.object({
   leadId: z.string().min(1),
   customEmail: z.string().email().optional(),
+  respectBusinessHours: z.boolean().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -98,6 +100,26 @@ export async function POST(req: NextRequest) {
     }
 
     const settings = await getEffectiveSettings();
+
+    // Respect client's local business hours (Mon–Fri 8:30 AM – 5:30 PM) during Autopilot when enabled
+    if (parsed.data.respectBusinessHours && settings.sendInBusinessHoursOnly) {
+      const localInfo = getLeadLocalTimeInfo(lead.city, lead.targetCountry);
+      if (!localInfo.isPrimeBusinessHours) {
+        emitActivityLog({
+          stage: 6,
+          level: "info",
+          leadId: lead.id,
+          message: `Paused outreach for ${lead.businessName}: client local time is ${localInfo.dayShort} ${localInfo.formattedTime} (${localInfo.statusLabel}).`,
+        });
+        return NextResponse.json(
+          {
+            deferred: true,
+            error: `Client local time is ${localInfo.dayShort} ${localInfo.formattedTime} (${localInfo.statusLabel}). Waiting for 8:30 AM – 5:30 PM local window.`,
+          },
+          { status: 409 }
+        );
+      }
+    }
     emitRealtimeEvent({ type: "stage", stage: 6, label: "Outreach Email" });
     emitActivityLog({
       stage: 6,
@@ -157,25 +179,30 @@ export async function POST(req: NextRequest) {
     });
 
     const publicOrigin = resolvePublicOrigin(req);
-    const trackingLinks = await createEmailTrackingRecord({
-      leadId: lead.id,
-      recipient,
-      targetUrl: lead.demoUrl,
-      publicOrigin,
-    }).catch(() => null);
+    const usePlainText = settings.plainTextColdMode !== false;
+    const trackingLinks = usePlainText
+      ? null
+      : await createEmailTrackingRecord({
+          leadId: lead.id,
+          recipient,
+          targetUrl: lead.demoUrl,
+          publicOrigin,
+        }).catch(() => null);
 
     const delivery = await sendTransactionalEmail({
       to: recipient,
       subject: draft.subject,
       text: draft.body,
       settings,
-      tracking: trackingLinks
-        ? {
-            openPixelUrl: trackingLinks.openPixelUrl,
-            clickTrackUrl: trackingLinks.clickTrackUrl,
-            trackedTargetUrl: lead.demoUrl,
-          }
-        : undefined,
+      plainTextOnly: usePlainText,
+      tracking:
+        !usePlainText && trackingLinks
+          ? {
+              openPixelUrl: trackingLinks.openPixelUrl,
+              clickTrackUrl: trackingLinks.clickTrackUrl,
+              trackedTargetUrl: lead.demoUrl,
+            }
+          : undefined,
     });
 
     await recordContactedEmail({

@@ -20,6 +20,8 @@ import {
   ShieldCheck,
   ArrowRight,
   X,
+  Trash2,
+  RefreshCw,
 } from "lucide-react";
 import type { IntegrationStatusSummary, SettingsPayload } from "@/lib/types";
 import { Navbar } from "./Navbar";
@@ -39,11 +41,17 @@ const DEFAULT_SETTINGS: SettingsPayload = {
   defaultOfferType: "website",
   defaultCountry: "us",
   outreachStyle: "permission_first",
+  plainTextColdMode: true,
+  emailAngle: "quick_question",
+  sendInBusinessHoursOnly: false,
+  agencyCaseStudies: "",
   enableMailboxRotation: false,
   sendDelaySeconds: 25,
   autoSyncReplies: true,
   alertEmail: "",
   enableEmailAlerts: true,
+  demoHostingMode: "built_in",
+  demoCustomBaseUrl: "",
   vercelToken: "",
   vercelProjectId: "",
   smtpHost: "",
@@ -117,6 +125,18 @@ export function SettingsClient() {
   const [isSaving, setIsSaving] = useState(false);
   const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [vercelScan, setVercelScan] = useState<{
+    totalProjects: number;
+    demoProjectsCount: number;
+    protectedProjectsCount: number;
+    oldestDemoProjects: Array<{ id: string; name: string; createdAt: number }>;
+  } | null>(null);
+  const [isScanningVercel, setIsScanningVercel] = useState(false);
+  const [isCleaningVercel, setIsCleaningVercel] = useState(false);
+  const [vercelCleanupNote, setVercelCleanupNote] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -183,6 +203,87 @@ export function SettingsClient() {
     await navigator.clipboard.writeText(text);
     setCopiedKey(id);
     setTimeout(() => setCopiedKey(null), 1600);
+  };
+
+  const handleScanVercelProjects = async () => {
+    setIsScanningVercel(true);
+    setVercelCleanupNote(null);
+    try {
+      const res = await fetch("/api/deploy/vercel/cleanup", { cache: "no-store" });
+      const data = (await res.json()) as {
+        totalProjects?: number;
+        demoProjectsCount?: number;
+        protectedProjectsCount?: number;
+        oldestDemoProjects?: Array<{ id: string; name: string; createdAt: number }>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to scan Vercel projects");
+      setVercelScan({
+        totalProjects: data.totalProjects ?? 0,
+        demoProjectsCount: data.demoProjectsCount ?? 0,
+        protectedProjectsCount: data.protectedProjectsCount ?? 0,
+        oldestDemoProjects: data.oldestDemoProjects ?? [],
+      });
+    } catch (err) {
+      setVercelCleanupNote({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not scan Vercel projects",
+      });
+    } finally {
+      setIsScanningVercel(false);
+    }
+  };
+
+  const handleCleanupVercelProjects = async (opts: { maxDelete: number; olderThanDays: number }) => {
+    const label =
+      opts.olderThanDays > 0
+        ? `up to ${opts.maxDelete} LeadForge demo-* projects older than ${opts.olderThanDays} days`
+        : `the oldest ${opts.maxDelete} LeadForge demo-* projects`;
+    const confirmed = window.confirm(
+      `Delete ${label} from your Vercel account?\n\nSafety: Only static LeadForge demo-* projects without Git repos are removed. Your main app and Git projects are never touched, and matching leads in your dashboard will auto-migrate to live /demo URLs.`
+    );
+    if (!confirmed) return;
+
+    setIsCleaningVercel(true);
+    setVercelCleanupNote(null);
+    try {
+      const res = await fetch("/api/deploy/vercel/cleanup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          maxDelete: opts.maxDelete,
+          olderThanDays: opts.olderThanDays,
+          migrateLeadUrls: true,
+        }),
+      });
+      const data = (await res.json()) as {
+        deletedCount?: number;
+        failedCount?: number;
+        remainingDemoProjects?: number;
+        remainingTotalProjects?: number;
+        migratedLeadsCount?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Cleanup failed");
+
+      const deleted = data.deletedCount ?? 0;
+      const migrated = data.migratedLeadsCount ?? 0;
+      setVercelCleanupNote({
+        type: "success",
+        text:
+          deleted > 0
+            ? `Deleted ${deleted} old Vercel demo-* projects! Now at ${data.remainingTotalProjects ?? "?"} total projects (${data.remainingDemoProjects ?? 0} demo-* left)${migrated > 0 ? ` · Migrated ${migrated} leads to built-in /demo URLs` : ""}.`
+            : "No matching old demo-* projects found to delete.",
+      });
+      await handleScanVercelProjects();
+    } catch (err) {
+      setVercelCleanupNote({
+        type: "error",
+        text: err instanceof Error ? err.message : "Cleanup failed",
+      });
+    } finally {
+      setIsCleaningVercel(false);
+    }
   };
 
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
@@ -494,22 +595,78 @@ export function SettingsClient() {
               </div>
             </section>
 
-            {/* 3. Vercel Auto Go-Live */}
+            {/* 3. Live Demo Hosting (Unlimited Zero-Limit Edge + Optional Vercel API) */}
             <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
               <div className="mb-4 flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#10B981]/15 text-[#34D399]">
                   <Rocket className="h-4 w-4" />
                 </span>
                 <div>
-                  <h2 className="text-sm font-bold text-white">3. Vercel Live Deployments</h2>
+                  <h2 className="text-sm font-bold text-white">
+                    3. Live Demo Hosting (Unlimited Zero-Limit Edge + Vercel)
+                  </h2>
                   <p className="text-xs text-zinc-500">
-                    Deploys generated HTML5 sites directly via Vercel Deployments v13 REST API.
+                    Built-In Edge Hosting serves unlimited client demos at{" "}
+                    <code className="font-mono text-emerald-300">/demo/[slug]</code> on your main
+                    app with 0 extra Vercel projects and no 200-project Hobby cap.
                   </p>
                 </div>
               </div>
+
+              <div className="mb-4 grid gap-4 rounded-xl border border-[#10B981]/25 bg-[#0B0B0F] p-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1.5 block text-xs font-bold text-emerald-200">
+                    Demo Publishing Engine
+                  </label>
+                  <select
+                    value={form.demoHostingMode}
+                    onChange={(e) =>
+                      updateField(
+                        "demoHostingMode",
+                        e.target.value as SettingsPayload["demoHostingMode"]
+                      )
+                    }
+                    className="h-10 w-full rounded-xl border border-white/[0.1] bg-[#14141B] px-3 text-xs text-white focus:border-[#10B981] focus:outline-none"
+                  >
+                    <option value="built_in">
+                      Unlimited Built-In Edge Hosting (/demo/slug) — Recommended · 0 Project Limit · Instant
+                    </option>
+                    <option value="vercel_api">
+                      Standalone Vercel Project per Lead — Legacy (200 Project Hobby Cap · Auto-Failover)
+                    </option>
+                  </select>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+                    {form.demoHostingMode === "built_in"
+                      ? "Publishes unlimited demos instantaneously with Vercel Edge CDN caching, same-origin Claim Bar, and zero Hobby project limits."
+                      : "Creates a separate demo-*.vercel.app project per lead and automatically falls back to Built-In /demo hosting if Vercel hits its 200-project or daily cap."}
+                  </p>
+                </div>
+
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-zinc-200">
+                      Custom Demo Hosting Base URL (Optional)
+                    </label>
+                    <span className="font-mono text-[10px] text-zinc-500">DEMO_BASE_URL</span>
+                  </div>
+                  <input
+                    type="url"
+                    value={form.demoCustomBaseUrl}
+                    onChange={(e) => updateField("demoCustomBaseUrl", e.target.value)}
+                    placeholder="https://demos.youragency.com (auto-uses current cloud URL)"
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#14141B] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#10B981] focus:outline-none"
+                  />
+                  <p className="mt-1.5 text-[11px] text-zinc-500">
+                    Leave blank on Vercel Cloud to auto-use this site&apos;s domain, or paste a
+                    branded domain connected to this project (or your live cloud URL when working
+                    from localhost).
+                  </p>
+                </div>
+              </div>
+
               <div className="grid gap-4 sm:grid-cols-2">
                 <SecretInput
-                  label="Vercel Access Token"
+                  label="Vercel Access Token (Optional for Built-In Mode)"
                   envName="VERCEL_TOKEN"
                   value={form.vercelToken}
                   placeholder="vercel_token_..."
@@ -530,6 +687,95 @@ export function SettingsClient() {
                     className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
                   />
                 </div>
+              </div>
+
+              {/* Safe Vercel 200-Project Quota Manager */}
+              <div className="mt-4 rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold text-zinc-100">
+                      Vercel 200-Project Hobby Quota Cleaner
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-zinc-500">
+                      Free up old static <code className="font-mono text-zinc-300">demo-*</code>{" "}
+                      projects from your Vercel account in seconds. Never touches your main app or
+                      Git-linked projects.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleScanVercelProjects}
+                      disabled={isScanningVercel || isCleaningVercel || !form.vercelToken}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#14141B] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-[#F97316]/50 hover:text-white disabled:opacity-45"
+                    >
+                      {isScanningVercel ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5 text-[#FB923C]" />
+                      )}
+                      <span>Scan Vercel Projects</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCleanupVercelProjects({ maxDelete: 30, olderThanDays: 0 })
+                      }
+                      disabled={isCleaningVercel || isScanningVercel || !form.vercelToken}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/35 bg-red-500/12 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/20 disabled:opacity-45"
+                    >
+                      {isCleaningVercel ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5 text-red-400" />
+                      )}
+                      <span>Delete Oldest 30 demo-*</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCleanupVercelProjects({ maxDelete: 50, olderThanDays: 14 })
+                      }
+                      disabled={isCleaningVercel || isScanningVercel || !form.vercelToken}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-45"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-amber-400" />
+                      <span>Delete demo-* (&gt;14d)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {vercelScan && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3 text-[11px]">
+                    <span
+                      className={`rounded-md border px-2 py-0.5 font-mono font-semibold ${
+                        vercelScan.totalProjects >= 190
+                          ? "border-red-500/40 bg-red-500/15 text-red-300"
+                          : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                      }`}
+                    >
+                      {vercelScan.totalProjects} / 200 Vercel Projects
+                    </span>
+                    <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-amber-200">
+                      {vercelScan.demoProjectsCount} LeadForge demo-* removable
+                    </span>
+                    <span className="rounded-md border border-white/[0.08] bg-[#14141B] px-2 py-0.5 font-mono text-zinc-400">
+                      {vercelScan.protectedProjectsCount} protected apps untouched
+                    </span>
+                  </div>
+                )}
+
+                {vercelCleanupNote && (
+                  <div
+                    className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
+                      vercelCleanupNote.type === "success"
+                        ? "border-[#10B981]/35 bg-[#10B981]/10 text-emerald-200"
+                        : "border-red-500/35 bg-red-500/10 text-red-200"
+                    }`}
+                  >
+                    {vercelCleanupNote.text}
+                  </div>
+                )}
               </div>
             </section>
 
@@ -585,9 +831,60 @@ export function SettingsClient() {
                     ? "Recommended: Uses measured live website pain points in a short ~45-word human note with zero links in Email #1. Days 3, 6 & 10 follow-ups share your live demo link inside the same Re: thread."
                     : "Includes your live Vercel demo URL directly inside the very first cold email."}
                 </p>
+
+                {/* Primary-Inbox Deliverability & High-Reply Angle Controls */}
+                <div className="mt-4 grid gap-3 border-t border-white/[0.07] pt-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-bold text-amber-200">
+                      Cold Email Opening Angle (Pattern Interrupt)
+                    </label>
+                    <select
+                      value={form.emailAngle}
+                      onChange={(e) =>
+                        updateField(
+                          "emailAngle",
+                          e.target.value as SettingsPayload["emailAngle"]
+                        )
+                      }
+                      className="h-10 w-full rounded-xl border border-white/[0.1] bg-[#14141B] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                    >
+                      <option value="quick_question">
+                        Quick Question — 2-Line Human Opener (Highest Reply Rate · Default)
+                      </option>
+                      <option value="operational_hook">
+                        Operational / Website Pain-Point Hook (Live Scanned Issue First)
+                      </option>
+                      <option value="competitor_gap">
+                        Local Competitor &amp; Conversion Gap (Lost Quote/Call Angle)
+                      </option>
+                      <option value="auto_rotate">
+                        Auto-Rotate All 3 Angles (Prevents Gmail Duplicate Fingerprinting)
+                      </option>
+                    </select>
+                  </div>
+
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[#10B981]/30 bg-[#10B981]/[0.06] p-3 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={form.plainTextColdMode}
+                      onChange={(e) => updateField("plainTextColdMode", e.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded accent-[#10B981]"
+                    />
+                    <span>
+                      <strong className="block text-emerald-200">
+                        Primary-Inbox Pure Plain-Text Mode (Recommended ON)
+                      </strong>
+                      <span className="text-[11px] leading-relaxed text-zinc-300">
+                        Zero HTML cards, zero cross-domain tracking pixels &amp; zero mismatched
+                        redirect links on cold outreach. Real human demo visits are still tracked
+                        automatically when prospects open your live demo!
+                      </span>
+                    </span>
+                  </label>
+                </div>
               </div>
 
-              <div className="mb-4 grid gap-4 rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-4 sm:grid-cols-3">
+              <div className="mb-4 grid gap-4 rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-zinc-200">
                     Autopilot Send Delay (sec)
@@ -609,6 +906,21 @@ export function SettingsClient() {
                     Smart jittered delay between cold emails (25s recommended) to protect deliverability.
                   </p>
                 </div>
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.06] bg-[#14141B] p-3 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={form.sendInBusinessHoursOnly}
+                    onChange={(e) => updateField("sendInBusinessHoursOnly", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-sky-400"
+                  />
+                  <span>
+                    <strong className="block text-sky-200">Prime Local Hours Only</strong>
+                    <span className="text-[11px] text-zinc-500">
+                      Only auto-send during Mon–Fri 8:30 AM – 5:30 PM in each lead&apos;s US/CA/UK/AU/UAE timezone.
+                    </span>
+                  </span>
+                </label>
 
                 <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.06] bg-[#14141B] p-3 text-xs">
                   <input
@@ -810,6 +1122,27 @@ export function SettingsClient() {
                     placeholder={"Your Name\nFounder, Your Agency\nhttps://youragency.com"}
                     className="w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] p-3 text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
                   />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <label className="text-xs font-semibold text-amber-200">
+                      Agency Case Studies &amp; Proof Bullets (Auto-Used in Step 3 Emails &amp; Proposals)
+                    </label>
+                    <span className="font-mono text-[10px] text-zinc-500">CASE_STUDIES</span>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={form.agencyCaseStudies}
+                    onChange={(e) => updateField("agencyCaseStudies", e.target.value)}
+                    placeholder={
+                      "• Built custom ERP & billing software for a 15-staff lumber supplier — saved 8 hrs/wk on manual quotes\n• Launched 24/7 AI lead receptionist for a Texas HVAC company — booked 19 extra calls in 30 days\n• Redesigned mobile site + instant quote calculator for a Toronto dental clinic — +42% bookings"
+                    }
+                    className="w-full rounded-xl border border-amber-500/20 bg-[#0B0B0F] p-3 text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Add 2–4 real wins or delivery stats here — AI automatically weaves the most relevant proof point into Step 3 follow-ups and custom `/proposal/[slug]` pages to build instant trust.
+                  </p>
                 </div>
               </div>
             </section>

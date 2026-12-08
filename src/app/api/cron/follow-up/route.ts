@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { sendNextSequenceStepForLead } from "@/lib/sequence";
 import { getEffectiveSettings } from "@/lib/settings";
+import { getLeadLocalTimeInfo } from "@/lib/timezone";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -75,6 +76,21 @@ async function runFollowUpSweep(req: NextRequest) {
   }> = [];
 
   for (const lead of dueLeads) {
+    if (settings.sendInBusinessHoursOnly) {
+      const localInfo = getLeadLocalTimeInfo(lead.city, lead.targetCountry, now);
+      if (!localInfo.isPrimeBusinessHours) {
+        results.push({
+          leadId: lead.id,
+          businessName: lead.businessName,
+          recipient: lead.extractedEmail ?? "",
+          step: lead.sequenceStep,
+          provider: "none",
+          status: "skipped",
+          reason: `Deferred — client local time is ${localInfo.dayShort} ${localInfo.formattedTime} (${localInfo.statusLabel})`,
+        });
+        continue;
+      }
+    }
     try {
       const res = await sendNextSequenceStepForLead({
         leadId: lead.id,

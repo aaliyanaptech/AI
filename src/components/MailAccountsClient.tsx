@@ -206,6 +206,47 @@ export function MailAccountsClient() {
   const [isVerifying, setIsVerifying] = useState(false);
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [banner, setBanner] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [checkingDnsEmail, setCheckingDnsEmail] = useState<string | null>(null);
+  const [dnsReport, setDnsReport] = useState<{
+    domain: string;
+    score: number;
+    summary: string;
+    checks: Array<{
+      key: string;
+      label: string;
+      status: "pass" | "warn" | "fail";
+      record: string | null;
+      detail: string;
+      fixHost?: string;
+      fixType?: string;
+      fixValue?: string;
+    }>;
+  } | null>(null);
+
+  const runDnsDeliverabilityCheck = async (emailOrDomain: string) => {
+    setCheckingDnsEmail(emailOrDomain);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/mail-accounts/dns-check", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ emailOrDomain }),
+      });
+      const data = (await res.json()) as {
+        report?: typeof dnsReport;
+        error?: string;
+      };
+      if (!res.ok || !data.report) throw new Error(data.error || "DNS check failed");
+      setDnsReport(data.report);
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not check DNS records",
+      });
+    } finally {
+      setCheckingDnsEmail(null);
+    }
+  };
 
   const loadAccounts = useCallback(async () => {
     try {
@@ -1454,6 +1495,19 @@ export function MailAccountsClient() {
                       )}
                       <button
                         type="button"
+                        onClick={() => void runDnsDeliverabilityCheck(acc.email)}
+                        disabled={checkingDnsEmail === acc.email}
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-60"
+                      >
+                        {checkingDnsEmail === acc.email ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="h-3 w-3" />
+                        )}
+                        <span>Check DNS</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => runLiveTest("verify", acc.id)}
                         disabled={isVerifying}
                         className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.08]"
@@ -1473,6 +1527,95 @@ export function MailAccountsClient() {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* LIVE SPF / DKIM / DMARC DOMAIN DELIVERABILITY REPORT */}
+          {dnsReport && (
+            <div className="mt-5 rounded-2xl border border-white/[0.1] bg-[#0B0B0F] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                    Primary-Inbox DNS Health · {dnsReport.domain}
+                  </span>
+                  <p className="mt-0.5 text-xs text-zinc-300">{dnsReport.summary}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded-xl border px-3 py-1 font-mono text-sm font-extrabold ${
+                      dnsReport.score >= 90
+                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : dnsReport.score >= 70
+                          ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                          : "border-red-500/40 bg-red-500/15 text-red-300"
+                    }`}
+                  >
+                    {dnsReport.score}/100
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDnsReport(null)}
+                    className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-zinc-400 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {dnsReport.checks.map((chk) => (
+                  <div
+                    key={chk.key}
+                    className={`rounded-xl border p-3 text-xs ${
+                      chk.status === "pass"
+                        ? "border-emerald-500/25 bg-emerald-500/[0.05]"
+                        : chk.status === "warn"
+                          ? "border-amber-500/30 bg-amber-500/[0.06]"
+                          : "border-red-500/35 bg-red-500/[0.06]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white">{chk.label}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                          chk.status === "pass"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : chk.status === "warn"
+                              ? "bg-amber-500/20 text-amber-300"
+                              : "bg-red-500/20 text-red-300"
+                        }`}
+                      >
+                        {chk.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-zinc-300">{chk.detail}</p>
+                    {chk.record && (
+                      <p className="mt-1.5 break-all rounded-lg bg-black/40 px-2 py-1 font-mono text-[10px] text-zinc-400">
+                        {chk.record}
+                      </p>
+                    )}
+                    {chk.fixValue && (
+                      <div className="mt-2 rounded-lg border border-white/10 bg-[#14141B] p-2">
+                        <div className="flex items-center justify-between text-[10px] font-semibold text-amber-300">
+                          <span>
+                            Add {chk.fixType} Record (Host: <code>{chk.fixHost}</code>)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void navigator.clipboard.writeText(chk.fixValue || "")}
+                            className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white hover:bg-white/20"
+                          >
+                            Copy Value
+                          </button>
+                        </div>
+                        <p className="mt-1 break-all font-mono text-[10px] text-zinc-200">
+                          {chk.fixValue}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </section>

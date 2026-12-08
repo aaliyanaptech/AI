@@ -28,15 +28,21 @@ import {
   RefreshCw,
   BarChart3,
   Download,
+  Upload,
+  Columns3,
+  UserCheck,
 } from "lucide-react";
 import {
   buildShortLinkedInDm,
+  classifyEmailInboxType,
   normalizeOfferTrack,
   OFFER_PROFILES,
   resolveLeadCountry,
 } from "@/lib/offer-country";
-import type { EmailStatus, LeadDTO } from "@/lib/types";
+import { getLeadLocalTimeInfo } from "@/lib/timezone";
+import type { DealStageOverride, EmailStatus, LeadDTO } from "@/lib/types";
 import { CampaignAnalyticsPanel, exportLeadsToCsv } from "./CampaignAnalyticsPanel";
+import { DealPipelineBoard } from "./DealPipelineBoard";
 
 interface LeadTableAndCardsProps {
   leads: LeadDTO[];
@@ -60,6 +66,15 @@ interface LeadTableAndCardsProps {
   onFollowUpHotOpeners: () => Promise<void>;
   onRunFullAutopilot: () => Promise<void>;
   onStopAutopilot: () => void;
+  onOpenCsvImport?: () => void;
+  onUpdateLeadCrm?: (
+    leadId: string,
+    updates: {
+      dealValue?: number;
+      dealStage?: DealStageOverride;
+      privateNotes?: string | null;
+    }
+  ) => Promise<void>;
 }
 
 function WebsiteStatusBadge({ status }: { status: LeadDTO["websiteStatus"] }) {
@@ -168,8 +183,10 @@ export function LeadTableAndCards({
   onFollowUpHotOpeners,
   onRunFullAutopilot,
   onStopAutopilot,
+  onOpenCsvImport,
+  onUpdateLeadCrm,
 }: LeadTableAndCardsProps) {
-  const [viewMode, setViewMode] = useState<"table" | "cards">("table");
+  const [viewMode, setViewMode] = useState<"table" | "cards" | "pipeline">("table");
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -302,7 +319,7 @@ export function LeadTableAndCards({
           className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-500"
         >
           <Rocket className="h-3.5 w-3.5" />
-          <span>Deploy Vercel</span>
+          <span>Publish Live</span>
         </button>
       );
     }
@@ -461,6 +478,18 @@ export function LeadTableAndCards({
               <span>Analytics</span>
             </button>
 
+            {onOpenCsvImport && (
+              <button
+                type="button"
+                onClick={onOpenCsvImport}
+                title="Import leads from Apollo, LinkedIn Sales Navigator, or Excel CSV"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-200 transition hover:bg-emerald-500/22"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Import CSV</span>
+              </button>
+            )}
+
             {leads.length > 0 && (
               <button
                 type="button"
@@ -545,25 +574,43 @@ export function LeadTableAndCards({
                 type="button"
                 onClick={() => setViewMode("table")}
                 aria-label="Table view"
-                className={`rounded-lg p-1.5 transition ${
+                title="Table view"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
                   viewMode === "table"
                     ? "bg-white/[0.1] text-white"
                     : "text-zinc-500 hover:text-zinc-300"
                 }`}
               >
-                <List className="h-4 w-4" />
+                <List className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Table</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode("cards")}
                 aria-label="Card view"
-                className={`rounded-lg p-1.5 transition ${
+                title="Card view"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
                   viewMode === "cards"
                     ? "bg-white/[0.1] text-white"
                     : "text-zinc-500 hover:text-zinc-300"
                 }`}
               >
-                <LayoutGrid className="h-4 w-4" />
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Cards</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("pipeline")}
+                aria-label="Pipeline Kanban CRM view"
+                title="Visual Deal Pipeline Kanban CRM"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
+                  viewMode === "pipeline"
+                    ? "bg-[#F97316]/20 text-[#FB923C] ring-1 ring-[#F97316]/40"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+              >
+                <Columns3 className="h-3.5 w-3.5" />
+                <span>Pipeline</span>
               </button>
             </div>
           </div>
@@ -632,20 +679,41 @@ export function LeadTableAndCards({
                         {(() => {
                           const offer = OFFER_PROFILES[normalizeOfferTrack(lead.offerType)];
                           const country = resolveLeadCountry(lead.targetCountry, lead.city);
+                          const localTime = getLeadLocalTimeInfo(lead.city, lead.targetCountry);
                           return (
-                            <span
-                              className={`rounded border px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase ${
-                                offer.id === "erp_system"
-                                  ? "border-amber-400/35 bg-amber-500/12 text-amber-300"
-                                  : offer.id === "ai_automation"
-                                    ? "border-violet-400/35 bg-violet-500/12 text-violet-300"
-                                    : offer.id === "client_portal"
-                                      ? "border-sky-400/35 bg-sky-500/12 text-sky-300"
-                                      : "border-white/10 bg-white/[0.04] text-zinc-400"
-                              }`}
-                            >
-                              {offer.shortBadge} · {country.shortLabel}
-                            </span>
+                            <>
+                              <span
+                                className={`rounded border px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase ${
+                                  offer.id === "erp_system"
+                                    ? "border-amber-400/35 bg-amber-500/12 text-amber-300"
+                                    : offer.id === "ai_automation"
+                                      ? "border-violet-400/35 bg-violet-500/12 text-violet-300"
+                                      : offer.id === "client_portal"
+                                        ? "border-sky-400/35 bg-sky-500/12 text-sky-300"
+                                        : "border-white/10 bg-white/[0.04] text-zinc-400"
+                                }`}
+                              >
+                                {offer.shortBadge} · {country.shortLabel}
+                              </span>
+                              <span
+                                title={`Client local time: ${localTime.dayShort} ${localTime.formattedTime} (${localTime.timeZone})`}
+                                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.2 font-mono text-[9px] font-semibold ${
+                                  localTime.isPrimeBusinessHours
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : "border-white/[0.08] bg-white/[0.03] text-zinc-500"
+                                }`}
+                              >
+                                <Clock className="h-2.5 w-2.5" />
+                                <span>
+                                  {localTime.formattedTime} · {localTime.statusLabel}
+                                </span>
+                              </span>
+                              {lead.dealStage === "WON" && (
+                                <span className="rounded border border-[#10B981]/40 bg-[#10B981]/15 px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase text-[#34D399]">
+                                  Won{lead.dealValue ? ` $${lead.dealValue.toLocaleString()}` : ""}
+                                </span>
+                              )}
+                            </>
                           );
                         })()}
                       </div>
@@ -738,15 +806,45 @@ export function LeadTableAndCards({
                   {/* Extracted Email */}
                   <td className="px-4 py-4">
                     {lead.extractedEmail ? (
-                      <div className="flex flex-col">
+                      <div className="flex flex-col items-start gap-1">
                         <span className="max-w-[200px] truncate font-mono text-xs text-zinc-200">
                           {lead.extractedEmail}
                         </span>
-                        {lead.emailSource && (
-                          <span className="mt-0.5 text-[10px] text-zinc-500">
-                            via {lead.emailSource.replace(/_/g, " ")}
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(() => {
+                            const inboxType = classifyEmailInboxType(
+                              lead.extractedEmail,
+                              lead.contactName
+                            );
+                            if (inboxType === "owner_direct") {
+                              return (
+                                <span
+                                  title="Personal/direct owner inbox — highest reply rate"
+                                  className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-1.5 py-0.5 text-[9px] font-bold text-[#34D399]"
+                                >
+                                  <UserCheck className="h-2.5 w-2.5" />
+                                  <span>Owner Direct</span>
+                                </span>
+                              );
+                            }
+                            if (inboxType === "generic_role") {
+                              return (
+                                <span
+                                  title="Shared role inbox (info@/sales@) — lower reply rate than direct owner email"
+                                  className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[9px] font-semibold text-zinc-400"
+                                >
+                                  Generic Inbox
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                          {lead.emailSource && (
+                            <span className="text-[10px] text-zinc-500">
+                              via {lead.emailSource.replace(/_/g, " ")}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     ) : (
                       <button
@@ -789,7 +887,7 @@ export function LeadTableAndCards({
                         className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
                       >
                         <Eye className="h-3 w-3" />
-                        <span>Built — Ready for Vercel</span>
+                        <span>Built — Ready to Publish</span>
                       </button>
                     ) : (
                       <span className="text-xs text-zinc-600">Not built yet</span>
@@ -971,12 +1069,36 @@ export function LeadTableAndCards({
                   )}
                 </div>
 
-                <div className="space-y-1 rounded-xl border border-white/[0.05] bg-[#14141B] p-3 text-xs">
+                <div className="space-y-1.5 rounded-xl border border-white/[0.05] bg-[#14141B] p-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-500">Email</span>
-                    <span className="truncate font-mono text-zinc-200">
-                      {lead.extractedEmail ?? "Not found"}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {lead.extractedEmail &&
+                        classifyEmailInboxType(lead.extractedEmail, lead.contactName) ===
+                          "owner_direct" && (
+                          <span className="shrink-0 rounded-full bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-bold text-[#34D399]">
+                            Direct
+                          </span>
+                        )}
+                      <span className="truncate font-mono text-zinc-200">
+                        {lead.extractedEmail ?? "Not found"}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">Local Time</span>
+                    {(() => {
+                      const lt = getLeadLocalTimeInfo(lead.city, lead.targetCountry);
+                      return (
+                        <span
+                          className={`font-mono text-[11px] font-semibold ${
+                            lt.isPrimeBusinessHours ? "text-emerald-300" : "text-zinc-400"
+                          }`}
+                        >
+                          {lt.dayShort} {lt.formattedTime} · {lt.statusLabel}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-zinc-500">Live Vercel URL</span>
@@ -1011,6 +1133,16 @@ export function LeadTableAndCards({
             </div>
           ))}
         </div>
+      )}
+
+      {/* PIPELINE KANBAN CRM VIEW */}
+      {!isLoading && filteredLeads.length > 0 && viewMode === "pipeline" && (
+        <DealPipelineBoard
+          leads={filteredLeads}
+          busyLeadIds={busyLeadIds}
+          onInspectLead={onInspectLead}
+          onUpdateLeadCrm={onUpdateLeadCrm}
+        />
       )}
     </section>
   );

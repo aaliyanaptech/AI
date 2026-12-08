@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type {
   ActivityLogItem,
+  DealStageOverride,
   IntegrationStatusSummary,
   LeadDTO,
   RealtimeEventPayload,
@@ -27,6 +28,7 @@ import { PipelineStepper } from "./PipelineStepper";
 import { LeadFinderPanel } from "./LeadFinderPanel";
 import { LeadTableAndCards } from "./LeadTableAndCards";
 import { LeadInspectorDrawer } from "./LeadInspectorDrawer";
+import { CsvImportModal } from "./CsvImportModal";
 
 interface ToastMessage {
   id: string;
@@ -64,6 +66,7 @@ export function DashboardClient() {
 
   const [inspectedLeadId, setInspectedLeadId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"overview" | "website" | "thread">("overview");
+  const [csvModalOpen, setCsvModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = useCallback(
@@ -113,6 +116,12 @@ export function DashboardClient() {
           draftReplySubject: updated.draftReplySubject ?? existing.draftReplySubject ?? null,
           draftReplyBody: updated.draftReplyBody ?? existing.draftReplyBody ?? null,
           proposal: updated.proposal ?? existing.proposal ?? null,
+          offerType: updated.offerType ?? existing.offerType,
+          targetCountry: updated.targetCountry ?? existing.targetCountry,
+          dealValue: updated.dealValue ?? existing.dealValue ?? 0,
+          dealStage: updated.dealStage ?? existing.dealStage ?? "",
+          privateNotes:
+            updated.privateNotes !== undefined ? updated.privateNotes : existing.privateNotes ?? null,
         };
         return prev.map((l) => (l.id === updated.id ? merged : l));
       }
@@ -300,17 +309,26 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leadId }),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; demoUrl?: string; error?: string };
+      const data = (await res.json()) as {
+        lead?: LeadDTO;
+        demoUrl?: string;
+        fallbackNote?: string;
+        error?: string;
+      };
       if (!res.ok || !data.lead) {
-        throw new Error(data.error || "Vercel deployment failed");
+        throw new Error(data.error || "Live deployment failed");
       }
       upsertLeadInState(data.lead);
-      pushToast("success", `${data.lead.businessName} Deployed Live!`, data.demoUrl);
+      pushToast(
+        "success",
+        `${data.lead.businessName} Published Live!`,
+        data.fallbackNote ? `${data.fallbackNote} · ${data.demoUrl}` : data.demoUrl
+      );
       return data.lead;
     } catch (err) {
       pushToast(
         "error",
-        "Vercel Deploy Failed",
+        "Live Publish Failed",
         err instanceof Error ? err.message : "Unknown error"
       );
       return null;
@@ -319,15 +337,34 @@ export function DashboardClient() {
     }
   };
 
-  const handleSendOutreach = async (leadId: string): Promise<LeadDTO | null> => {
+  const handleSendOutreach = async (
+    leadId: string,
+    options?: { respectBusinessHours?: boolean }
+  ): Promise<{ lead: LeadDTO | null; deferred?: boolean }> => {
     setLeadBusy(leadId, "Sending Email...");
     try {
       const res = await fetch("/api/outreach/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ leadId }),
+        body: JSON.stringify({
+          leadId,
+          respectBusinessHours: Boolean(options?.respectBusinessHours),
+        }),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; provider?: string; error?: string };
+      const data = (await res.json()) as {
+        lead?: LeadDTO;
+        provider?: string;
+        deferred?: boolean;
+        error?: string;
+      };
+      if (res.status === 409 && data.deferred) {
+        pushToast(
+          "info",
+          "Paused (Client Off-Hours)",
+          data.error || "Waiting for client local business hours (8:30 AM – 5:30 PM)."
+        );
+        return { lead: null, deferred: true };
+      }
       if (!res.ok || !data.lead) {
         throw new Error(data.error || "Outreach failed");
       }
@@ -337,10 +374,10 @@ export function DashboardClient() {
         `Live email sent to ${data.lead.businessName}`,
         `Delivered via ${data.provider} · 24h auto follow-up queued`
       );
-      return data.lead;
+      return { lead: data.lead };
     } catch (err) {
       pushToast("error", "Outreach Failed", err instanceof Error ? err.message : "Unknown error");
-      return null;
+      return { lead: null };
     } finally {
       setLeadBusy(leadId, null);
     }
@@ -355,6 +392,7 @@ export function DashboardClient() {
     let deployedCount = 0;
     let emailedNow = 0;
     let skippedNoEmail = 0;
+    let deferredOffHours = 0;
 
     pushToast(
       "info",
@@ -404,13 +442,17 @@ export function DashboardClient() {
 
         if (stopAutoRef.current) break;
 
-        // Stage 6: Live Outreach Email (only when a real email exists)
+        // Stage 6: Live Outreach Email (only when a real email exists; respects Prime Hours setting)
         if (current.emailStatus === "NOT_SENT") {
           if (current.extractedEmail) {
-            const sent = await handleSendOutreach(current.id);
-            if (sent) {
+            const sentResult = await handleSendOutreach(current.id, {
+              respectBusinessHours: true,
+            });
+            if (sentResult.lead) {
               emailedNow++;
               sentEmailThisTurn = true;
+            } else if (sentResult.deferred) {
+              deferredOffHours++;
             }
           } else {
             skippedNoEmail++;
@@ -449,6 +491,7 @@ export function DashboardClient() {
         if (builtCount > 0) parts.push(`${builtCount} built`);
         if (deployedCount > 0) parts.push(`${deployedCount} live`);
         if (emailedNow > 0) parts.push(`${emailedNow} emailed`);
+        if (deferredOffHours > 0) parts.push(`${deferredOffHours} deferred (off-hours)`);
         if (skippedNoEmail > 0) parts.push(`${skippedNoEmail} without email`);
         pushToast(
           "success",
@@ -887,6 +930,37 @@ export function DashboardClient() {
     }
   };
 
+  const handleUpdateLeadCrm = async (
+    leadId: string,
+    updates: {
+      dealValue?: number;
+      dealStage?: DealStageOverride;
+      privateNotes?: string | null;
+    }
+  ) => {
+    try {
+      const res = await fetch(`/api/leads/${leadId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      });
+      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      if (!res.ok || !data.lead) throw new Error(data.error || "Failed to save CRM details");
+      upsertLeadInState(data.lead);
+      pushToast(
+        "success",
+        updates.dealStage === "WON"
+          ? `Closed Won: ${data.lead.businessName}!`
+          : "CRM Deal Saved",
+        data.lead.dealValue
+          ? `Deal value: $${data.lead.dealValue.toLocaleString()}`
+          : "Pipeline stage & notes updated."
+      );
+    } catch (err) {
+      pushToast("error", "CRM Update Failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
   const handleDeleteLead = async (leadId: string) => {
     try {
       const res = await fetch(`/api/leads/${leadId}`, { method: "DELETE" });
@@ -1150,8 +1224,28 @@ export function DashboardClient() {
           onFollowUpHotOpeners={handleFollowUpHotOpeners}
           onRunFullAutopilot={handleRunFullAutopilot}
           onStopAutopilot={handleStopAutopilot}
+          onOpenCsvImport={() => setCsvModalOpen(true)}
+          onUpdateLeadCrm={handleUpdateLeadCrm}
         />
       </main>
+
+      {/* Bulk CSV / Apollo / Sales Navigator Importer Modal */}
+      <CsvImportModal
+        open={csvModalOpen}
+        onClose={() => setCsvModalOpen(false)}
+        onImported={(importedLeads, summary) => {
+          for (const l of importedLeads) {
+            upsertLeadInState(l);
+          }
+          pushToast(
+            "success",
+            `Imported ${summary.importedCount} CSV Lead${summary.importedCount === 1 ? "" : "s"}`,
+            summary.duplicatesSkipped > 0
+              ? `Skipped ${summary.duplicatesSkipped} duplicate(s). Ready for Autopilot!`
+              : "Ready for AI Build, Deploy & Primary-Inbox Outreach!"
+          );
+        }}
+      />
 
       {/* Slide-Over Lead Inspector Drawer */}
       <LeadInspectorDrawer
@@ -1176,6 +1270,7 @@ export function DashboardClient() {
         onGenerateProposal={handleGenerateProposal}
         onUpdateEmail={handleUpdateEmail}
         onUpdateLeadPitch={handleUpdateLeadPitch}
+        onUpdateLeadCrm={handleUpdateLeadCrm}
       />
 
       {/* Toast Stack */}

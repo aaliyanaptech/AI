@@ -33,6 +33,7 @@ export interface SendEmailInput {
   references?: string[];
   ignoreDailyLimit?: boolean;
   skipSentSync?: boolean;
+  plainTextOnly?: boolean;
 }
 
 export interface SendEmailResult {
@@ -65,23 +66,52 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * Ultra-clean 2-3 line human plain-text signature for Cold Emails (ZERO URLs, ZERO HTML cards)
+ * to keep Primary Inbox placement maximal on Gmail and Outlook.
+ */
+function buildMinimalColdPlainSignature(sig?: SignatureConfig, fallbackCompany?: string): string {
+  const name = (sig?.fullName ?? "").trim();
+  const company = (sig?.company ?? fallbackCompany ?? "").trim();
+  const title = (sig?.title ?? "").trim();
+  const lines: string[] = [];
+  if (name) lines.push(name);
+  if (title && company) lines.push(`${title}, ${company}`);
+  else if (company) lines.push(company);
+  else if (title) lines.push(title);
+  return lines.join("\n");
+}
+
 export function buildFinalEmailBodies(
   rawText: string,
   sig?: SignatureConfig,
-  tracking?: EmailTrackingOptions
+  tracking?: EmailTrackingOptions,
+  options?: { plainTextOnly?: boolean; fallbackCompany?: string }
 ): {
   finalText: string;
   finalHtml: string;
   finalHtmlWithoutPixel: string;
 } {
   let bodyOnly = rawText.trim();
-  const plainSig = sig && hasSignatureContent(sig) ? buildPlainTextSignature(sig) : "";
+  const plainSig = options?.plainTextOnly
+    ? buildMinimalColdPlainSignature(sig, options.fallbackCompany)
+    : sig && hasSignatureContent(sig)
+      ? buildPlainTextSignature(sig)
+      : "";
 
   if (plainSig && bodyOnly.endsWith(plainSig)) {
     bodyOnly = bodyOnly.slice(0, bodyOnly.length - plainSig.length).trimEnd();
   }
 
-  const finalText = plainSig ? `${bodyOnly}\n\n--\n${plainSig}` : bodyOnly;
+  const finalText = plainSig ? `${bodyOnly}\n\n${options?.plainTextOnly ? "" : "--\n"}${plainSig}` : bodyOnly;
+
+  if (options?.plainTextOnly) {
+    return {
+      finalText,
+      finalHtml: "",
+      finalHtmlWithoutPixel: "",
+    };
+  }
 
   const normalizedTrackedTarget = (tracking?.trackedTargetUrl ?? "")
     .trim()
@@ -243,8 +273,9 @@ export async function sendViaConnection(params: {
   inReplyTo?: string;
   references?: string[];
   skipSentSync?: boolean;
+  plainTextOnly?: boolean;
 }): Promise<SendEmailResult> {
-  const { conn, to, subject, text, storedAccount, tracking, skipSentSync } = params;
+  const { conn, to, subject, text, storedAccount, tracking, skipSentSync, plainTextOnly } = params;
   const inReplyTo = normalizeRfcMessageId(params.inReplyTo);
   const references = (params.references ?? [])
     .map((id) => normalizeRfcMessageId(id))
@@ -253,7 +284,8 @@ export async function sendViaConnection(params: {
   const { finalText, finalHtml, finalHtmlWithoutPixel } = buildFinalEmailBodies(
     text,
     conn.signature,
-    tracking
+    plainTextOnly ? undefined : tracking,
+    { plainTextOnly, fallbackCompany: conn.displayName }
   );
 
   if (storedAccount?.authType === "oauth2") {
@@ -305,7 +337,7 @@ export async function sendViaConnection(params: {
         to: [to],
         subject,
         text: finalText,
-        html: finalHtml,
+        ...(plainTextOnly || !finalHtml ? {} : { html: finalHtml }),
         reply_to: replyTo,
         ...(Object.keys(threadHeaders).length > 0 ? { headers: threadHeaders } : {}),
       }),
@@ -334,12 +366,12 @@ export async function sendViaConnection(params: {
       replyTo,
       subject,
       text: finalText,
-      html: finalHtml,
+      ...(plainTextOnly || !finalHtml ? {} : { html: finalHtml }),
       ...(inReplyTo ? { inReplyTo } : {}),
       ...(references.length > 0 ? { references: references.join(" ") } : {}),
     });
 
-    // Save a pixel-free copy into Hostinger/Titan/Zoho IMAP Sent folder
+    // Save a clean copy into Hostinger/Titan/Zoho IMAP Sent folder
     // unless skipSentSync is set (e.g., internal hot-lead alerts to yourself)
     if (!skipSentSync) {
       await appendSentCopyToImap({
@@ -352,7 +384,7 @@ export async function sendViaConnection(params: {
         replyTo,
         subject,
         text: finalText,
-        html: finalHtmlWithoutPixel,
+        ...(plainTextOnly || !finalHtmlWithoutPixel ? {} : { html: finalHtmlWithoutPixel }),
         messageId: info.messageId,
         inReplyTo,
         references,
@@ -385,6 +417,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
     references,
     ignoreDailyLimit,
     skipSentSync,
+    plainTextOnly,
   } = input;
 
   let activeAccount: EmailAccountRecord | null = accountOverride ?? null;
@@ -426,6 +459,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       inReplyTo,
       references,
       skipSentSync,
+      plainTextOnly,
     });
     if (!ignoreDailyLimit) {
       await recordMailboxSend(activeAccount.id).catch(() => {});
@@ -456,6 +490,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       inReplyTo,
       references,
       skipSentSync,
+      plainTextOnly,
     });
   }
 
@@ -479,6 +514,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Sen
       inReplyTo,
       references,
       skipSentSync,
+      plainTextOnly,
     });
   }
 

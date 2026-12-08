@@ -501,3 +501,74 @@ export function buildShortLinkedInDm(params: {
 
   return `${greet} — built a quick preview for ${tinyBiz}. Mind if I share the link?`.slice(0, limit);
 }
+
+const GENERIC_ROLE_PREFIXES = new Set([
+  "info",
+  "sales",
+  "contact",
+  "admin",
+  "support",
+  "office",
+  "hello",
+  "help",
+  "billing",
+  "accounts",
+  "accounting",
+  "frontdesk",
+  "reception",
+  "service",
+  "services",
+  "team",
+  "enquiries",
+  "inquiries",
+  "inquiry",
+  "enquiry",
+  "bookings",
+  "booking",
+  "appointments",
+  "orders",
+  "quotes",
+  "estimates",
+  "marketing",
+  "mail",
+  "general",
+  "customerservice",
+  "care",
+  "hr",
+  "jobs",
+  "careers",
+  "webmaster",
+  "noreply",
+  "no-reply",
+]);
+
+/**
+ * Pure client- and server-safe classifier distinguishing direct personal/owner inboxes
+ * (e.g. david@company.com, j.smith@company.com) from shared role inboxes (info@, sales@).
+ */
+export function classifyEmailInboxType(
+  email?: string | null,
+  contactName?: string | null
+): "owner_direct" | "generic_role" | "none" {
+  const clean = (email ?? "").trim().toLowerCase();
+  const atIdx = clean.indexOf("@");
+  if (atIdx <= 0) return "none";
+  const local = clean.slice(0, atIdx).replace(/\+.*$/, "");
+  if (!local) return "none";
+  if (GENERIC_ROLE_PREFIXES.has(local)) return "generic_role";
+
+  const firstToken = (contactName ?? "")
+    .replace(/^Dr\.\s+/i, "")
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)[0];
+  if (firstToken && firstToken.length >= 2 && local.includes(firstToken)) {
+    return "owner_direct";
+  }
+
+  if (/^[a-z]{1,18}[._-][a-z]{2,18}$/.test(local) || /^[a-z]{2,18}$/.test(local)) {
+    return "owner_direct";
+  }
+
+  return "generic_role";
+}

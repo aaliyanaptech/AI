@@ -1,5 +1,6 @@
 import { extractPersonNameFromHtml } from "./contact-name";
 import type { EffectiveSettings } from "./settings";
+import { classifyEmailInboxType } from "./deliverability";
 import { emitActivityLog } from "./realtime";
 import {
   slugifyBusiness,
@@ -84,7 +85,8 @@ const IGNORED_EMAIL_PATTERNS = [
 
 function cleanEmailCandidates(rawEmails: string[]): string | null {
   const seen = new Set<string>();
-  const preferred: string[] = [];
+  const ownerDirect: string[] = [];
+  const rolePreferred: string[] = [];
   const secondary: string[] = [];
 
   for (const raw of rawEmails) {
@@ -93,14 +95,17 @@ function cleanEmailCandidates(rawEmails: string[]): string | null {
     if (IGNORED_EMAIL_PATTERNS.some((rx) => rx.test(email))) continue;
     seen.add(email);
 
-    if (/^(hello|info|contact|booking|appointments|support|sales|office|team|hi)@/.test(email)) {
-      preferred.push(email);
+    // Prioritize direct decision-maker / owner emails (e.g. david@company.com) over generic info@/sales@!
+    if (classifyEmailInboxType(email) === "owner_direct") {
+      ownerDirect.push(email);
+    } else if (/^(hello|info|contact|booking|appointments|sales|office|quotes|estimates|enquiries)@/.test(email)) {
+      rolePreferred.push(email);
     } else {
       secondary.push(email);
     }
   }
 
-  return preferred[0] ?? secondary[0] ?? null;
+  return ownerDirect[0] ?? rolePreferred[0] ?? secondary[0] ?? null;
 }
 
 function decodeHtmlEntities(input: string): string {

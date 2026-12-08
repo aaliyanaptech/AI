@@ -56,6 +56,17 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     extra?.websiteDesignStyle === "clean_editorial" ? "clean_editorial" : "3d_luxury";
   const defaultOfferType = normalizeOfferTrack(extra?.defaultOfferType);
   const defaultCountry = normalizeCountryCode(extra?.defaultCountry);
+  const validAngles: EffectiveSettings["emailAngle"][] = [
+    "quick_question",
+    "operational_hook",
+    "competitor_gap",
+    "auto_rotate",
+  ];
+  const emailAngle: EffectiveSettings["emailAngle"] = validAngles.includes(
+    (extra?.emailAngle ?? "quick_question") as EffectiveSettings["emailAngle"]
+  )
+    ? ((extra?.emailAngle ?? "quick_question") as EffectiveSettings["emailAngle"])
+    : "quick_question";
 
   const hostVercelProjectId = (process.env.VERCEL_PROJECT_ID ?? "").trim();
   const rawVercelProjectId =
@@ -64,6 +75,19 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
       : pick(rowExists, row?.vercelProjectId, "VERCEL_PROJECT_ID");
   const safeVercelProjectId =
     hostVercelProjectId && rawVercelProjectId === hostVercelProjectId ? "" : rawVercelProjectId;
+
+  const rawDemoMode = (
+    extra?.demoHostingMode ??
+    process.env.DEMO_HOSTING_MODE ??
+    "built_in"
+  ).trim();
+  const demoHostingMode: EffectiveSettings["demoHostingMode"] =
+    rawDemoMode === "vercel_api" ? "vercel_api" : "built_in";
+  const demoCustomBaseUrl = pick(
+    extraExists,
+    extra?.demoCustomBaseUrl,
+    "DEMO_BASE_URL"
+  ).replace(/\/+$/, "");
 
   return {
     serperApiKey: pick(extraExists, extra?.serperApiKey, "SERPER_API_KEY"),
@@ -80,11 +104,17 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     defaultOfferType,
     defaultCountry,
     outreachStyle,
+    plainTextColdMode: extra?.plainTextColdMode ?? true,
+    emailAngle,
+    sendInBusinessHoursOnly: extra?.sendInBusinessHoursOnly ?? false,
+    agencyCaseStudies: (extra?.agencyCaseStudies ?? "").trim(),
     enableMailboxRotation: extra?.enableMailboxRotation ?? false,
     sendDelaySeconds: Math.max(0, Math.min(180, extra?.sendDelaySeconds ?? 25)),
     autoSyncReplies: extra?.autoSyncReplies ?? true,
     alertEmail: (extra?.alertEmail ?? process.env.ALERT_EMAIL ?? "").trim(),
     enableEmailAlerts: extra?.enableEmailAlerts ?? true,
+    demoHostingMode,
+    demoCustomBaseUrl,
     vercelToken: pick(rowExists, row?.vercelToken, "VERCEL_TOKEN"),
     vercelProjectId: safeVercelProjectId,
     smtpHost: pick(rowExists, row?.smtpHost, "SMTP_HOST"),
@@ -133,9 +163,12 @@ export function getIntegrationStatus(
     else if (settings.openaiApiKey) aiModel = "openai";
   }
 
-  const deployment: IntegrationStatusSummary["deployment"] = settings.vercelToken
-    ? "vercel"
-    : "unconfigured";
+  const deployment: IntegrationStatusSummary["deployment"] =
+    settings.demoHostingMode === "built_in"
+      ? "built_in_edge"
+      : settings.vercelToken
+        ? "vercel"
+        : "unconfigured";
 
   let emailSender: IntegrationStatusSummary["emailSender"] = "unconfigured";
   if (activeMailbox?.authType === "oauth2") {
@@ -176,6 +209,13 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     defaultOfferType: payload.defaultOfferType ?? current.defaultOfferType,
     defaultCountry: payload.defaultCountry ?? current.defaultCountry,
     outreachStyle: payload.outreachStyle ?? current.outreachStyle,
+    plainTextColdMode: payload.plainTextColdMode ?? current.plainTextColdMode,
+    emailAngle: payload.emailAngle ?? current.emailAngle,
+    sendInBusinessHoursOnly: payload.sendInBusinessHoursOnly ?? current.sendInBusinessHoursOnly,
+    agencyCaseStudies:
+      payload.agencyCaseStudies !== undefined
+        ? payload.agencyCaseStudies.trim()
+        : current.agencyCaseStudies,
     enableMailboxRotation: payload.enableMailboxRotation ?? current.enableMailboxRotation,
     sendDelaySeconds:
       payload.sendDelaySeconds !== undefined
@@ -184,6 +224,11 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     autoSyncReplies: payload.autoSyncReplies ?? current.autoSyncReplies,
     alertEmail: clean(payload.alertEmail, current.alertEmail),
     enableEmailAlerts: payload.enableEmailAlerts ?? current.enableEmailAlerts,
+    demoHostingMode: payload.demoHostingMode ?? current.demoHostingMode,
+    demoCustomBaseUrl: clean(payload.demoCustomBaseUrl, current.demoCustomBaseUrl).replace(
+      /\/+$/,
+      ""
+    ),
     vercelToken: clean(payload.vercelToken, current.vercelToken),
     vercelProjectId: clean(payload.vercelProjectId, current.vercelProjectId),
     smtpHost: clean(payload.smtpHost, current.smtpHost),
@@ -210,6 +255,8 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     OPENROUTER_API_KEY: next.openRouterApiKey,
     OLLAMA_BASE_URL: next.ollamaBaseUrl,
     OLLAMA_MODEL: next.ollamaModel,
+    DEMO_HOSTING_MODE: next.demoHostingMode,
+    DEMO_BASE_URL: next.demoCustomBaseUrl,
     VERCEL_TOKEN: next.vercelToken,
     VERCEL_PROJECT_ID: next.vercelProjectId,
     SMTP_HOST: next.smtpHost,
@@ -270,6 +317,12 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       websiteDesignStyle: next.websiteDesignStyle,
       defaultOfferType: next.defaultOfferType,
       defaultCountry: next.defaultCountry,
+      plainTextColdMode: next.plainTextColdMode,
+      emailAngle: next.emailAngle,
+      sendInBusinessHoursOnly: next.sendInBusinessHoursOnly,
+      agencyCaseStudies: next.agencyCaseStudies,
+      demoHostingMode: next.demoHostingMode,
+      demoCustomBaseUrl: next.demoCustomBaseUrl,
     },
     update: {
       groqApiKey: next.groqApiKey,
@@ -286,6 +339,12 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       websiteDesignStyle: next.websiteDesignStyle,
       defaultOfferType: next.defaultOfferType,
       defaultCountry: next.defaultCountry,
+      plainTextColdMode: next.plainTextColdMode,
+      emailAngle: next.emailAngle,
+      sendInBusinessHoursOnly: next.sendInBusinessHoursOnly,
+      agencyCaseStudies: next.agencyCaseStudies,
+      demoHostingMode: next.demoHostingMode,
+      demoCustomBaseUrl: next.demoCustomBaseUrl,
     },
   });
 
@@ -326,6 +385,8 @@ async function syncEnvFile(settings: SettingsPayload): Promise<void> {
     OPENROUTER_API_KEY: settings.openRouterApiKey,
     OLLAMA_BASE_URL: settings.ollamaBaseUrl,
     OLLAMA_MODEL: settings.ollamaModel,
+    DEMO_HOSTING_MODE: settings.demoHostingMode,
+    DEMO_BASE_URL: settings.demoCustomBaseUrl,
     VERCEL_TOKEN: settings.vercelToken,
     VERCEL_PROJECT_ID: settings.vercelProjectId,
     SMTP_HOST: settings.smtpHost,

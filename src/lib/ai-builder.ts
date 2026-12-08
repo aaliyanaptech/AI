@@ -821,6 +821,29 @@ PAGE SECTIONS TO CRAFT CLEANLY:
   return { audit, html: finalHtml, modelUsed: res.modelUsed };
 }
 
+function resolveEffectiveEmailAngle(
+  configured: EffectiveSettings["emailAngle"] | undefined,
+  businessName: string
+): "quick_question" | "operational_hook" | "competitor_gap" {
+  if (
+    configured === "quick_question" ||
+    configured === "operational_hook" ||
+    configured === "competitor_gap"
+  ) {
+    return configured;
+  }
+  const pool: Array<"quick_question" | "operational_hook" | "competitor_gap"> = [
+    "quick_question",
+    "operational_hook",
+    "competitor_gap",
+  ];
+  let h = 0;
+  for (let i = 0; i < businessName.length; i++) {
+    h = (h * 31 + businessName.charCodeAt(i)) >>> 0;
+  }
+  return pool[h % pool.length];
+}
+
 export async function generateColdOutreachEmail(params: {
   lead: LeadAiContext;
   demoUrl: string;
@@ -833,6 +856,7 @@ export async function generateColdOutreachEmail(params: {
   const offerTrack = normalizeOfferTrack(lead.offerType);
   const offer = OFFER_PROFILES[offerTrack];
   const country = resolveLeadCountry(lead.targetCountry, lead.city);
+  const effectiveAngle = resolveEffectiveEmailAngle(settings.emailAngle, lead.businessName);
 
   const recipient = resolveOutreachRecipient({
     storedContactName: lead.contactName,
@@ -863,16 +887,42 @@ Primary Observation: ${primaryOfferHook}${
     .map((ex) => `"${ex.replace("{business}", lead.businessName)}"`)
     .join(" or ");
 
-  const styleInstructions = isPermissionFirst
-    ? `STRATEGY: PERMISSION-FIRST (HIGHEST PRIMARY INBOX & REPLY RATE):
-- Write an ultra-short, warm, human email of ONLY 38-58 words total (excluding signature).
-- DO NOT include ANY URLs, links, http://, https://, or domain links in the body (zero links keeps the email in Primary Inbox instead of Promotions/Spam).
-- Open immediately after the greeting with the SPECIFIC observation above (showing you genuinely reviewed ${lead.businessName}), then mention you already mocked up a ${offer.demoAssetNoun} tailored for them.
+  let angleDirective = "";
+  if (effectiveAngle === "quick_question" && isPermissionFirst) {
+    const sampleQuestion =
+      offerTrack === "erp_system"
+        ? `is ${lead.businessName} still handling quotes, inventory & billing manually or have you already moved to a custom portal?`
+        : offerTrack === "ai_automation"
+          ? `how is ${lead.businessName} handling after-hours & missed-call ${country.code === "gb" ? "enquiries" : "leads"} right now?`
+          : offerTrack === "client_portal"
+            ? `do your ${lead.city} clients track job updates & invoices online or still call/email the office for status?`
+            : `are you taking on new ${lead.category.toLowerCase()} jobs in ${lead.city} this month, or mostly booked out?`;
+
+    angleDirective = `ANGLE A — 2-LINE PATTERN-INTERRUPT "QUICK QUESTION" (HIGHEST COLD REPLY RATE — 8–12%):
+- Write ONLY 22–38 words TOTAL (excluding greeting & signature)! Ultra-short, zero pitch, zero links, zero "I redesigned your homepage" clichés!
+- Line 1 (after exact greeting): Ask ONE hyper-natural, effortless-to-reply business question tailored to ${lead.businessName}, like: "Quick question — ${sampleQuestion}"
+- Line 2: Add ONE tiny low-pressure context line ("I put together a quick ${offer.demoAssetNoun} idea for ${lead.businessName} — happy to share it if it's relevant right now.").
+- DO NOT include ANY URLs or links anywhere in the body!`;
+  } else if (effectiveAngle === "competitor_gap") {
+    angleDirective = `ANGLE C — LOCAL COMPETITOR / MARKET GAP:
+- Write 40–62 words total (excluding signature).
+- ${isPermissionFirst ? "DO NOT include ANY URLs or links in the body." : `Include the direct preview URL naturally: ${demoUrl}`}
+- Open right after the greeting by pointing out a real local market gap in ${lead.city} (e.g., top local ${lead.category} competitors now let customers get instant online quotes/bookings on mobile, whereas ${primaryOfferHook}).
+- Mention you already mocked up a ${offer.demoAssetNoun} closing that gap for ${lead.businessName} and end with a soft 1-line question.`;
+  } else {
+    angleDirective = isPermissionFirst
+      ? `ANGLE B — OPERATIONAL / OFFER HOOK (PERMISSION-FIRST, ZERO LINKS):
+- Write an ultra-short, warm, human email of ONLY 38–56 words total (excluding signature).
+- DO NOT include ANY URLs, links, http://, https://, or domain links in the body (zero links keeps the email in Primary Inbox).
+- Open immediately after the greeting with the SPECIFIC operational/conversion observation above (zero generic "homepage redesign" clichés), then mention you already mocked up a ${offer.demoAssetNoun} tailored for ${lead.businessName}.
 - End with a soft, zero-pressure question like: "${country.code === "gb" ? "Would it be alright if I sent the preview link across for a quick look?" : "Mind if I send the preview link over to take a quick look?"}"`
-    : `STRATEGY: DIRECT LIVE PROTOTYPE PREVIEW:
-- Write a super crisp, human email of 65-95 words total (excluding signature).
+      : `ANGLE B — DIRECT LIVE PROTOTYPE PREVIEW:
+- Write a super crisp, human email of 60–90 words total (excluding signature).
 - Open immediately after the greeting with the SPECIFIC observation above, then share the ${offer.demoAssetNoun} directly: ${demoUrl}
 - End with a soft question asking if they'd like a quick 10-minute walkthrough (or ${settings.calendarBookingLink || "to reply if they'd like tweaks"}).`;
+  }
+
+  const styleInstructions = angleDirective;
 
   const llm = await runLiveTextGeneration({
     systemInstruction:
@@ -960,6 +1010,8 @@ export async function generateSequenceFollowUpEmail(params: {
     category: lead.category,
   });
 
+  const caseStudySnippet = (settings.agencyCaseStudies ?? "").trim();
+
   let stepDirective = "";
   if (step === 2) {
     stepDirective = `SEQUENCE TOUCH #2 (Day 3 — LIVE ${offer.shortBadge.toUpperCase()} PROTOTYPE REVEAL IN SAME THREAD):
@@ -969,11 +1021,11 @@ export async function generateSequenceFollowUpEmail(params: {
 - Tie in 1 concrete win: ${painHook}
 - End softly: "Worth a quick 30-second look? Happy to tailor it around your exact workflow if useful."${openCount > 0 ? "\n- Note: Keep the tone warm and conversational — never mention tracking or opens." : ""}`;
   } else if (step === 3) {
-    stepDirective = `SEQUENCE TOUCH #3 (Day 6 — SPECIFIC ROI / TIME-SAVED ANGLE FOR ${offer.label.toUpperCase()}):
-- Write 35-55 words max.
-- Focus on ONE practical outcome for ${lead.businessName} in ${lead.city}: ${painHook}.
+    stepDirective = `SEQUENCE TOUCH #3 (Day 6 — SPECIFIC ROI / PROOF ANGLE FOR ${offer.label.toUpperCase()}):
+- Write 38-62 words max.
+- Focus on ONE practical outcome for ${lead.businessName} in ${lead.city}: ${painHook}.${caseStudySnippet ? `\n- Naturally weave ONE relevant proof point from our agency's real case studies (do NOT exaggerate beyond these facts):\n${caseStudySnippet}` : ""}
 - Mention the ${offer.demoAssetNoun} is still live at ${demoUrl} and requires zero technical lift from their team.
-- End with a simple yes/no question: "Want me to send a quick 90-second walkthrough video showing how it plugs into your setup?"`;
+- End with a simple yes/no question: "Want me to share a quick breakdown of timeline & pricing?"`;
   } else {
     stepDirective = `SEQUENCE TOUCH #4 (Day 10 — POLITE 2-LINE BREAKUP EMAIL):
 - Write ONLY 25-42 words total — super respectful, zero guilt, zero pressure.
@@ -1231,6 +1283,9 @@ export async function generateLeadProposal(params: {
           ];
 
   const tierPriceSpec = defaultPackages.map((p) => `${p.name}: ${p.price} (${p.turnaround})`).join(" | ");
+  const agencyProofBlock = (settings.agencyCaseStudies ?? "").trim()
+    ? `\nAgency Real Case Studies / Proof Points (weave subtly into summary or guarantee without inventing numbers):\n${settings.agencyCaseStudies.trim()}`
+    : "";
 
   try {
     const llm = await runLiveTextGeneration({
@@ -1241,7 +1296,7 @@ Offer Track: ${offer.label} — ${offer.tagline}
 Live Interactive Preview Already Built: ${demoUrl || `Custom ${offer.demoAssetNoun} ready`}
 Currency: ${country.currencySymbol} (${country.currencyCode})
 Measured Findings / Audit:
-- ${fallbackPainPoints.join("\n- ")}
+- ${fallbackPainPoints.join("\n- ")}${agencyProofBlock}
 
 Return JSON with exact keys:
 {

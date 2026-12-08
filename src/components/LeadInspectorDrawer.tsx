@@ -28,8 +28,13 @@ import {
   RefreshCw,
   Webhook,
   FileText,
+  Clock,
+  DollarSign,
+  UserCheck,
+  Save,
 } from "lucide-react";
 import {
+  classifyEmailInboxType,
   COUNTRY_PROFILES,
   normalizeOfferTrack,
   OFFER_PROFILES,
@@ -37,7 +42,8 @@ import {
   type OfferTrack,
   type TargetCountryCode,
 } from "@/lib/offer-country";
-import { PIPELINE_STAGES, type LeadDTO } from "@/lib/types";
+import { getLeadLocalTimeInfo } from "@/lib/timezone";
+import { PIPELINE_STAGES, type DealStageOverride, type LeadDTO } from "@/lib/types";
 import { EmailStatusBadge } from "./LeadTableAndCards";
 
 interface LeadInspectorDrawerProps {
@@ -65,6 +71,14 @@ interface LeadInspectorDrawerProps {
     leadId: string,
     updates: { offerType?: OfferTrack; targetCountry?: TargetCountryCode }
   ) => Promise<void>;
+  onUpdateLeadCrm?: (
+    leadId: string,
+    updates: {
+      dealValue?: number;
+      dealStage?: DealStageOverride;
+      privateNotes?: string | null;
+    }
+  ) => Promise<void>;
 }
 
 export function LeadInspectorDrawer({
@@ -81,6 +95,7 @@ export function LeadInspectorDrawer({
   onGenerateProposal,
   onUpdateEmail,
   onUpdateLeadPitch,
+  onUpdateLeadCrm,
 }: LeadInspectorDrawerProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "website" | "thread">(initialTab);
   const [codeView, setCodeView] = useState<"preview" | "code">("preview");
@@ -90,6 +105,10 @@ export function LeadInspectorDrawer({
   const [copiedProposal, setCopiedProposal] = useState(false);
   const [editEmail, setEditEmail] = useState("");
   const [savingEmail, setSavingEmail] = useState(false);
+  const [crmDealValue, setCrmDealValue] = useState<string>("");
+  const [crmDealStage, setCrmDealStage] = useState<DealStageOverride>("");
+  const [crmPrivateNotes, setCrmPrivateNotes] = useState("");
+  const [savingCrm, setSavingCrm] = useState(false);
   const [draftSubject, setDraftSubject] = useState("");
   const [draftBody, setDraftBody] = useState("");
   const [markBooked, setMarkBooked] = useState(false);
@@ -102,6 +121,12 @@ export function LeadInspectorDrawer({
   useEffect(() => {
     setEditEmail(lead?.extractedEmail ?? "");
   }, [lead?.extractedEmail, lead?.id]);
+
+  useEffect(() => {
+    setCrmDealValue(lead?.dealValue && lead.dealValue > 0 ? String(lead.dealValue) : "");
+    setCrmDealStage((lead?.dealStage as DealStageOverride) ?? "");
+    setCrmPrivateNotes(lead?.privateNotes ?? "");
+  }, [lead?.dealValue, lead?.dealStage, lead?.privateNotes, lead?.id]);
 
   useEffect(() => {
     setDraftSubject(lead?.draftReplySubject ?? "");
@@ -151,6 +176,25 @@ export function LeadInspectorDrawer({
     }
   };
 
+  const handleSaveCrm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateLeadCrm) return;
+    setSavingCrm(true);
+    try {
+      const parsedVal = Math.max(0, Math.round(Number(crmDealValue.replace(/[^0-9.]/g, "")) || 0));
+      await onUpdateLeadCrm(lead.id, {
+        dealValue: parsedVal,
+        dealStage: crmDealStage,
+        privateNotes: crmPrivateNotes.trim() || null,
+      });
+    } finally {
+      setSavingCrm(false);
+    }
+  };
+
+  const localTime = getLeadLocalTimeInfo(lead.city, lead.targetCountry);
+  const emailInboxType = classifyEmailInboxType(lead.extractedEmail, lead.contactName);
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm">
       <div className="relative flex h-full w-full max-w-4xl flex-col border-l border-white/[0.09] bg-[#0B0B0F] shadow-2xl">
@@ -164,6 +208,19 @@ export function LeadInspectorDrawer({
             <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-zinc-400">
               <span>
                 {lead.category} · {lead.city}
+              </span>
+              <span
+                title={`Client local time (${localTime.timeZone})`}
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                  localTime.isPrimeBusinessHours
+                    ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
+                    : "border-white/10 bg-white/[0.04] text-zinc-400"
+                }`}
+              >
+                <Clock className="h-3 w-3" />
+                <span>
+                  {localTime.dayShort} {localTime.formattedTime} · {localTime.statusLabel}
+                </span>
               </span>
               {lead.rating > 0 && (
                 <span className="inline-flex items-center gap-1 text-zinc-200">
@@ -242,7 +299,7 @@ export function LeadInspectorDrawer({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
                   >
                     <Rocket className="h-3.5 w-3.5" />
-                    <span>{lead.demoUrl ? "Redeploy Vercel" : "Deploy to Vercel"}</span>
+                    <span>{lead.demoUrl ? "Republish Live" : "Publish Live"}</span>
                   </button>
                 )}
                 {lead.proposal ? (
@@ -404,9 +461,22 @@ export function LeadInspectorDrawer({
 
                 {/* Verified Contact Email */}
                 <div className="rounded-2xl border border-white/[0.07] bg-[#14141B] p-4">
-                  <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-                    Verified Outreach Email
-                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                      Verified Outreach Email
+                    </h3>
+                    {emailInboxType === "owner_direct" && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-[#34D399]">
+                        <UserCheck className="h-3 w-3" />
+                        <span>Owner Direct</span>
+                      </span>
+                    )}
+                    {emailInboxType === "generic_role" && (
+                      <span className="inline-flex items-center rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-zinc-400">
+                        Generic Inbox
+                      </span>
+                    )}
+                  </div>
                   <form onSubmit={handleSaveEmail} className="mt-2.5 space-y-2.5">
                     <input
                       type="email"
@@ -445,6 +515,80 @@ export function LeadInspectorDrawer({
                   )}
                 </div>
               </div>
+
+              {/* CRM Deal Value, Stage & Private Notes */}
+              {onUpdateLeadCrm && (
+                <form
+                  onSubmit={handleSaveCrm}
+                  className="rounded-2xl border border-emerald-500/20 bg-[#14141B] p-4"
+                >
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <DollarSign className="h-4 w-4 text-[#34D399]" />
+                      <h3 className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">
+                        CRM Deal Value, Pipeline Stage &amp; Private Notes
+                      </h3>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingCrm}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#10B981] px-3 py-1 text-xs font-bold text-[#0B0B0F] transition hover:bg-emerald-400 disabled:opacity-50"
+                    >
+                      {savingCrm ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Save className="h-3.5 w-3.5" />
+                      )}
+                      <span>{savingCrm ? "Saving..." : "Save CRM"}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                        Deal Value (USD)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={1000000}
+                        step={50}
+                        value={crmDealValue}
+                        onChange={(e) => setCrmDealValue(e.target.value)}
+                        placeholder={`e.g. ${OFFER_PROFILES[normalizeOfferTrack(lead.offerType)].usdProposalTiers[1]?.usd ?? 999}`}
+                        className="h-9 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#10B981] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                        Pipeline Stage Override
+                      </label>
+                      <select
+                        value={crmDealStage}
+                        onChange={(e) => setCrmDealStage(e.target.value as DealStageOverride)}
+                        className="h-9 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs font-semibold text-white focus:border-[#10B981] focus:outline-none"
+                      >
+                        <option value="">Auto (Tracked by Outreach &amp; Replies)</option>
+                        <option value="PROPOSAL_SENT">Proposal Sent (Hot Engaged)</option>
+                        <option value="WON">Closed Won (Count in Revenue)</option>
+                        <option value="LOST">Closed Lost / Archived</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                        Private Agency Notes (Never sent to client)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={crmPrivateNotes}
+                        onChange={(e) => setCrmPrivateNotes(e.target.value)}
+                        placeholder="e.g. Owner replied interested in ERP demo — follow up Thursday 10 AM EST with custom pricing..."
+                        className="w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] p-2.5 text-xs text-zinc-200 placeholder-zinc-600 focus:border-[#10B981] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </form>
+              )}
 
               {/* Measured Live Website Pain Points */}
               {lead.websitePainPoints && (
@@ -739,7 +883,7 @@ export function LeadInspectorDrawer({
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-xs font-bold text-[#0B0B0F]"
                       >
-                        <span>{lead.demoUrl ? "Open Vercel URL" : "Open Tab"}</span>
+                        <span>{lead.demoUrl ? "Open Live Demo" : "Open Tab"}</span>
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     </div>

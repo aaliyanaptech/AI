@@ -2,6 +2,16 @@ import type { OfferTrack, TargetCountryCode } from "./offer-country";
 
 export type { OfferTrack, TargetCountryCode };
 
+export type EmailAngleStyle =
+  | "quick_question"
+  | "operational_hook"
+  | "competitor_gap"
+  | "auto_rotate";
+
+export type DealStageOverride = "" | "PROPOSAL_SENT" | "WON" | "LOST";
+
+export type DemoHostingMode = "built_in" | "vercel_api";
+
 export type WebsiteStatus = "NO_WEBSITE" | "NEEDS_REDESIGN";
 
 export type EmailStatus =
@@ -144,6 +154,9 @@ export interface LeadDTO {
   meetingNotes: string | null;
   offerType?: OfferTrack;
   targetCountry?: TargetCountryCode;
+  dealValue?: number;
+  dealStage?: DealStageOverride;
+  privateNotes?: string | null;
   sourceProvider: string;
   createdAt: string;
   updatedAt: string;
@@ -232,11 +245,17 @@ export interface SettingsPayload {
   defaultOfferType: OfferTrack;
   defaultCountry: TargetCountryCode;
   outreachStyle: "permission_first" | "direct_demo";
+  plainTextColdMode: boolean;
+  emailAngle: EmailAngleStyle;
+  sendInBusinessHoursOnly: boolean;
+  agencyCaseStudies: string;
   enableMailboxRotation: boolean;
   sendDelaySeconds: number;
   autoSyncReplies: boolean;
   alertEmail: string;
   enableEmailAlerts: boolean;
+  demoHostingMode: DemoHostingMode;
+  demoCustomBaseUrl: string;
   vercelToken: string;
   vercelProjectId: string;
   smtpHost: string;
@@ -254,7 +273,7 @@ export interface SettingsPayload {
 export interface IntegrationStatusSummary {
   leadScraper: "serper" | "google_places" | "serpapi" | "openstreetmap";
   aiModel: "groq" | "gemini" | "openrouter" | "ollama" | "openai" | "unconfigured";
-  deployment: "vercel" | "unconfigured";
+  deployment: "built_in_edge" | "vercel" | "unconfigured";
   emailSender:
     | "oauth_gmail"
     | "oauth_outlook"

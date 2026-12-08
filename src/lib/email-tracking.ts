@@ -284,6 +284,87 @@ export async function recordEmailClick(params: {
   return { targetUrl: safeUrl, clickCount: row.clickCount };
 }
 
+/**
+ * Records a REAL human browser visit fired directly from the live demo page (/api/demo-visit).
+ * Zero email tracking pixels and zero mismatched email redirects needed — 100% Primary-Inbox safe!
+ */
+export async function recordDirectDemoVisitBySlug(params: {
+  slug: string;
+  userAgent: string;
+  appOrigin?: string;
+}): Promise<{ recorded: boolean; clickCount: number }> {
+  if (isLikelySecurityScanner(params.userAgent)) {
+    return { recorded: false, clickCount: 0 };
+  }
+
+  const lead = await prisma.lead
+    .findUnique({
+      where: { slug: params.slug },
+      select: { id: true, businessName: true, extractedEmail: true, demoUrl: true },
+    })
+    .catch(() => null);
+  if (!lead) return { recorded: false, clickCount: 0 };
+
+  const now = new Date();
+  const existing = await prisma.emailTracking
+    .findFirst({
+      where: { leadId: lead.id },
+      orderBy: { sentAt: "desc" },
+    })
+    .catch(() => null);
+
+  let nextClicks = 1;
+  if (existing) {
+    nextClicks = existing.clickCount + 1;
+    await prisma.emailTracking.update({
+      where: { id: existing.id },
+      data: {
+        clickCount: { increment: 1 },
+        firstClickAt: existing.firstClickAt ?? now,
+        lastClickAt: now,
+        openCount: existing.openCount === 0 ? 1 : existing.openCount,
+        firstOpenAt: existing.firstOpenAt ?? now,
+        lastOpenAt: existing.lastOpenAt ?? now,
+        lastUserAgent: params.userAgent.slice(0, 220),
+      },
+    });
+  } else {
+    const trackingId = crypto.randomBytes(12).toString("hex");
+    await prisma.emailTracking.create({
+      data: {
+        id: trackingId,
+        leadId: lead.id,
+        recipient: (lead.extractedEmail || "direct-demo-visitor").toLowerCase(),
+        targetUrl: lead.demoUrl || "",
+        sentAt: now,
+        openCount: 1,
+        firstOpenAt: now,
+        lastOpenAt: now,
+        clickCount: 1,
+        firstClickAt: now,
+        lastClickAt: now,
+        lastUserAgent: params.userAgent.slice(0, 220),
+      },
+    });
+  }
+
+  const updatedDto = await broadcastTrackedLeadUpdate(
+    lead.id,
+    `HOT LEAD: {business} OPENED your live demo in browser (${nextClicks}x)!`
+  );
+
+  if ((nextClicks === 1 || nextClicks === 3) && updatedDto) {
+    await sendHotLeadAlertEmail({
+      eventType: "DEMO_CLICKED",
+      lead: updatedDto,
+      detail: `Real human browser visit detected on ${lead.businessName}'s live demo (${nextClicks}x). Follow up while they're actively reviewing it!`,
+      appOrigin: params.appOrigin,
+    }).catch(() => {});
+  }
+
+  return { recorded: true, clickCount: nextClicks };
+}
+
 // 43-byte 1x1 fully transparent GIF
 export const TRANSPARENT_1X1_GIF = Buffer.from(
   "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",

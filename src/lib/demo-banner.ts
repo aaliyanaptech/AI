@@ -45,6 +45,7 @@ export function injectClaimBannerIntoHtml(params: {
   const offer = OFFER_PROFILES[normalizeOfferTrack(offerType)];
   const originClean = appOrigin.replace(/\/$/, "");
   const claimEndpoint = `${originClean}/api/demo-claim`;
+  const visitEndpoint = `${originClean}/api/demo-visit`;
   const proposalPageUrl = `${originClean}/proposal/${encodeURIComponent(slug)}`;
   const validBooking = safeHref(bookingLink);
 
@@ -61,6 +62,7 @@ export function injectClaimBannerIntoHtml(params: {
           ? `Crafted by ${escAgency} · Want this branded portal live for your clients?`
           : `Crafted by ${escAgency} · Want this live on your domain in 48 hours?`;
   const escSlugJson = JSON.stringify(slug);
+  const escVisitEndpointJson = JSON.stringify(visitEndpoint);
   const escEndpointJson = JSON.stringify(claimEndpoint);
   const escBusinessJson = JSON.stringify(businessName);
 
@@ -163,6 +165,24 @@ export function injectClaimBannerIntoHtml(params: {
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Retry"; }
     });
   });
+
+  /* Real human demo visit beacon (zero email tracking pixel needed! skips dashboard iframe previews) */
+  try {
+    var isTopWindow = window.self === window.top;
+    var isAutomated = Boolean(navigator.webdriver);
+    var host = (window.location.hostname || "").toLowerCase();
+    var isLocalHost = host === "localhost" || host === "127.0.0.1";
+    var visitKey = "lf_demo_seen_" + ${escSlugJson};
+    if (isTopWindow && !isAutomated && !isLocalHost && !sessionStorage.getItem(visitKey)) {
+      sessionStorage.setItem(visitKey, "1");
+      fetch(${escVisitEndpointJson}, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: ${escSlugJson} }),
+        keepalive: true
+      }).catch(function(){});
+    }
+  } catch(e) {}
 })();
 </script>
 `;

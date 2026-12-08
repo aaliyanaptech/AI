@@ -43,7 +43,10 @@ export async function POST(req: NextRequest) {
       stage: 5,
       level: "info",
       leadId: lead.id,
-      message: `Deploying ${lead.businessName} to Vercel live edge network...`,
+      message:
+        settings.demoHostingMode === "vercel_api"
+          ? `Deploying ${lead.businessName} to Vercel live edge network...`
+          : `Publishing ${lead.businessName} via Unlimited Built-In Edge Hosting...`,
     });
 
     const deployResult = await deployHtmlToVercel({
@@ -73,13 +76,17 @@ export async function POST(req: NextRequest) {
       stage: 5,
       level: "success",
       leadId: dto.id,
-      message: `Deployed ${dto.businessName} live to ${deployResult.demoUrl}.`,
+      message: deployResult.fallbackNote
+        ? `${deployResult.fallbackNote} Live URL: ${deployResult.demoUrl}`
+        : `Published ${dto.businessName} live to ${deployResult.demoUrl}.`,
     });
 
     return NextResponse.json({
       success: true,
       demoUrl: deployResult.demoUrl,
       vercelDeploymentId: deployResult.vercelDeploymentId,
+      hostingMode: deployResult.hostingMode,
+      fallbackNote: deployResult.fallbackNote,
       lead: dto,
     });
   } catch (err) {

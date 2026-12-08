@@ -139,27 +139,32 @@ export async function sendNextSequenceStepForLead(params: {
     settings,
   });
 
-  const trackingLinks = await createEmailTrackingRecord({
-    leadId: lead.id,
-    recipient: lead.extractedEmail,
-    targetUrl: lead.demoUrl,
-    publicOrigin,
-  }).catch(() => null);
+  const usePlainText = settings.plainTextColdMode !== false;
+  const trackingLinks = usePlainText
+    ? null
+    : await createEmailTrackingRecord({
+        leadId: lead.id,
+        recipient: lead.extractedEmail,
+        targetUrl: lead.demoUrl,
+        publicOrigin,
+      }).catch(() => null);
 
   const delivery = await sendTransactionalEmail({
     to: lead.extractedEmail,
     subject: draft.subject,
     text: draft.body,
     settings,
+    plainTextOnly: usePlainText,
     inReplyTo: lastOutbound?.externalMessageId ?? undefined,
     references,
-    tracking: trackingLinks
-      ? {
-          openPixelUrl: trackingLinks.openPixelUrl,
-          clickTrackUrl: trackingLinks.clickTrackUrl,
-          trackedTargetUrl: lead.demoUrl,
-        }
-      : undefined,
+    tracking:
+      !usePlainText && trackingLinks
+        ? {
+            openPixelUrl: trackingLinks.openPixelUrl,
+            clickTrackUrl: trackingLinks.clickTrackUrl,
+            trackedTargetUrl: lead.demoUrl,
+          }
+        : undefined,
   });
 
   await prisma.emailThread.create({

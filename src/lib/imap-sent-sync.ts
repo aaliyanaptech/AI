@@ -11,7 +11,7 @@ export interface ImapSentCopyInput {
   replyTo?: string;
   subject: string;
   text: string;
-  html: string;
+  html?: string;
   messageId?: string;
   inReplyTo?: string;
   references?: string[];
@@ -108,7 +108,7 @@ function buildRawMimeBuffer(input: ImapSentCopyInput): Promise<Buffer> {
       replyTo: input.replyTo,
       subject: input.subject,
       text: input.text,
-      html: input.html,
+      ...(input.html ? { html: input.html } : {}),
       date: new Date(),
       ...(input.messageId ? { messageId: input.messageId } : {}),
       ...(input.inReplyTo ? { inReplyTo: input.inReplyTo } : {}),

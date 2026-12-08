@@ -12,6 +12,9 @@ const patchLeadSchema = z.object({
   meetingNotes: z.string().max(400).optional(),
   offerType: z.enum(["website", "erp_system", "ai_automation", "client_portal"]).optional(),
   targetCountry: z.enum(["us", "ca", "gb", "au", "ae"]).optional(),
+  dealValue: z.coerce.number().int().min(0).max(5000000).optional(),
+  dealStage: z.enum(["", "PROPOSAL_SENT", "WON", "LOST"]).optional(),
+  privateNotes: z.string().max(2000).nullable().optional(),
 });
 
 export async function GET(
@@ -61,6 +64,11 @@ export async function PATCH(
           : {}),
         ...(parsed.data.offerType ? { offerType: parsed.data.offerType } : {}),
         ...(parsed.data.targetCountry ? { targetCountry: parsed.data.targetCountry } : {}),
+        ...(parsed.data.dealValue !== undefined ? { dealValue: parsed.data.dealValue } : {}),
+        ...(parsed.data.dealStage !== undefined ? { dealStage: parsed.data.dealStage } : {}),
+        ...(parsed.data.privateNotes !== undefined
+          ? { privateNotes: parsed.data.privateNotes }
+          : {}),
       },
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });

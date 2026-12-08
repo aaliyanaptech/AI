@@ -1,6 +1,9 @@
 import dns from "node:dns/promises";
 import { listEmailAccounts, type EmailAccountRecord } from "./mail-accounts";
+import { classifyEmailInboxType } from "./offer-country";
 import { prisma } from "./prisma";
+
+export { classifyEmailInboxType };
 
 const DISPOSABLE_OR_INVALID_DOMAINS = new Set([
   "example.com",
@@ -201,4 +204,246 @@ export async function recordMailboxSend(accountId: string): Promise<void> {
       sentTodayDate: today,
     },
   });
+}
+
+export interface DnsCheckItem {
+  key: "mx" | "spf" | "dmarc" | "dkim";
+  label: string;
+  status: "pass" | "warn" | "fail";
+  record: string | null;
+  detail: string;
+  fixHost?: string;
+  fixType?: "TXT";
+  fixValue?: string;
+}
+
+export interface DomainDeliverabilityReport {
+  domain: string;
+  score: number;
+  summary: string;
+  checks: DnsCheckItem[];
+  checkedAt: string;
+}
+
+/**
+ * Live DNS SPF / DKIM / DMARC / MX Deliverability Auditor for any connected sending domain
+ * (e.g. smartsoftlabs.org on Hostinger) — pinpoints exact missing records causing Gmail/Outlook spam placement!
+ */
+export async function checkDomainDeliverability(
+  emailOrDomain: string
+): Promise<DomainDeliverabilityReport> {
+  const raw = emailOrDomain.trim().toLowerCase();
+  const domain = raw.includes("@") ? raw.split("@")[1] : raw.replace(/^https?:\/\//, "").split("/")[0];
+
+  const withTimeout = <T>(p: Promise<T>, ms = 3500): Promise<T> =>
+    Promise.race([
+      p,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("DNS_TIMEOUT")), ms)),
+    ]);
+
+  const checks: DnsCheckItem[] = [];
+  let score = 0;
+
+  // 1. MX Records
+  try {
+    const mx = await withTimeout(dns.resolveMx(domain));
+    const best = [...mx].sort((a, b) => a.priority - b.priority).map((r) => r.exchange);
+    if (best.length > 0) {
+      score += 20;
+      checks.push({
+        key: "mx",
+        label: "MX Mail Server",
+        status: "pass",
+        record: best.slice(0, 2).join(", "),
+        detail: "Domain has valid incoming mail servers to receive prospect replies.",
+      });
+    } else {
+      checks.push({
+        key: "mx",
+        label: "MX Mail Server",
+        status: "fail",
+        record: null,
+        detail: "No MX records found — replies cannot be delivered.",
+      });
+    }
+  } catch {
+    checks.push({
+      key: "mx",
+      label: "MX Mail Server",
+      status: "fail",
+      record: null,
+      detail: "Could not resolve MX records for this domain.",
+    });
+  }
+
+  // 2. SPF Record (TXT on root domain)
+  let isHostinger = false;
+  try {
+    const txtRows = await withTimeout(dns.resolveTxt(domain));
+    const flat = txtRows.map((parts) => parts.join(""));
+    const spf = flat.find((r) => r.toLowerCase().startsWith("v=spf1")) ?? null;
+    if (spf) {
+      isHostinger = /mail\.hostinger\.com|titan\.email/i.test(spf);
+      const multipleSpf = flat.filter((r) => r.toLowerCase().startsWith("v=spf1")).length > 1;
+      if (multipleSpf) {
+        score += 10;
+        checks.push({
+          key: "spf",
+          label: "SPF Record",
+          status: "warn",
+          record: spf,
+          detail: "Multiple v=spf1 TXT records found! Merge them into ONE single SPF record or Gmail rejects authentication.",
+        });
+      } else {
+        score += 30;
+        checks.push({
+          key: "spf",
+          label: "SPF Record",
+          status: "pass",
+          record: spf,
+          detail: "Valid SPF record authorizes your mail server to send on behalf of this domain.",
+        });
+      }
+    } else {
+      checks.push({
+        key: "spf",
+        label: "SPF Record",
+        status: "fail",
+        record: null,
+        detail: "Missing SPF record — Gmail & Outlook heavily flag emails without SPF.",
+        fixHost: "@",
+        fixType: "TXT",
+        fixValue: "v=spf1 include:_spf.mail.hostinger.com ~all",
+      });
+    }
+  } catch {
+    checks.push({
+      key: "spf",
+      label: "SPF Record",
+      status: "fail",
+      record: null,
+      detail: "No TXT/SPF record resolved on root domain.",
+      fixHost: "@",
+      fixType: "TXT",
+      fixValue: "v=spf1 include:_spf.mail.hostinger.com ~all",
+    });
+  }
+
+  // 3. DMARC Record (_dmarc.<domain>)
+  try {
+    const dmarcRows = await withTimeout(dns.resolveTxt(`_dmarc.${domain}`));
+    const flat = dmarcRows.map((parts) => parts.join(""));
+    const dmarc = flat.find((r) => r.toLowerCase().startsWith("v=dmarc1")) ?? null;
+    if (dmarc) {
+      score += 25;
+      checks.push({
+        key: "dmarc",
+        label: "DMARC Policy",
+        status: "pass",
+        record: dmarc,
+        detail: "Valid DMARC policy detected (mandatory for Gmail & Yahoo Primary Inbox since 2024).",
+      });
+    } else {
+      checks.push({
+        key: "dmarc",
+        label: "DMARC Policy",
+        status: "fail",
+        record: null,
+        detail: "Missing _dmarc record — Gmail & Outlook often route unauthenticated cold mail straight to Spam.",
+        fixHost: "_dmarc",
+        fixType: "TXT",
+        fixValue: `v=DMARC1; p=none; rua=mailto:dmarc@${domain}; adkim=r; aspf=r`,
+      });
+    }
+  } catch {
+    checks.push({
+      key: "dmarc",
+      label: "DMARC Policy",
+      status: "fail",
+      record: null,
+      detail: "Missing _dmarc TXT record — add this in Hostinger DNS immediately for Primary Inbox delivery!",
+      fixHost: "_dmarc",
+      fixType: "TXT",
+      fixValue: `v=DMARC1; p=none; rua=mailto:dmarc@${domain}; adkim=r; aspf=r`,
+    });
+  }
+
+  // 4. DKIM Record (probe common Hostinger, Google, Microsoft, Titan, Zoho, Resend selectors)
+  const selectors = [
+    "hostingermail-a",
+    "hostingermail-b",
+    "hostingermail-c",
+    "default",
+    "google",
+    "selector1",
+    "selector2",
+    "dkim",
+    "zmail",
+    "resend",
+    "mail",
+  ];
+  let foundDkimSelector: string | null = null;
+  let foundDkimRecord: string | null = null;
+
+  const dkimLookups = await Promise.all(
+    selectors.map(async (sel) => {
+      const host = `${sel}._domainkey.${domain}`;
+      try {
+        const rows = await withTimeout(dns.resolveTxt(host), 2200);
+        const joined = rows.map((r) => r.join("")).find((t) => /v=dkim1|p=/i.test(t));
+        if (joined) return { sel, record: joined };
+      } catch {
+        // Also check CNAME (Hostinger often configures DKIM via CNAME!)
+        try {
+          const cnames = await withTimeout(dns.resolveCname(host), 2200);
+          if (cnames.length > 0) return { sel, record: `CNAME -> ${cnames[0]}` };
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    })
+  );
+
+  const firstDkim = dkimLookups.find((x) => x !== null);
+  if (firstDkim) {
+    foundDkimSelector = firstDkim.sel;
+    foundDkimRecord = firstDkim.record;
+  }
+
+  if (foundDkimSelector && foundDkimRecord) {
+    score += 25;
+    checks.push({
+      key: "dkim",
+      label: "DKIM Signing",
+      status: "pass",
+      record: `${foundDkimSelector}._domainkey (${foundDkimRecord.slice(0, 72)}${foundDkimRecord.length > 72 ? "..." : ""})`,
+      detail: "Cryptographic DKIM signature is active on your domain.",
+    });
+  } else {
+    checks.push({
+      key: "dkim",
+      label: "DKIM Signing",
+      status: "warn",
+      record: null,
+      detail: isHostinger
+        ? "Could not find Hostinger DKIM keys (hostingermail-a/b/c). Open Hostinger hPanel -> Emails -> DNS Settings and click 'Add DKIM records'."
+        : "No standard DKIM selector found (or custom selector used). Enable DKIM in your email provider's DNS settings.",
+    });
+  }
+
+  const summary =
+    score >= 95
+      ? "Excellent! All Primary-Inbox DNS records (MX, SPF, DMARC, DKIM) are configured."
+      : score >= 70
+        ? "Good foundation, but fixing the warning/missing record below will noticeably lift Gmail/Outlook inbox placement."
+        : "Action required: missing SPF/DMARC/DKIM records commonly send cold emails straight to Spam. Add the copy-paste DNS records below in Hostinger hPanel.";
+
+  return {
+    domain,
+    score,
+    summary,
+    checks,
+    checkedAt: new Date().toISOString(),
+  };
 }

@@ -59,8 +59,13 @@ function shouldOpenExternally(targetUrl, cloudOrigin) {
       return true;
     }
 
-    // Open external websites, Vercel previews, WhatsApp, and developer consoles in default browser
-    if (parsed.origin !== cloudOrigin) {
+    // Open external websites, live client demos, proposals, WhatsApp, and developer consoles in default browser
+    if (
+      parsed.origin !== cloudOrigin ||
+      parsed.pathname.startsWith("/demo/") ||
+      parsed.pathname.startsWith("/preview/") ||
+      parsed.pathname.startsWith("/proposal/")
+    ) {
       return true;
     }
 

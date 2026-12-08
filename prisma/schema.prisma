@@ -45,6 +45,9 @@ model Lead {
   meetingNotes           String?
   offerType              String        @default("website") // website | erp_system | ai_automation | client_portal
   targetCountry          String        @default("us") // us | ca | gb | au | ae
+  dealValue              Int           @default(0)
+  dealStage              String        @default("") // "" (auto) | PROPOSAL_SENT | WON | LOST
+  privateNotes           String?
   sourceProvider         String        @default("openstreetmap") // google_places | serpapi | openstreetmap
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
@@ -153,10 +156,16 @@ model ExtraAiConfig {
   autoSyncReplies       Boolean  @default(true)
   alertEmail            String   @default("")
   enableEmailAlerts     Boolean  @default(true)
-  websiteDesignStyle    String   @default("3d_luxury")
-  defaultOfferType      String   @default("website")
-  defaultCountry        String   @default("us")
-  updatedAt             DateTime @updatedAt
+  websiteDesignStyle        String   @default("3d_luxury")
+  defaultOfferType          String   @default("website")
+  defaultCountry            String   @default("us")
+  plainTextColdMode         Boolean  @default(true)
+  emailAngle                String   @default("quick_question") // quick_question | operational_hook | competitor_gap | auto_rotate
+  sendInBusinessHoursOnly   Boolean  @default(false)
+  agencyCaseStudies         String   @default("")
+  demoHostingMode           String   @default("built_in") // built_in | vercel_api
+  demoCustomBaseUrl         String   @default("")
+  updatedAt                 DateTime @updatedAt
 }
 
 model ContactedEmailLog {
