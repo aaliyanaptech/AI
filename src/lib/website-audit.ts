@@ -20,7 +20,7 @@ export function analyzeHtmlPainPoints(params: {
   const hasViewportMeta = /<meta[^>]+name=["']viewport["']/i.test(html);
   const hasPhoneLink = /href=["']tel:/i.test(html);
   const hasQuoteForm =
-    /<form\b/i.test(html) ||
+    /<form\b(?![^>]*(?:search|newsletter|subscribe|login|signin))[^>]*>/i.test(html) ||
     /(?:request\s+(?:a\s+)?(?:free\s+)?(?:quote|estimate)|book\s+(?:now|online)|schedule\s+(?:an?\s+)?(?:appointment|call|estimate)|calendly\.com|acuityscheduling|housecallpro|jobber|servicetitan)/i.test(
       lower
     );
@@ -29,7 +29,14 @@ export function analyzeHtmlPainPoints(params: {
       lower
     );
   const hasH1 = /<h1\b[^>]*>[\s\S]*?<\/h1>/i.test(html);
-  const hasMetaDesc = /<meta[^>]+name=["']description["'][^>]+content=["'][^"']{15,}/i.test(html);
+  const hasMetaDesc =
+    /<meta[^>]+name=["']description["'][^>]+content=["'][^"']{15,}/i.test(html) ||
+    /<meta[^>]+content=["'][^"']{15,}["'][^>]+name=["']description["']/i.test(html);
+
+  // Strip scripts & styles before testing visible portal text so JS auth bundles don't suppress ERP/Portal pain hooks
+  const visibleLower = lower
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ");
 
   // Operational, AI Automation & ERP signals
   const hasLiveChat =
@@ -41,8 +48,8 @@ export function analyzeHtmlPainPoints(params: {
       lower
     );
   const hasClientPortal =
-    /(?:client\s+portal|customer\s+portal|track\s+(?:your\s+)?order|my\s+account|sign\s+in|customer\s+login|order\s+online|pay\s+invoice|pay\s+bill)/i.test(
-      lower
+    /(?:client\s+portal|customer\s+portal|track\s+(?:your\s+)?order|customer\s+login|order\s+online|pay\s+invoice|pay\s+bill)/i.test(
+      visibleLower
     );
   const hasPdfCatalog = /href=["'][^"']*\.pdf(?:[?#][^"']*)?["']/i.test(html);
 

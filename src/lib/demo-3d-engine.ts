@@ -1,3 +1,5 @@
+import { injectBeforeLastTag, safeJsonForScript } from "./security";
+
 export type WebsiteDesignStyle = "3d_luxury" | "clean_editorial";
 
 export type AnimationEngineId =
@@ -2068,8 +2070,9 @@ export function enhanceDemoHtmlWith3DEngine(params: {
   profile: NicheDesignProfile;
   businessName: string;
   enable3D?: boolean;
+  currencySymbol?: string;
 }): string {
-  const { html, profile, enable3D = true } = params;
+  const { html, profile, enable3D = true, currencySymbol = "$" } = params;
   if (!html || html.includes('id="lf-3d-motion-engine"')) {
     return html;
   }
@@ -2442,13 +2445,14 @@ export function enhanceDemoHtmlWith3DEngine(params: {
   }
 </style>`;
 
-  const engineConfigJson = JSON.stringify({
+  const engineConfigJson = safeJsonForScript({
     engine: profile.animationEngine,
     sceneType: profile.sceneType,
     defaultTheme: profile.defaultTheme,
     enableWebGL: shouldBootWebGL,
     colors: profile.threeColors,
     morphSlides: profile.morphSlides,
+    currencySymbol: currencySymbol || "$",
   });
 
   const bodyScript = `
@@ -2565,9 +2569,10 @@ export function enhanceDemoHtmlWith3DEngine(params: {
         if (!entry.isIntersecting || entry.target.__lfCounted) return;
         entry.target.__lfCounted = true;
         var raw = String(entry.target.getAttribute("data-counter") || entry.target.textContent || "");
-        var m = raw.match(/([^0-9.-]*)([0-9]+(?:\\.[0-9]+)?)(.*)/);
+        var m = raw.match(/([^0-9.-]*)([0-9][0-9,]*(?:\\.[0-9]+)?)(.*)/);
         if (m) {
-          animateNumberRoll(entry.target, 0, parseFloat(m[2]), m[1] || "", m[3] || "", (m[2].split(".")[1] || "").length, 900);
+          var cleanNum = m[2].replace(/,/g, "");
+          animateNumberRoll(entry.target, 0, parseFloat(cleanNum), m[1] || "", m[3] || "", (cleanNum.split(".")[1] || "").length, 900);
         }
         cntObs.unobserve(entry.target);
       });
@@ -2876,6 +2881,7 @@ export function enhanceDemoHtmlWith3DEngine(params: {
       morphStage.style.setProperty("--lf-accent", slide.accent);
     }
 
+    var curSym = CFG.currencySymbol || "$";
     function refreshPricing(animateMain) {
       var slide = slides[activeIdx];
       var calc = computePrice(slide);
@@ -2883,10 +2889,10 @@ export function enhanceDemoHtmlWith3DEngine(params: {
         if (calc.unit <= 0) {
           priceEl.textContent = "Custom Quote";
         } else if (animateMain) {
-          animateNumberRoll(priceEl, lastPriceShown || calc.unit, calc.unit, "$", "", calc.unit < 100 ? 2 : 0, 480);
+          animateNumberRoll(priceEl, lastPriceShown || calc.unit, calc.unit, curSym, "", calc.unit < 100 ? 2 : 0, 480);
           lastPriceShown = calc.unit;
         } else {
-          priceEl.textContent = "$" + (calc.unit < 100 ? calc.unit.toFixed(2) : Math.round(calc.unit).toLocaleString());
+          priceEl.textContent = curSym + (calc.unit < 100 ? calc.unit.toFixed(2) : Math.round(calc.unit).toLocaleString());
           lastPriceShown = calc.unit;
         }
       }
@@ -2895,7 +2901,7 @@ export function enhanceDemoHtmlWith3DEngine(params: {
         if (calc.total <= 0) {
           totalEl.textContent = slide.label + " · Complimentary Consultation (" + slide.turnaround + ")";
         } else {
-          var totStr = "$" + Math.round(calc.total).toLocaleString();
+          var totStr = curSym + Math.round(calc.total).toLocaleString();
           var qtyPart = calc.effectiveQty > 1 ? (" · Qty " + calc.effectiveQty) : "";
           var rushPart = rushOn ? " · Rush Priority" : "";
           totalEl.textContent = slide.label + qtyPart + rushPart + " — Est. " + totStr;
@@ -3245,15 +3251,7 @@ export function enhanceDemoHtmlWith3DEngine(params: {
   if (profile.defaultTheme === "light" && /<html(?![^>]*data-theme)/i.test(result)) {
     result = result.replace(/<html([^>]*)>/i, '<html$1 data-theme="light">');
   }
-  if (/<\/head>/i.test(result)) {
-    result = result.replace(/<\/head>/i, `${headCss}\n</head>`);
-  } else {
-    result = `${headCss}\n${result}`;
-  }
-  if (/<\/body>/i.test(result)) {
-    result = result.replace(/<\/body>/i, `${bodyScript}\n</body>`);
-  } else {
-    result = `${result}\n${bodyScript}`;
-  }
+  result = injectBeforeLastTag(result, "</head>", headCss);
+  result = injectBeforeLastTag(result, "</body>", bodyScript);
   return result;
 }

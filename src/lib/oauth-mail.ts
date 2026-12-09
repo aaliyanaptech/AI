@@ -4,6 +4,7 @@ import nodemailer from "nodemailer";
 import { ConfigurationError } from "./ai-builder";
 import { updateOAuthTokens, type EmailAccountRecord } from "./mail-accounts";
 import { prisma } from "./prisma";
+import { formatRfc5322From, stripHeaderCrlf } from "./security";
 
 export type OAuthProviderKey = "google" | "microsoft" | "yahoo";
 
@@ -209,19 +210,21 @@ async function upsertEnvPairs(pairs: Record<string, string>): Promise<void> {
   }
   const lines = content.split(/\r?\n/);
   const seen = new Set<string>();
+  const escapeEnv = (v: string) =>
+    v.replace(/\\/g, "\\\\").replace(/\r/g, "").replace(/\n/g, "\\n").replace(/"/g, '\\"');
   const out = lines.map((line) => {
     const m = line.match(/^([A-Z0-9_]+)=/);
     if (!m) return line;
     const key = m[1];
     if (key in pairs) {
       seen.add(key);
-      return `${key}="${pairs[key].replace(/"/g, '\\"')}"`;
+      return `${key}="${escapeEnv(pairs[key])}"`;
     }
     return line;
   });
   for (const [k, v] of Object.entries(pairs)) {
     if (!seen.has(k)) {
-      out.push(`${k}="${v.replace(/"/g, '\\"')}"`);
+      out.push(`${k}="${escapeEnv(v)}"`);
     }
   }
   await fs.writeFile(envPath, out.filter((l, i, arr) => i < arr.length - 1 || l !== "").join("\n") + "\n", "utf8");
@@ -231,18 +234,24 @@ export function getOAuthRedirectUri(origin: string, provider: OAuthProviderKey):
   return `${origin.replace(/\/$/, "")}/api/auth/mail/${provider}/callback`;
 }
 
+function isValidHostHeader(host: string): boolean {
+  if (!host || host.length > 253 || host.startsWith("0.0.0.0")) return false;
+  return /^[a-z0-9.-]+(?::\d{1,5})?$/i.test(host);
+}
+
 export function resolvePublicOrigin(req: {
   headers: Headers;
   nextUrl: { origin: string };
 }): string {
-  const fwdHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  const fwdProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
-  if (fwdHost && !fwdHost.startsWith("0.0.0.0")) {
+  const fwdHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || "";
+  const rawProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const fwdProto = rawProto === "http" || rawProto === "https" ? rawProto : "https";
+  if (isValidHostHeader(fwdHost)) {
     return `${fwdProto}://${fwdHost}`;
   }
 
-  const hostHeader = req.headers.get("host")?.trim();
-  if (hostHeader && !hostHeader.startsWith("0.0.0.0")) {
+  const hostHeader = req.headers.get("host")?.split(",")[0]?.trim() || "";
+  if (isValidHostHeader(hostHeader)) {
     const isLocal = hostHeader.startsWith("localhost") || hostHeader.startsWith("127.0.0.1");
     return `${isLocal ? "http" : "https"}://${hostHeader}`;
   }
@@ -418,7 +427,9 @@ export async function getFreshOAuthAccessToken(account: EmailAccountRecord): Pro
   }
 
   if (!account.oauthRefreshToken) {
-    if (account.oauthAccessToken) return account.oauthAccessToken;
+    if (account.oauthAccessToken && (!expiresMs || expiresMs > Date.now())) {
+      return account.oauthAccessToken;
+    }
     throw new Error(
       `OAuth session expired for ${account.email}. Re-connect via 1-Click Sign In on /mail.`
     );
@@ -481,6 +492,11 @@ export async function getFreshOAuthAccessToken(account: EmailAccountRecord): Pro
   return data.access_token;
 }
 
+function wrapBase6476(text: string): string {
+  const b64 = Buffer.from(text, "utf8").toString("base64");
+  return b64.match(/.{1,76}/g)?.join("\r\n") ?? "";
+}
+
 function buildRfc2822MultipartEmail(params: {
   from: string;
   to: string;
@@ -488,21 +504,25 @@ function buildRfc2822MultipartEmail(params: {
   subject: string;
   text: string;
   html?: string;
+  messageId?: string;
   inReplyTo?: string;
   references?: string[];
 }): string {
-  const encodedSubject = `=?UTF-8?B?${Buffer.from(params.subject, "utf8").toString("base64")}?=`;
+  const cleanSubject = stripHeaderCrlf(params.subject);
+  const encodedSubject = `=?UTF-8?B?${Buffer.from(cleanSubject, "utf8").toString("base64")}?=`;
   const hasHtml = Boolean(params.html && params.html.trim().length > 0);
+  const cleanInReplyTo = params.inReplyTo ? stripHeaderCrlf(params.inReplyTo) : "";
+  const cleanRefs = (params.references ?? []).map(stripHeaderCrlf).filter(Boolean);
 
   const baseHeaders = [
-    `From: ${params.from}`,
-    `To: ${params.to}`,
-    `Reply-To: ${params.replyTo}`,
+    `From: ${stripHeaderCrlf(params.from)}`,
+    `To: ${stripHeaderCrlf(params.to)}`,
+    `Reply-To: ${stripHeaderCrlf(params.replyTo)}`,
     `Subject: ${encodedSubject}`,
-    ...(params.inReplyTo ? [`In-Reply-To: ${params.inReplyTo}`] : []),
-    ...(params.references && params.references.length > 0
-      ? [`References: ${params.references.join(" ")}`]
-      : []),
+    ...(params.messageId ? [`Message-ID: ${stripHeaderCrlf(params.messageId)}`] : []),
+    ...(cleanInReplyTo ? [`In-Reply-To: ${cleanInReplyTo}`] : []),
+    ...(cleanRefs.length > 0 ? [`References: ${cleanRefs.join(" ")}`] : []),
+    ...(!hasHtml ? [`List-Unsubscribe: <mailto:${stripHeaderCrlf(params.replyTo)}?subject=unsubscribe>`] : []),
     `MIME-Version: 1.0`,
   ];
 
@@ -513,7 +533,7 @@ function buildRfc2822MultipartEmail(params: {
       `Content-Type: text/plain; charset="UTF-8"`,
       `Content-Transfer-Encoding: base64`,
       ``,
-      Buffer.from(params.text, "utf8").toString("base64"),
+      wrapBase6476(params.text),
     ].join("\r\n");
   } else {
     const boundary = `leadforge_boundary_${Date.now().toString(36)}`;
@@ -525,13 +545,13 @@ function buildRfc2822MultipartEmail(params: {
       `Content-Type: text/plain; charset="UTF-8"`,
       `Content-Transfer-Encoding: base64`,
       ``,
-      Buffer.from(params.text, "utf8").toString("base64"),
+      wrapBase6476(params.text),
       ``,
       `--${boundary}`,
       `Content-Type: text/html; charset="UTF-8"`,
       `Content-Transfer-Encoding: base64`,
       ``,
-      Buffer.from(params.html!, "utf8").toString("base64"),
+      wrapBase6476(params.html!),
       ``,
       `--${boundary}--`,
     ].join("\r\n");
@@ -605,10 +625,12 @@ export async function sendViaOAuthAccount(params: {
 }): Promise<{ externalMessageId: string; sender: string }> {
   const { account, to, subject, finalText, finalHtml, inReplyTo, references } = params;
   const accessToken = await getFreshOAuthAccessToken(account);
-  const replyTo = (params.replyTo || account.replyTo || account.email).trim();
-  const formattedFrom = `${account.displayName || "LeadForge Digital"} <${account.email}>`;
+  const replyTo = stripHeaderCrlf(params.replyTo || account.replyTo || account.email);
+  const formattedFrom = formatRfc5322From(account.displayName || "LeadForge Digital", account.email);
 
   if (account.provider === "gmail") {
+    const domain = account.email.split("@")[1] || "gmail.com";
+    const generatedRfcMsgId = `<lf-${Date.now()}-${Math.random().toString(36).slice(2, 10)}@${domain}>`;
     const rawMime = buildRfc2822MultipartEmail({
       from: formattedFrom,
       to,
@@ -616,6 +638,7 @@ export async function sendViaOAuthAccount(params: {
       subject,
       text: finalText,
       html: finalHtml,
+      messageId: generatedRfcMsgId,
       inReplyTo,
       references,
     });
@@ -630,15 +653,18 @@ export async function sendViaOAuthAccount(params: {
       signal: AbortSignal.timeout(15000),
     });
 
-    const data = (await res.json()) as { id?: string; error?: { message?: string } };
+    const data = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
     if (!res.ok) {
       throw new Error(data.error?.message || `Gmail API send failed (HTTP ${res.status})`);
     }
-    return { externalMessageId: data.id || `gmail_${Date.now()}`, sender: account.email };
+    // Store the real RFC Message-ID so follow-ups thread accurately via In-Reply-To / References
+    return { externalMessageId: generatedRfcMsgId, sender: account.email };
   }
 
   if (account.provider === "outlook") {
     const hasHtml = Boolean(finalHtml && finalHtml.trim().length > 0);
+    // Note: Microsoft Graph rejects non-x-* headers inside internetMessageHeaders with HTTP 400.
+    // Omit In-Reply-To/References from internetMessageHeaders so Outlook sends reliably without 400!
     const res = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
       method: "POST",
       headers: {
@@ -647,22 +673,12 @@ export async function sendViaOAuthAccount(params: {
       },
       body: JSON.stringify({
         message: {
-          subject,
+          subject: stripHeaderCrlf(subject),
           body: hasHtml
             ? { contentType: "HTML", content: finalHtml }
             : { contentType: "Text", content: finalText },
           toRecipients: [{ emailAddress: { address: to } }],
           replyTo: [{ emailAddress: { address: replyTo } }],
-          ...(inReplyTo || (references && references.length > 0)
-            ? {
-                internetMessageHeaders: [
-                  ...(inReplyTo ? [{ name: "In-Reply-To", value: inReplyTo }] : []),
-                  ...(references && references.length > 0
-                    ? [{ name: "References", value: references.join(" ") }]
-                    : []),
-                ],
-              }
-            : {}),
         },
         saveToSentItems: true,
       }),

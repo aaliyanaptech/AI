@@ -32,6 +32,10 @@ import {
   DollarSign,
   UserCheck,
   Save,
+  PauseCircle,
+  PlayCircle,
+  Pencil,
+  Ban,
 } from "lucide-react";
 import {
   classifyEmailInboxType,
@@ -46,12 +50,38 @@ import { getLeadLocalTimeInfo } from "@/lib/timezone";
 import { PIPELINE_STAGES, type DealStageOverride, type LeadDTO } from "@/lib/types";
 import { EmailStatusBadge } from "./LeadTableAndCards";
 
+function withPreviewParam(url: string): string {
+  try {
+    const base =
+      typeof window !== "undefined" ? window.location.origin : "https://leadforge.local";
+    const parsed = new URL(url, base);
+    parsed.searchParams.set("preview", "1");
+    return url.startsWith("/") ? `${parsed.pathname}${parsed.search}${parsed.hash}` : parsed.toString();
+  } catch {
+    return url.includes("?") ? `${url}&preview=1` : `${url}?preview=1`;
+  }
+}
+
+export interface LeadDetailUpdates {
+  businessName?: string;
+  category?: string;
+  city?: string;
+  phone?: string | null;
+  existingWebsite?: string | null;
+  contactName?: string | null;
+  contactTitle?: string | null;
+  linkedinUrl?: string | null;
+  sequencePaused?: boolean;
+  emailStatus?: "NOT_SENT" | "EMAILED" | "FOLLOW_UP_SENT" | "REPLIED" | "MEETING_BOOKED" | "BOUNCED" | "UNSUBSCRIBED";
+}
+
 interface LeadInspectorDrawerProps {
   lead: LeadDTO | null;
   initialTab?: "overview" | "website" | "thread";
   calendarBookingLink: string;
   busyLabel?: string;
   onClose: () => void;
+  onHydrateLeadHtml?: (leadId: string) => Promise<void>;
   onBuildLead: (leadId: string) => Promise<void>;
   onDeployLead: (leadId: string) => Promise<void>;
   onSendOutreach: (leadId: string) => Promise<void>;
@@ -79,6 +109,7 @@ interface LeadInspectorDrawerProps {
       privateNotes?: string | null;
     }
   ) => Promise<void>;
+  onUpdateLeadDetails?: (leadId: string, updates: LeadDetailUpdates) => Promise<void>;
 }
 
 export function LeadInspectorDrawer({
@@ -87,6 +118,7 @@ export function LeadInspectorDrawer({
   calendarBookingLink,
   busyLabel,
   onClose,
+  onHydrateLeadHtml,
   onBuildLead,
   onDeployLead,
   onSendOutreach,
@@ -96,6 +128,7 @@ export function LeadInspectorDrawer({
   onUpdateEmail,
   onUpdateLeadPitch,
   onUpdateLeadCrm,
+  onUpdateLeadDetails,
 }: LeadInspectorDrawerProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "website" | "thread">(initialTab);
   const [codeView, setCodeView] = useState<"preview" | "code">("preview");
@@ -103,24 +136,84 @@ export function LeadInspectorDrawer({
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedProposal, setCopiedProposal] = useState(false);
+  const [loadingHtml, setLoadingHtml] = useState(false);
+
   const [editEmail, setEditEmail] = useState("");
   const [savingEmail, setSavingEmail] = useState(false);
+
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileBusinessName, setProfileBusinessName] = useState("");
+  const [profileCategory, setProfileCategory] = useState("");
+  const [profileCity, setProfileCity] = useState("");
+  const [profilePhone, setProfilePhone] = useState("");
+  const [profileWebsite, setProfileWebsite] = useState("");
+  const [profileContactName, setProfileContactName] = useState("");
+  const [profileContactTitle, setProfileContactTitle] = useState("");
+  const [profileLinkedin, setProfileLinkedin] = useState("");
+
   const [crmDealValue, setCrmDealValue] = useState<string>("");
   const [crmDealStage, setCrmDealStage] = useState<DealStageOverride>("");
   const [crmPrivateNotes, setCrmPrivateNotes] = useState("");
   const [savingCrm, setSavingCrm] = useState(false);
+
   const [draftSubject, setDraftSubject] = useState("");
   const [draftBody, setDraftBody] = useState("");
   const [markBooked, setMarkBooked] = useState(false);
   const [sendingDraft, setSendingDraft] = useState(false);
+  const [togglingPause, setTogglingPause] = useState(false);
 
   useEffect(() => {
     setActiveTab(initialTab);
+    setEditingProfile(false);
   }, [initialTab, lead?.id]);
 
   useEffect(() => {
+    if (!lead) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lead, onClose]);
+
+  useEffect(() => {
+    if (!lead || !onHydrateLeadHtml) return;
+    if (lead.hasGeneratedHtml && !lead.generatedHtml) {
+      let active = true;
+      setLoadingHtml(true);
+      void onHydrateLeadHtml(lead.id).finally(() => {
+        if (active) setLoadingHtml(false);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    setLoadingHtml(false);
+  }, [lead?.id, lead?.hasGeneratedHtml, lead?.generatedHtml, onHydrateLeadHtml]);
+
+  useEffect(() => {
     setEditEmail(lead?.extractedEmail ?? "");
-  }, [lead?.extractedEmail, lead?.id]);
+    setProfileBusinessName(lead?.businessName ?? "");
+    setProfileCategory(lead?.category ?? "");
+    setProfileCity(lead?.city ?? "");
+    setProfilePhone(lead?.phone ?? "");
+    setProfileWebsite(lead?.existingWebsite ?? "");
+    setProfileContactName(lead?.contactName ?? "");
+    setProfileContactTitle(lead?.contactTitle ?? "");
+    setProfileLinkedin(lead?.linkedinUrl ?? "");
+  }, [
+    lead?.id,
+    lead?.extractedEmail,
+    lead?.businessName,
+    lead?.category,
+    lead?.city,
+    lead?.phone,
+    lead?.existingWebsite,
+    lead?.contactName,
+    lead?.contactTitle,
+    lead?.linkedinUrl,
+  ]);
 
   useEffect(() => {
     setCrmDealValue(lead?.dealValue && lead.dealValue > 0 ? String(lead.dealValue) : "");
@@ -129,29 +222,55 @@ export function LeadInspectorDrawer({
   }, [lead?.dealValue, lead?.dealStage, lead?.privateNotes, lead?.id]);
 
   useEffect(() => {
-    setDraftSubject(lead?.draftReplySubject ?? "");
-    setDraftBody(lead?.draftReplyBody ?? "");
+    if (!lead) return;
+    if (lead.draftReplySubject || lead.draftReplyBody) {
+      setDraftSubject(lead.draftReplySubject ?? "");
+      setDraftBody(lead.draftReplyBody ?? "");
+    } else {
+      const lastEmail = lead.emails[lead.emails.length - 1];
+      const defaultSubject = lastEmail?.subject
+        ? /^re:/i.test(lastEmail.subject)
+          ? lastEmail.subject
+          : `Re: ${lastEmail.subject}`
+        : `Quick question for ${lead.businessName}`;
+      setDraftSubject(defaultSubject);
+      setDraftBody("");
+    }
     setMarkBooked(false);
-  }, [lead?.draftReplySubject, lead?.draftReplyBody, lead?.id]);
+  }, [lead?.draftReplySubject, lead?.draftReplyBody, lead?.id, lead?.businessName, lead?.emails.length]);
 
   if (!lead) return null;
+
+  const isBuilt = Boolean(lead.hasGeneratedHtml || lead.generatedHtml);
+  const countryProfile = resolveLeadCountry(lead.targetCountry, lead.city);
 
   const webhookUrl =
     typeof window !== "undefined"
       ? `${window.location.origin}/api/webhooks/email-reply`
       : "/api/webhooks/email-reply";
 
+  const copyTextSafely = async (text: string, onSuccess: () => void) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onSuccess();
+    } catch {
+      // Clipboard may be restricted in non-HTTPS contexts
+    }
+  };
+
   const handleCopyCode = async () => {
     if (!lead.generatedHtml) return;
-    await navigator.clipboard.writeText(lead.generatedHtml);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 1800);
+    await copyTextSafely(lead.generatedHtml, () => {
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1800);
+    });
   };
 
   const handleCopyWebhook = async () => {
-    await navigator.clipboard.writeText(webhookUrl);
-    setCopiedWebhook(true);
-    setTimeout(() => setCopiedWebhook(false), 1800);
+    await copyTextSafely(webhookUrl, () => {
+      setCopiedWebhook(true);
+      setTimeout(() => setCopiedWebhook(false), 1800);
+    });
   };
 
   const handleDownloadHtml = () => {
@@ -167,12 +286,42 @@ export function LeadInspectorDrawer({
 
   const handleSaveEmail = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editEmail.trim()) return;
     setSavingEmail(true);
     try {
       await onUpdateEmail(lead.id, editEmail.trim());
     } finally {
       setSavingEmail(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateLeadDetails || !profileBusinessName.trim()) return;
+    setSavingProfile(true);
+    try {
+      await onUpdateLeadDetails(lead.id, {
+        businessName: profileBusinessName.trim(),
+        category: profileCategory.trim() || lead.category,
+        city: profileCity.trim() || lead.city,
+        phone: profilePhone.trim() || null,
+        existingWebsite: profileWebsite.trim() || null,
+        contactName: profileContactName.trim() || null,
+        contactTitle: profileContactTitle.trim() || null,
+        linkedinUrl: profileLinkedin.trim() || null,
+      });
+      setEditingProfile(false);
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleTogglePause = async () => {
+    if (!onUpdateLeadDetails || togglingPause) return;
+    setTogglingPause(true);
+    try {
+      await onUpdateLeadDetails(lead.id, { sequencePaused: !lead.sequencePaused });
+    } finally {
+      setTogglingPause(false);
     }
   };
 
@@ -194,16 +343,27 @@ export function LeadInspectorDrawer({
 
   const localTime = getLeadLocalTimeInfo(lead.city, lead.targetCountry);
   const emailInboxType = classifyEmailInboxType(lead.extractedEmail, lead.contactName);
+  const isSequenceActive =
+    (lead.emailStatus === "EMAILED" || lead.emailStatus === "FOLLOW_UP_SENT") &&
+    !lead.replied &&
+    lead.sequenceStep >= 1 &&
+    lead.sequenceStep < 4;
+  const hasAiDraft = Boolean(lead.draftReplyBody);
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex justify-end bg-black/75 backdrop-blur-sm"
+    >
       <div className="relative flex h-full w-full max-w-4xl flex-col border-l border-white/[0.09] bg-[#0B0B0F] shadow-2xl">
         {/* Drawer Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] bg-[#14141B] px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] bg-[#14141B] px-5 py-4 sm:px-6">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-lg font-bold text-white">{lead.businessName}</h2>
-              <EmailStatusBadge status={lead.emailStatus} />
+              <EmailStatusBadge status={lead.emailStatus} paused={Boolean(lead.sequencePaused)} />
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-zinc-400">
               <span>
@@ -213,7 +373,7 @@ export function LeadInspectorDrawer({
                 title={`Client local time (${localTime.timeZone})`}
                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${
                   localTime.isPrimeBusinessHours
-                    ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
+                    ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
                     : "border-white/10 bg-white/[0.04] text-zinc-400"
                 }`}
               >
@@ -246,8 +406,8 @@ export function LeadInspectorDrawer({
         </div>
 
         {/* Drawer Tabs + Quick Action Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#101016] px-6 py-2.5">
-          <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] bg-[#101016] px-5 py-2.5 sm:px-6">
+          <div className="flex flex-wrap items-center gap-1">
             {[
               { id: "overview" as const, label: "AI Audit & Intel", icon: Sparkles },
               { id: "website" as const, label: "Generated Website & Code", icon: Code2 },
@@ -276,7 +436,7 @@ export function LeadInspectorDrawer({
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {busyLabel ? (
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F97316]/15 px-3 py-1.5 text-xs font-semibold text-[#FB923C]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -290,22 +450,22 @@ export function LeadInspectorDrawer({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#14141B] px-2.5 py-1.5 text-xs font-semibold text-zinc-200 hover:border-[#F97316]/50"
                 >
                   <RefreshCw className="h-3.5 w-3.5 text-[#F97316]" />
-                  <span>{lead.generatedHtml ? "Rebuild with AI" : "AI Build"}</span>
+                  <span>{isBuilt ? "Rebuild with AI" : "AI Build"}</span>
                 </button>
-                {lead.generatedHtml && (
+                {isBuilt && (
                   <button
                     type="button"
                     onClick={() => onDeployLead(lead.id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/12 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20"
                   >
                     <Rocket className="h-3.5 w-3.5" />
-                    <span>{lead.demoUrl ? "Republish Live" : "Publish Live"}</span>
+                    <span>{lead.demoUrl ? "Republish Demo" : "Publish Demo"}</span>
                   </button>
                 )}
                 {lead.proposal ? (
                   <div className="inline-flex items-center gap-1">
                     <a
-                      href={`/proposal/${lead.slug}`}
+                      href={`/proposal/${encodeURIComponent(lead.slug)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/40 bg-violet-500/15 px-2.5 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
@@ -315,11 +475,20 @@ export function LeadInspectorDrawer({
                     </a>
                     <button
                       type="button"
-                      onClick={async () => {
-                        const url = `${window.location.origin}/proposal/${lead.slug}`;
-                        await navigator.clipboard.writeText(url);
-                        setCopiedProposal(true);
-                        setTimeout(() => setCopiedProposal(false), 1800);
+                      onClick={() => onGenerateProposal(lead.id, true)}
+                      title="Regenerate proposal with latest offer track and market pricing"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#14141B] px-2 py-1.5 text-xs font-medium text-zinc-300 hover:border-violet-400/40 hover:text-white"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/proposal/${encodeURIComponent(lead.slug)}`;
+                        void copyTextSafely(url, () => {
+                          setCopiedProposal(true);
+                          setTimeout(() => setCopiedProposal(false), 1800);
+                        });
                       }}
                       title="Copy client proposal link"
                       className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#14141B] px-2 py-1.5 text-xs font-medium text-zinc-300 hover:text-white"
@@ -335,10 +504,39 @@ export function LeadInspectorDrawer({
                   <button
                     type="button"
                     onClick={() => onGenerateProposal(lead.id, false)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/35 bg-violet-500/12 px-2.5 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/22"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2.5 py-1.5 text-xs font-semibold text-violet-200 hover:bg-violet-500/25"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>1-Click Proposal</span>
+                  </button>
+                )}
+                {onUpdateLeadDetails && isSequenceActive && (
+                  <button
+                    type="button"
+                    disabled={togglingPause}
+                    onClick={() => void handleTogglePause()}
+                    title={
+                      lead.sequencePaused
+                        ? "Resume automatic 4-step follow-up sequence"
+                        : "Pause automatic follow-ups for this lead"
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                      lead.sequencePaused
+                        ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                        : "border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                    }`}
+                  >
+                    {lead.sequencePaused ? (
+                      <>
+                        <PlayCircle className="h-3.5 w-3.5" />
+                        <span>Resume Seq</span>
+                      </>
+                    ) : (
+                      <>
+                        <PauseCircle className="h-3.5 w-3.5" />
+                        <span>Pause Seq</span>
+                      </>
+                    )}
                   </button>
                 )}
                 {lead.demoUrl && lead.emailStatus === "NOT_SENT" && (
@@ -357,7 +555,7 @@ export function LeadInspectorDrawer({
         </div>
 
         {/* Drawer Content */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
           {/* TAB 1: OVERVIEW & AI AUDIT */}
           {activeTab === "overview" && (
             <div className="space-y-5">
@@ -366,7 +564,7 @@ export function LeadInspectorDrawer({
                   <CalendarCheck2 className="mt-0.5 h-5 w-5 shrink-0 text-[#34D399]" />
                   <div>
                     <p className="text-sm font-bold text-[#34D399]">
-                      Discovery Call Booked Autonomously
+                      Discovery Call Booked / Claimed
                     </p>
                     <p className="mt-0.5 text-xs text-emerald-100/80">
                       {lead.meetingNotes || "Prospect confirmed a discovery call."}
@@ -375,39 +573,209 @@ export function LeadInspectorDrawer({
                 </div>
               )}
 
+              {lead.emailStatus === "BOUNCED" && (
+                <div className="flex items-start gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 p-4">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+                  <div className="flex-1">
+                    <p className="text-sm font-bold text-red-300">
+                      Email Hard-Bounced — Sequence Auto-Stopped
+                    </p>
+                    <p className="mt-0.5 text-xs text-red-100/80">
+                      This address failed delivery or MX verification. Replace it with a verified
+                      email below and reset status to retry.
+                    </p>
+                  </div>
+                  {onUpdateLeadDetails && (
+                    <button
+                      type="button"
+                      onClick={() => void onUpdateLeadDetails(lead.id, { emailStatus: "NOT_SENT" })}
+                      className="shrink-0 rounded-lg border border-red-400/40 bg-red-500/15 px-2.5 py-1 text-[11px] font-semibold text-red-200 hover:bg-red-500/25"
+                    >
+                      Reset to Not Sent
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {lead.emailStatus === "UNSUBSCRIBED" && (
+                <div className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4">
+                  <Ban className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
+                  <div>
+                    <p className="text-sm font-bold text-rose-300">
+                      Prospect Opted Out / Unsubscribed — Sequence Stopped
+                    </p>
+                    <p className="mt-0.5 text-xs text-rose-100/80">
+                      Automatic follow-ups and cold sends are blocked to protect sender reputation.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {lead.sequencePaused && isSequenceActive && (
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                  <div className="flex items-center gap-2">
+                    <PauseCircle className="h-4 w-4 shrink-0 text-amber-400" />
+                    <span>Auto follow-up sequence is currently paused for this lead.</span>
+                  </div>
+                  {onUpdateLeadDetails && (
+                    <button
+                      type="button"
+                      onClick={() => void handleTogglePause()}
+                      className="rounded-lg bg-amber-500/20 px-2.5 py-1 font-semibold text-amber-100 hover:bg-amber-500/30"
+                    >
+                      Resume Now
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-2.5 rounded-2xl border border-white/[0.07] bg-[#14141B] p-4 text-xs">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <h3 className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
                       Live Scraped Profile
                     </h3>
-                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
-                      {lead.sourceProvider}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
+                        {lead.sourceProvider}
+                      </span>
+                      {onUpdateLeadDetails && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingProfile((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-zinc-300 hover:border-[#F97316]/40 hover:text-white"
+                        >
+                          <Pencil className="h-2.5 w-2.5" />
+                          <span>{editingProfile ? "Cancel" : "Edit"}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-start gap-2 text-zinc-300">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                    <span>{lead.address ?? lead.city}</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-zinc-300">
-                    <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                    <span>{lead.phone ?? "Not listed"}</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-zinc-300">
-                    <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                    {lead.existingWebsite ? (
-                      <a
-                        href={lead.existingWebsite}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="truncate text-sky-400 hover:underline"
-                      >
-                        {lead.existingWebsite}
-                      </a>
-                    ) : (
-                      <span className="text-[#FB923C]">No existing website detected</span>
-                    )}
-                  </div>
+
+                  {editingProfile && onUpdateLeadDetails ? (
+                    <form onSubmit={handleSaveProfile} className="space-y-2 pt-1">
+                      <input
+                        type="text"
+                        required
+                        value={profileBusinessName}
+                        onChange={(e) => setProfileBusinessName(e.target.value)}
+                        placeholder="Business Name"
+                        className="h-8 w-full rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                      />
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={profileCategory}
+                          onChange={(e) => setProfileCategory(e.target.value)}
+                          placeholder="Category"
+                          className="h-8 rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={profileCity}
+                          onChange={(e) => setProfileCity(e.target.value)}
+                          placeholder="City, State"
+                          className="h-8 rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={profileContactName}
+                          onChange={(e) => setProfileContactName(e.target.value)}
+                          placeholder="Owner / Contact Name"
+                          className="h-8 rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={profileContactTitle}
+                          onChange={(e) => setProfileContactTitle(e.target.value)}
+                          placeholder="Title (Owner, CEO)"
+                          className="h-8 rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={profilePhone}
+                          onChange={(e) => setProfilePhone(e.target.value)}
+                          placeholder="Phone"
+                          className="h-8 rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                        />
+                        <input
+                          type="text"
+                          value={profileWebsite}
+                          onChange={(e) => setProfileWebsite(e.target.value)}
+                          placeholder="Existing Website URL"
+                          className="h-8 rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={profileLinkedin}
+                        onChange={(e) => setProfileLinkedin(e.target.value)}
+                        placeholder="LinkedIn URL"
+                        className="h-8 w-full rounded-lg border border-white/10 bg-[#0B0B0F] px-2.5 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
+                      />
+                      <div className="flex justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingProfile(false)}
+                          className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-zinc-300"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={savingProfile}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#F97316] px-3 py-1 text-[11px] font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                        >
+                          {savingProfile ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Save className="h-3 w-3" />
+                          )}
+                          <span>Save Details</span>
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <div className="flex items-start gap-2 text-zinc-300">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        <span>{lead.address ?? lead.city}</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-zinc-300">
+                        <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        <span>{lead.phone ?? "Not listed"}</span>
+                      </div>
+                      {lead.contactName && (
+                        <div className="flex items-center gap-2 text-zinc-300">
+                          <User className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                          <span>
+                            {lead.contactName}
+                            {lead.contactTitle ? ` · ${lead.contactTitle}` : ""}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex items-center gap-2 text-zinc-300">
+                        <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        {lead.existingWebsite ? (
+                          <a
+                            href={lead.existingWebsite}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="truncate text-sky-400 hover:underline"
+                          >
+                            {lead.existingWebsite}
+                          </a>
+                        ) : (
+                          <span className="text-[#FB923C]">No existing website detected</span>
+                        )}
+                      </div>
+                    </>
+                  )}
+
                   {lead.scrapedPageTitle && (
                     <p className="rounded-lg bg-[#0B0B0F] p-2 font-mono text-[11px] text-zinc-400">
                       Scraped &lt;title&gt;: {lead.scrapedPageTitle}
@@ -440,7 +808,7 @@ export function LeadInspectorDrawer({
                           Target Market
                         </label>
                         <select
-                          value={resolveLeadCountry(lead.targetCountry, lead.city).code}
+                          value={countryProfile.code}
                           onChange={(e) =>
                             void onUpdateLeadPitch(lead.id, {
                               targetCountry: e.target.value as TargetCountryCode,
@@ -466,7 +834,7 @@ export function LeadInspectorDrawer({
                       Verified Outreach Email
                     </h3>
                     {emailInboxType === "owner_direct" && (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-bold text-[#34D399]">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-[#34D399]">
                         <UserCheck className="h-3 w-3" />
                         <span>Owner Direct</span>
                       </span>
@@ -482,33 +850,54 @@ export function LeadInspectorDrawer({
                       type="email"
                       value={editEmail}
                       onChange={(e) => setEditEmail(e.target.value)}
-                      placeholder="Enter real business email..."
+                      placeholder="Enter real business email (or leave blank to clear)..."
                       className="h-9 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 font-mono text-xs text-white focus:border-[#F97316] focus:outline-none"
                     />
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] text-zinc-500">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-[11px] text-zinc-500">
                         {lead.emailSource
                           ? `Source: ${lead.emailSource.replace(/_/g, " ")}`
                           : "No email found on website yet"}
                       </span>
-                      <button
-                        type="submit"
-                        disabled={savingEmail}
-                        className="rounded-lg bg-white/[0.08] px-3 py-1 text-xs font-semibold text-zinc-100 hover:bg-white/[0.14]"
-                      >
-                        {savingEmail ? "Saving..." : "Save Email"}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {lead.extractedEmail && (
+                          <button
+                            type="button"
+                            disabled={savingEmail}
+                            onClick={async () => {
+                              setSavingEmail(true);
+                              try {
+                                setEditEmail("");
+                                await onUpdateEmail(lead.id, "");
+                              } finally {
+                                setSavingEmail(false);
+                              }
+                            }}
+                            className="rounded-lg border border-white/10 px-2 py-1 text-[11px] text-zinc-400 hover:text-red-300"
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={savingEmail}
+                          className="rounded-lg bg-white/[0.08] px-3 py-1 text-xs font-semibold text-zinc-100 hover:bg-white/[0.15]"
+                        >
+                          {savingEmail ? "Saving..." : "Save Email"}
+                        </button>
+                      </div>
                     </div>
                   </form>
                   {lead.demoUrl && (
                     <div className="mt-3 border-t border-white/[0.06] pt-3">
                       <a
-                        href={lead.demoUrl}
+                        href={withPreviewParam(lead.demoUrl)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#34D399] hover:underline"
+                        title="Opens with ?preview=1 so your own view does not count as a client visit"
+                        className="inline-flex max-w-full items-center gap-1.5 text-xs font-semibold text-[#34D399] hover:underline"
                       >
-                        <span className="truncate">Live Vercel URL: {lead.demoUrl}</span>
+                        <span className="truncate">Live Demo URL: {lead.demoUrl}</span>
                         <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                       </a>
                     </div>
@@ -546,7 +935,7 @@ export function LeadInspectorDrawer({
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                        Deal Value (USD)
+                        Deal Value ({countryProfile.currencyCode})
                       </label>
                       <input
                         type="number"
@@ -728,7 +1117,7 @@ export function LeadInspectorDrawer({
                   </div>
                 </div>
               ) : (
-                <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#14141B]/60 p-8 text-center">
+                <div className="rounded-2xl border border-dashed border-white/15 bg-[#14141B]/60 p-8 text-center">
                   <Sparkles className="mx-auto mb-2 h-6 w-6 text-[#F97316]" />
                   <p className="text-sm font-semibold text-white">AI Audit &amp; Website Pending</p>
                   <p className="mt-1 text-xs text-zinc-400">
@@ -773,8 +1162,8 @@ export function LeadInspectorDrawer({
           {/* TAB 2: GENERATED WEBSITE PREVIEW & SOURCE CODE */}
           {activeTab === "website" && (
             <div className="space-y-4">
-              {!lead.generatedHtml ? (
-                <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#14141B] p-12 text-center">
+              {!isBuilt ? (
+                <div className="rounded-2xl border border-dashed border-white/15 bg-[#14141B] p-12 text-center">
                   <Code2 className="mx-auto mb-3 h-7 w-7 text-[#F97316]" />
                   <h3 className="text-sm font-bold text-white">No Generated Website Yet</h3>
                   <p className="mt-1 text-xs text-zinc-400">
@@ -789,6 +1178,27 @@ export function LeadInspectorDrawer({
                     <Sparkles className="h-3.5 w-3.5" />
                     <span>Build Website Now</span>
                   </button>
+                </div>
+              ) : !lead.generatedHtml ? (
+                <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-white/[0.08] bg-[#14141B] p-14 text-center">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#F97316]" />
+                  <p className="text-xs text-zinc-400">
+                    {loadingHtml
+                      ? "Loading generated HTML5 source on demand..."
+                      : "Click below to load the full HTML5 demo preview."}
+                  </p>
+                  {!loadingHtml && onHydrateLeadHtml && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoadingHtml(true);
+                        void onHydrateLeadHtml(lead.id).finally(() => setLoadingHtml(false));
+                      }}
+                      className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/10"
+                    >
+                      Load Preview
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
@@ -820,7 +1230,7 @@ export function LeadInspectorDrawer({
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {codeView === "preview" && (
                         <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0B0F] p-0.5">
                           <button
@@ -878,9 +1288,12 @@ export function LeadInspectorDrawer({
                       </button>
 
                       <a
-                        href={lead.demoUrl || `/preview/${lead.slug}`}
+                        href={withPreviewParam(
+                          lead.demoUrl || `/preview/${encodeURIComponent(lead.slug)}`
+                        )}
                         target="_blank"
                         rel="noopener noreferrer"
+                        title="Opens with ?preview=1 so your view does not count as a client visit"
                         className="inline-flex items-center gap-1 rounded-lg bg-[#10B981] px-2.5 py-1.5 text-xs font-bold text-[#0B0B0F]"
                       >
                         <span>{lead.demoUrl ? "Open Live Demo" : "Open Tab"}</span>
@@ -890,13 +1303,13 @@ export function LeadInspectorDrawer({
                   </div>
 
                   {codeView === "preview" ? (
-                    <div className="flex justify-center rounded-2xl border border-white/[0.08] bg-[#14141B] p-3">
+                    <div className="flex justify-center overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#14141B] p-3">
                       <iframe
                         title={`${lead.businessName} generated website`}
                         srcDoc={lead.generatedHtml}
                         sandbox="allow-scripts allow-forms allow-popups"
                         className={`h-[580px] rounded-xl border border-white/[0.1] bg-white transition-all ${
-                          viewport === "mobile" ? "w-[390px]" : "w-full"
+                          viewport === "mobile" ? "w-[390px] max-w-full" : "w-full"
                         }`}
                       />
                     </div>
@@ -915,8 +1328,11 @@ export function LeadInspectorDrawer({
             <div className="space-y-5">
               {/* Threaded 4-Step Quick Action Bar */}
               {!lead.replied &&
+                !lead.sequencePaused &&
                 lead.emailStatus !== "REPLIED" &&
                 lead.emailStatus !== "MEETING_BOOKED" &&
+                lead.emailStatus !== "BOUNCED" &&
+                lead.emailStatus !== "UNSUBSCRIBED" &&
                 lead.demoUrl &&
                 lead.extractedEmail &&
                 lead.sequenceStep >= 1 &&
@@ -927,7 +1343,8 @@ export function LeadInspectorDrawer({
                         4-Step Sequence Progress: Step {lead.sequenceStep}/4 Sent
                       </p>
                       <p className="mt-0.5 text-zinc-400">
-                        Send Step {lead.sequenceStep + 1}/4 inside this same email thread (Re: + In-Reply-To headers).
+                        Send Step {lead.sequenceStep + 1}/4 inside this same email thread (Re: +
+                        In-Reply-To headers).
                       </p>
                     </div>
                     <button
@@ -942,30 +1359,51 @@ export function LeadInspectorDrawer({
                   </div>
                 )}
 
-              {/* AI Smart Reply Draft Box (populated by IMAP reply sync) */}
-              {lead.draftReplyBody && (
-                <div className="space-y-3 rounded-2xl border border-violet-400/40 bg-violet-500/[0.08] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-200">
-                      <Sparkles className="h-4 w-4 text-[#FB923C]" />
-                      AI Reply Draft Ready (Detected via Inbox)
+              {/* AI Smart Reply Draft OR Manual Direct Composer */}
+              {lead.extractedEmail && lead.emailStatus !== "UNSUBSCRIBED" && (
+                <div
+                  className={`space-y-3 rounded-2xl border p-4 ${
+                    hasAiDraft
+                      ? "border-violet-400/40 bg-violet-500/[0.08]"
+                      : "border-white/15 bg-[#14141B]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4
+                      className={`flex items-center gap-2 text-xs font-bold uppercase tracking-wider ${
+                        hasAiDraft ? "text-violet-200" : "text-zinc-200"
+                      }`}
+                    >
+                      {hasAiDraft ? (
+                        <Sparkles className="h-4 w-4 text-[#FB923C]" />
+                      ) : (
+                        <Mail className="h-4 w-4 text-sky-400" />
+                      )}
+                      <span>
+                        {hasAiDraft
+                          ? "AI Reply Draft Ready (Detected via Inbox)"
+                          : `Compose Manual Email / Reply to ${lead.extractedEmail}`}
+                      </span>
                     </h4>
-                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                      Follow-ups Auto-Stopped
-                    </span>
+                    {hasAiDraft && (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        Follow-ups Auto-Stopped
+                      </span>
+                    )}
                   </div>
                   <input
                     type="text"
                     value={draftSubject}
                     onChange={(e) => setDraftSubject(e.target.value)}
-                    placeholder="Reply subject..."
+                    placeholder="Email subject..."
                     className="h-9 w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] px-3 font-mono text-xs text-white focus:border-violet-400 focus:outline-none"
                   />
                   <textarea
-                    rows={5}
+                    rows={hasAiDraft ? 5 : 4}
                     value={draftBody}
                     onChange={(e) => setDraftBody(e.target.value)}
-                    className="w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] p-3 text-xs leading-relaxed text-zinc-100 focus:border-violet-400 focus:outline-none"
+                    placeholder="Write a personal reply, answer pricing questions, or share your demo/proposal link..."
+                    className="w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] p-3 text-xs leading-relaxed text-zinc-100 placeholder-zinc-500 focus:border-violet-400 focus:outline-none"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex flex-wrap items-center gap-3">
@@ -982,7 +1420,7 @@ export function LeadInspectorDrawer({
                         type="button"
                         disabled={Boolean(busyLabel)}
                         onClick={async () => {
-                          let url = `${window.location.origin}/proposal/${lead.slug}`;
+                          let url = `${window.location.origin}/proposal/${encodeURIComponent(lead.slug)}`;
                           if (!lead.proposal) {
                             const res = await onGenerateProposal(lead.id, false);
                             if (res?.proposalUrl) url = res.proposalUrl;
@@ -990,7 +1428,7 @@ export function LeadInspectorDrawer({
                           setDraftBody((prev) =>
                             prev.includes(url)
                               ? prev
-                              : `${prev.trimEnd()}\n\nYou can also view tailored pricing & 48-hour launch options here: ${url}`
+                              : `${prev ? `${prev.trimEnd()}\n\n` : ""}You can also view tailored pricing & launch options here: ${url}`
                           );
                         }}
                         className="inline-flex items-center gap-1 rounded-lg border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
@@ -1001,11 +1439,17 @@ export function LeadInspectorDrawer({
                     </div>
                     <button
                       type="button"
-                      disabled={sendingDraft || !draftBody.trim()}
+                      disabled={sendingDraft || !draftSubject.trim() || !draftBody.trim()}
                       onClick={async () => {
                         setSendingDraft(true);
                         try {
-                          await onSendDraftReply(lead.id, draftSubject, draftBody, markBooked);
+                          await onSendDraftReply(
+                            lead.id,
+                            draftSubject.trim(),
+                            draftBody.trim(),
+                            markBooked
+                          );
+                          setDraftBody("");
                         } finally {
                           setSendingDraft(false);
                         }
@@ -1017,34 +1461,37 @@ export function LeadInspectorDrawer({
                       ) : (
                         <Send className="h-3.5 w-3.5" />
                       )}
-                      <span>Approve &amp; Send Reply</span>
+                      <span>{hasAiDraft ? "Approve & Send Reply" : "Send Email in Thread"}</span>
                     </button>
                   </div>
                 </div>
               )}
 
               {lead.emails.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/[0.12] bg-[#14141B] p-10 text-center">
+                <div className="rounded-2xl border border-dashed border-white/15 bg-[#14141B] p-10 text-center">
                   <Mail className="mx-auto mb-2.5 h-6 w-6 text-[#F97316]" />
                   <h3 className="text-sm font-bold text-white">No Live Emails Sent Yet</h3>
                   <p className="mt-1 text-xs text-zinc-400">
-                    Deploy the website to Vercel, verify the prospect&apos;s email, and click Send
-                    Outreach to deliver a real personalized email via Resend or SMTP.
+                    Publish the live demo, verify the prospect&apos;s email, and click Send Outreach
+                    to preview and deliver a personalized email.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => onSendOutreach(lead.id)}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Send Live Cold Outreach</span>
-                  </button>
+                  {lead.demoUrl && lead.extractedEmail && (
+                    <button
+                      type="button"
+                      onClick={() => onSendOutreach(lead.id)}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-[#F97316] px-4 py-2 text-xs font-bold text-white"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Preview &amp; Send Outreach</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
                   {lead.emails.map((msg) => {
                     const isInbound = msg.direction === "INBOUND";
                     const isAiReply = msg.messageType === "AI_AGENT_REPLY";
+                    const isManual = msg.messageType === "MANUAL_EMAIL";
                     const isFollowUp = msg.messageType === "FOLLOW_UP";
 
                     return (
@@ -1053,7 +1500,7 @@ export function LeadInspectorDrawer({
                         className={`rounded-2xl border p-4 ${
                           isInbound
                             ? "border-violet-400/30 bg-violet-500/[0.08]"
-                            : isAiReply
+                            : isAiReply || isManual
                               ? "border-[#10B981]/30 bg-[#10B981]/[0.06]"
                               : "border-white/[0.08] bg-[#14141B]"
                         }`}
@@ -1064,12 +1511,12 @@ export function LeadInspectorDrawer({
                               className={`flex h-6 w-6 items-center justify-center rounded-lg ${
                                 isInbound
                                   ? "bg-violet-500/20 text-violet-300"
-                                  : isAiReply
+                                  : isAiReply || isManual
                                     ? "bg-[#10B981]/20 text-[#34D399]"
                                     : "bg-[#F97316]/20 text-[#FB923C]"
                               }`}
                             >
-                              {isInbound ? (
+                              {isInbound || isManual ? (
                                 <User className="h-3.5 w-3.5" />
                               ) : (
                                 <Bot className="h-3.5 w-3.5" />
@@ -1078,11 +1525,13 @@ export function LeadInspectorDrawer({
                             <span className="text-xs font-bold text-white">
                               {isInbound
                                 ? `${lead.businessName} (Inbound Client Email)`
-                                : isAiReply
-                                  ? "Autonomous AI Sales Agent"
-                                  : isFollowUp
-                                    ? "24-Hour Auto Follow-Up"
-                                    : "Initial Cold Outreach"}
+                                : isManual
+                                  ? "Manual Agency Email"
+                                  : isAiReply
+                                    ? "Agency / AI Reply"
+                                    : isFollowUp
+                                      ? "Threaded Sequence Follow-Up"
+                                      : "Initial Cold Outreach"}
                             </span>
                             {msg.aiIntent && (
                               <span className="rounded-md bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
@@ -1114,21 +1563,20 @@ export function LeadInspectorDrawer({
                 <div className="flex items-center justify-between gap-2">
                   <h4 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#34D399]">
                     <Webhook className="h-4 w-4" />
-                    Real-Time Autonomous Reply Listener Active
+                    Inbound Reply Webhook &amp; IMAP Sync
                   </h4>
                   <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
                     <span className="h-2 w-2 animate-pulse rounded-full bg-[#10B981]" />
-                    Listening via SSE
+                    Active
                   </span>
                 </div>
                 <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                  When {lead.extractedEmail ?? "this prospect"} replies, forward inbound emails from
-                  Resend / Mailgun / Postmark to this live webhook. The AI Sales Agent responds
-                  automatically with your booking link (
+                  Replies are synced via IMAP or forwarded from Resend / Mailgun / Postmark to this
+                  webhook. Booking link:{" "}
                   <span className="font-mono text-zinc-300">
                     {calendarBookingLink || "set in /settings"}
                   </span>
-                  ) and updates this thread in real time without refreshing.
+                  .
                 </p>
                 <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0B0B0F] px-3 py-2 font-mono text-[11px] text-[#FB923C]">
                   <span className="truncate">POST {webhookUrl}</span>

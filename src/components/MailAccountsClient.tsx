@@ -706,6 +706,15 @@ export function MailAccountsClient() {
   };
 
   const handleDelete = async (id: string) => {
+    const acc = accounts.find((a) => a.id === id);
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Remove mailbox "${acc?.email || id}"? This permanently deletes its saved SMTP/OAuth connection.`
+      )
+    ) {
+      return;
+    }
     setBanner(null);
     try {
       const res = await fetch(`/api/mail-accounts/${id}`, { method: "DELETE" });
@@ -759,9 +768,18 @@ export function MailAccountsClient() {
     setActiveTab("signature");
   };
 
+  const startAddNewMailbox = () => {
+    setForm({
+      ...makeBlankForm("hostinger"),
+      isDefault: accounts.length === 0,
+    });
+    setActiveTab("connect");
+    setBanner(null);
+  };
+
   return (
     <div className="obsidian-grid min-h-screen bg-[#0B0B0F]">
-      <Navbar integrations={integrations} agencyName={agencyName} realtimeConnected />
+      <Navbar integrations={integrations} agencyName={agencyName} />
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
         {/* Status Banner */}
@@ -802,31 +820,42 @@ export function MailAccountsClient() {
               </div>
             </div>
 
-            <div className="flex rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-1">
-              <button
-                type="button"
-                onClick={() => setActiveTab("connect")}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === "connect"
-                    ? "bg-white/[0.1] text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <Mail className="h-3.5 w-3.5" />
-                <span>Attach Account</span>
-              </button>
-              <button
-                type="button"
-                onClick={openSignatureTab}
-                className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === "signature"
-                    ? "bg-white/[0.1] text-white"
-                    : "text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                <PenTool className="h-3.5 w-3.5" />
-                <span>Signature &amp; Test</span>
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {accounts.length > 0 && form.id && (
+                <button
+                  type="button"
+                  onClick={startAddNewMailbox}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+                >
+                  <span>+ Add New Mailbox</span>
+                </button>
+              )}
+              <div className="flex rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("connect")}
+                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    activeTab === "connect"
+                      ? "bg-white/[0.1] text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  <span>{form.id ? "Edit Mailbox" : "Attach Account"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openSignatureTab}
+                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    activeTab === "signature"
+                      ? "bg-white/[0.1] text-white"
+                      : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  <PenTool className="h-3.5 w-3.5" />
+                  <span>Signature &amp; Test</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1132,27 +1161,49 @@ export function MailAccountsClient() {
                     />
                     <span>Include in Multi-Mailbox Rotation</span>
                   </label>
+                  <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-white/[0.06] bg-[#14141B] px-3 py-2 text-xs text-zinc-300 sm:col-span-2">
+                    <input
+                      type="checkbox"
+                      checked={form.isDefault}
+                      onChange={(e) =>
+                        setForm((f) => ({ ...f, isDefault: e.target.checked }))
+                      }
+                      className="h-4 w-4 rounded accent-[#10B981]"
+                    />
+                    <span>Set as Active Default Sender (uncheck to keep current primary sender unchanged)</span>
+                  </label>
                 </div>
 
-                <button
-                  type="submit"
-                  disabled={isSaving || isVerifying}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#F97316] px-5 text-xs font-bold uppercase tracking-wider text-white shadow-amber-glow transition hover:bg-orange-500 disabled:opacity-50"
-                >
-                  {isSaving || isVerifying ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>{isVerifying ? "Verifying Login..." : "Connecting..."}</span>
-                    </>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>
-                        {form.id ? "Update & Verify Mailbox" : "Attach & Verify Mailbox"}
-                      </span>
-                    </>
+                <div className="flex items-center gap-2">
+                  {form.id && (
+                    <button
+                      type="button"
+                      onClick={startAddNewMailbox}
+                      className="h-11 rounded-xl border border-white/10 bg-[#0B0B0F] px-4 text-xs font-semibold text-zinc-300 transition hover:border-white/25 hover:text-white"
+                    >
+                      Cancel Edit
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="submit"
+                    disabled={isSaving || isVerifying}
+                    className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[#F97316] px-5 text-xs font-bold uppercase tracking-wider text-white shadow-amber-glow transition hover:bg-orange-500 disabled:opacity-50"
+                  >
+                    {isSaving || isVerifying ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>{isVerifying ? "Verifying Login..." : "Connecting..."}</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>
+                          {form.id ? "Update & Verify Mailbox" : "Attach & Verify Mailbox"}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </form>
             </div>
           ) : (
@@ -1276,8 +1327,14 @@ export function MailAccountsClient() {
                     onChange={(e) => setForm((f) => ({ ...f, sigIncludeHtml: e.target.checked }))}
                     className="h-3.5 w-3.5 rounded accent-[#F97316]"
                   />
-                  <span>Include styled HTML signature card in outgoing emails</span>
+                  <span>Include styled HTML signature card on warm replies &amp; HTML mode</span>
                 </label>
+                <p className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11px] leading-relaxed text-emerald-200/90">
+                  <strong>Primary-Inbox Note:</strong> While Pure Plain-Text Mode is ON in{" "}
+                  <code className="font-mono">/settings</code>, cold outreach uses a clean 2-line
+                  plain-text signature (Name + Title, Company) with zero links/HTML so emails land in
+                  Primary Inbox. Your full HTML card is automatically used on warm manual replies!
+                </p>
 
                 <button
                   type="submit"
@@ -1483,16 +1540,14 @@ export function MailAccountsClient() {
                         <PenTool className="h-3 w-3" />
                         <span>Signature</span>
                       </button>
-                      {acc.authType !== "oauth2" && (
-                        <button
-                          type="button"
-                          onClick={() => loadAccountIntoForm(acc, "connect")}
-                          className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.08]"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                          <span>Edit</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => loadAccountIntoForm(acc, "connect")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/[0.08]"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        <span>{acc.authType === "oauth2" ? "Limits" : "Edit"}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => void runDnsDeliverabilityCheck(acc.email)}

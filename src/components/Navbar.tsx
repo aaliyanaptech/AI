@@ -25,15 +25,15 @@ export function Navbar({ integrations, agencyName, realtimeConnected = false }: 
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#0B0B0F]/85 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
         {/* Brand */}
-        <Link href="/" className="group flex items-center gap-3">
-          <div className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#F97316] to-orange-600 text-white shadow-amber-glow transition group-hover:scale-105">
-            <Flame className="h-5 w-5" />
+        <Link href="/" className="group flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#F97316] to-orange-600 text-white shadow-amber-glow transition group-hover:scale-105 sm:h-9 sm:w-9">
+            <Flame className="h-4 w-4 sm:h-5 sm:w-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-bold tracking-tight text-white sm:text-base">
+              <span className="truncate text-sm font-bold tracking-tight text-white sm:text-base">
                 LeadForge <span className="text-[#F97316]">AI</span>
               </span>
               <span className="hidden rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#34D399] sm:inline-block">
@@ -47,39 +47,40 @@ export function Navbar({ integrations, agencyName, realtimeConnected = false }: 
         </Link>
 
         {/* Nav Links */}
-        <nav className="flex items-center gap-1 rounded-xl border border-white/[0.06] bg-[#14141B] p-1">
+        <nav className="flex shrink-0 items-center gap-0.5 rounded-xl border border-white/[0.06] bg-[#14141B] p-1 sm:gap-1">
           <Link
             href="/"
-            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:px-3.5 sm:text-sm ${
+            className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition sm:gap-2 sm:px-3.5 sm:text-sm ${
               pathname === "/"
                 ? "bg-[#F97316] text-white shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
             }`}
           >
-            <LayoutDashboard className="h-4 w-4" />
+            <LayoutDashboard className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             <span>Pipeline</span>
           </Link>
           <Link
             href="/mail"
-            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:px-3.5 sm:text-sm ${
+            className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition sm:gap-2 sm:px-3.5 sm:text-sm ${
               pathname === "/mail"
                 ? "bg-[#F97316] text-white shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
             }`}
           >
-            <Mail className="h-4 w-4" />
-            <span>Mailboxes</span>
+            <Mail className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            <span className="hidden xs:inline sm:inline">Mailboxes</span>
+            <span className="xs:hidden sm:hidden">Mail</span>
           </Link>
           <Link
             href="/settings"
-            className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition sm:px-3.5 sm:text-sm ${
+            className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold transition sm:gap-2 sm:px-3.5 sm:text-sm ${
               pathname === "/settings"
                 ? "bg-[#F97316] text-white shadow-sm"
                 : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
             }`}
           >
-            <Settings className="h-4 w-4" />
-            <span>Settings</span>
+            <Settings className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+            <span className="hidden sm:inline">Settings</span>
           </Link>
         </nav>
 

@@ -372,13 +372,13 @@ export function normalizeCountryCode(raw?: string | null): TargetCountryCode {
   return "us";
 }
 
-/** Infers country automatically from city string when targetCountry is missing or default */
+/** Infers country automatically from city string ONLY when targetCountry is missing/empty; respects explicit "us" too! */
 export function resolveLeadCountry(
   targetCountry?: string | null,
   city?: string | null
 ): CountryProfile {
   const explicit = (targetCountry ?? "").trim().toLowerCase();
-  if (explicit === "ca" || explicit === "gb" || explicit === "au" || explicit === "ae") {
+  if (explicit === "us" || explicit === "ca" || explicit === "gb" || explicit === "au" || explicit === "ae") {
     return COUNTRY_PROFILES[explicit];
   }
 

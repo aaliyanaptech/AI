@@ -32,9 +32,12 @@ model Lead {
   demoUrl                String?
   vercelDeploymentId     String?
   vercelStatus           String?       // READY | BUILDING | ERROR
-  emailStatus            String        @default("NOT_SENT") // NOT_SENT | EMAILED | FOLLOW_UP_SENT | REPLIED | MEETING_BOOKED
+  emailStatus            String        @default("NOT_SENT") // NOT_SENT | EMAILED | FOLLOW_UP_SENT | REPLIED | MEETING_BOOKED | BOUNCED | UNSUBSCRIBED
   replied                Boolean       @default(false)
   sequenceStep           Int           @default(0) // 0=not sent, 1=Day 0, 2=Day 3 Demo, 3=Day 6 Proof, 4=Day 10 Breakup
+  sequencePaused         Boolean       @default(false)
+  bouncedAt              DateTime?
+  unsubscribedAt         DateTime?
   websitePainPoints      String?       // JSON WebsitePainPointAudit measured from live site
   draftReplySubject      String?       // AI-generated reply draft when inbound reply detected
   draftReplyBody         String?       // AI-generated reply body ready for 1-click Approve & Send
@@ -56,6 +59,8 @@ model Lead {
   @@index([emailStatus, replied, followUpDueAt])
   @@index([pipelineStage])
   @@index([createdAt])
+  @@index([extractedEmail])
+  @@index([demoUrl])
 }
 
 model EmailThread {
@@ -74,6 +79,7 @@ model EmailThread {
   createdAt         DateTime @default(now())
 
   @@index([leadId, createdAt])
+  @@index([direction, recipient])
 }
 
 model AppSettings {

@@ -71,6 +71,17 @@ const AGGREGATOR_DOMAINS = [
   "patch.com",
   "reddit.com",
   "medium.com",
+  "trustpilot.com",
+  "tripadvisor.com",
+  "yell.com",
+  "checkatrade.com",
+  "yellowpages.ca",
+  "yellowpages.com.au",
+  "truelocal.com.au",
+  "hotfrog.com",
+  "bark.com",
+  "porch.com",
+  "yellowpages-uae.com",
 ];
 
 const INVALID_COMPANY_NAMES = new Set([
@@ -121,12 +132,12 @@ function cleanPersonName(raw: string): string {
     .replace(/\s+/g, " ")
     .trim();
 
-  // Keep Dr. prefix if present, limit to clean 2-3 word human name
+  // Keep Dr. prefix if present, support international accented names (José, François, Müller)
   const hasDr = /^Dr\.?\s+/i.test(withoutCreds);
   const body = withoutCreds.replace(/^Dr\.?\s+/i, "").trim();
-  const words = body.split(/\s+/).filter((w) => /^[A-Za-z][A-Za-z'-]*\.?$/.test(w));
+  const words = body.split(/\s+/).filter((w) => /^[\p{L}][\p{L}'’.-]*$/u.test(w));
   if (words.length < 2 || words.length > 4) return "";
-  const formatted = words.slice(0, 2).join(" ");
+  const formatted = words.slice(0, Math.min(3, words.length)).join(" ");
   return hasDr ? `Dr. ${formatted}` : formatted;
 }
 
@@ -240,7 +251,7 @@ async function findOfficialCompanyWebsiteViaSerper(params: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        q: `"${params.companyName}" ${params.city}`,
+        q: `"${params.companyName}" ${params.category ? `${params.category} ` : ""}${params.city}`,
         gl: params.countryGl || "us",
         hl: "en",
         num: 6,

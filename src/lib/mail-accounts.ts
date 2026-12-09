@@ -198,10 +198,6 @@ export async function upsertEmailAccount(
   const shouldBeDefault =
     input.isDefault === true || existingAccounts.length === 0 || Boolean(existing?.isDefault);
 
-  if (shouldBeDefault) {
-    await prisma.emailAccount.updateMany({ data: { isDefault: false } });
-  }
-
   const authType: MailAuthType =
     existing?.authType === "oauth2" && !input.smtpPass?.trim() && !input.resendApiKey?.trim()
       ? "oauth2"
@@ -219,37 +215,42 @@ export async function upsertEmailAccount(
         ? input.resendApiKey.trim()
         : existing.resendApiKey;
 
-    const updatedRow = await prisma.emailAccount.update({
-      where: { id: existing.id },
-      data: {
-        label: input.label.trim(),
-        provider: input.provider,
-        authType,
-        displayName: input.displayName.trim(),
-        email: input.email.trim(),
-        replyTo: input.replyTo?.trim() ?? "",
-        smtpHost: input.smtpHost?.trim() ?? "",
-        smtpPort,
-        smtpSecure,
-        smtpUser,
-        smtpPass: nextPass,
-        resendApiKey: nextResend,
-        sigFullName: input.sigFullName?.trim() ?? "",
-        sigTitle: input.sigTitle?.trim() ?? "",
-        sigCompany: input.sigCompany?.trim() ?? "",
-        sigPhone: input.sigPhone?.trim() ?? "",
-        sigWebsite: input.sigWebsite?.trim() ?? "",
-        sigLinkedin: input.sigLinkedin?.trim() ?? "",
-        sigCustomNote: input.sigCustomNote?.trim() ?? "",
-        sigIncludeHtml: input.sigIncludeHtml !== false,
-        isDefault: shouldBeDefault,
-        ...(input.dailyLimit !== undefined
-          ? { dailyLimit: Math.max(1, Math.min(500, Math.round(input.dailyLimit))) }
-          : {}),
-        ...(input.rotationEnabled !== undefined
-          ? { rotationEnabled: Boolean(input.rotationEnabled) }
-          : {}),
-      },
+    const updatedRow = await prisma.$transaction(async (tx) => {
+      if (shouldBeDefault) {
+        await tx.emailAccount.updateMany({ data: { isDefault: false } });
+      }
+      return tx.emailAccount.update({
+        where: { id: existing.id },
+        data: {
+          label: input.label.trim(),
+          provider: input.provider,
+          authType,
+          displayName: input.displayName.trim(),
+          email: input.email.trim(),
+          replyTo: input.replyTo?.trim() ?? "",
+          smtpHost: input.smtpHost?.trim() ?? "",
+          smtpPort,
+          smtpSecure,
+          smtpUser,
+          smtpPass: nextPass,
+          resendApiKey: nextResend,
+          sigFullName: input.sigFullName?.trim() ?? "",
+          sigTitle: input.sigTitle?.trim() ?? "",
+          sigCompany: input.sigCompany?.trim() ?? "",
+          sigPhone: input.sigPhone?.trim() ?? "",
+          sigWebsite: input.sigWebsite?.trim() ?? "",
+          sigLinkedin: input.sigLinkedin?.trim() ?? "",
+          sigCustomNote: input.sigCustomNote?.trim() ?? "",
+          sigIncludeHtml: input.sigIncludeHtml !== false,
+          isDefault: shouldBeDefault,
+          ...(input.dailyLimit !== undefined
+            ? { dailyLimit: Math.max(1, Math.min(500, Math.round(input.dailyLimit))) }
+            : {}),
+          ...(input.rotationEnabled !== undefined
+            ? { rotationEnabled: Boolean(input.rotationEnabled) }
+            : {}),
+        },
+      });
     });
 
     const updated = mapModel(updatedRow);
@@ -260,34 +261,39 @@ export async function upsertEmailAccount(
   }
 
   const id = `mail_${crypto.randomBytes(8).toString("hex")}`;
-  const createdRow = await prisma.emailAccount.create({
-    data: {
-      id,
-      label: input.label.trim(),
-      provider: input.provider,
-      authType,
-      displayName: input.displayName.trim(),
-      email: input.email.trim(),
-      replyTo: input.replyTo?.trim() ?? "",
-      smtpHost: input.smtpHost?.trim() ?? "",
-      smtpPort,
-      smtpSecure,
-      smtpUser,
-      smtpPass: input.smtpPass?.trim() ?? "",
-      resendApiKey: input.resendApiKey?.trim() ?? "",
-      sigFullName: input.sigFullName?.trim() ?? "",
-      sigTitle: input.sigTitle?.trim() ?? "",
-      sigCompany: input.sigCompany?.trim() ?? "",
-      sigPhone: input.sigPhone?.trim() ?? "",
-      sigWebsite: input.sigWebsite?.trim() ?? "",
-      sigLinkedin: input.sigLinkedin?.trim() ?? "",
-      sigCustomNote: input.sigCustomNote?.trim() ?? "",
-      sigIncludeHtml: input.sigIncludeHtml !== false,
-      isDefault: shouldBeDefault,
-      isVerified: false,
-      dailyLimit: Math.max(1, Math.min(500, Math.round(input.dailyLimit ?? 40))),
-      rotationEnabled: input.rotationEnabled !== false,
-    },
+  const createdRow = await prisma.$transaction(async (tx) => {
+    if (shouldBeDefault) {
+      await tx.emailAccount.updateMany({ data: { isDefault: false } });
+    }
+    return tx.emailAccount.create({
+      data: {
+        id,
+        label: input.label.trim(),
+        provider: input.provider,
+        authType,
+        displayName: input.displayName.trim(),
+        email: input.email.trim(),
+        replyTo: input.replyTo?.trim() ?? "",
+        smtpHost: input.smtpHost?.trim() ?? "",
+        smtpPort,
+        smtpSecure,
+        smtpUser,
+        smtpPass: input.smtpPass?.trim() ?? "",
+        resendApiKey: input.resendApiKey?.trim() ?? "",
+        sigFullName: input.sigFullName?.trim() ?? "",
+        sigTitle: input.sigTitle?.trim() ?? "",
+        sigCompany: input.sigCompany?.trim() ?? "",
+        sigPhone: input.sigPhone?.trim() ?? "",
+        sigWebsite: input.sigWebsite?.trim() ?? "",
+        sigLinkedin: input.sigLinkedin?.trim() ?? "",
+        sigCustomNote: input.sigCustomNote?.trim() ?? "",
+        sigIncludeHtml: input.sigIncludeHtml !== false,
+        isDefault: shouldBeDefault,
+        isVerified: false,
+        dailyLimit: Math.max(1, Math.min(500, Math.round(input.dailyLimit ?? 40))),
+        rotationEnabled: input.rotationEnabled !== false,
+      },
+    });
   });
 
   const created = mapModel(createdRow);
@@ -404,10 +410,12 @@ export async function setDefaultEmailAccount(id: string): Promise<EmailAccountRe
   const target = await getEmailAccountById(id);
   if (!target) return null;
 
-  await prisma.emailAccount.updateMany({ data: { isDefault: false } });
-  const updatedRow = await prisma.emailAccount.update({
-    where: { id },
-    data: { isDefault: true },
+  const updatedRow = await prisma.$transaction(async (tx) => {
+    await tx.emailAccount.updateMany({ data: { isDefault: false } });
+    return tx.emailAccount.update({
+      where: { id },
+      data: { isDefault: true },
+    });
   });
 
   const updated = mapModel(updatedRow);
@@ -439,11 +447,30 @@ export async function deleteEmailAccount(id: string): Promise<boolean> {
 
   await prisma.emailAccount.delete({ where: { id } });
 
-  if (target.isDefault) {
-    const remaining = await listEmailAccounts();
-    if (remaining[0]) {
+  const remaining = await listEmailAccounts();
+  if (remaining[0]) {
+    if (target.isDefault) {
       await setDefaultEmailAccount(remaining[0].id);
     }
+  } else {
+    // Clear synced fallback credentials in AppSettings so a deleted last mailbox can never keep sending!
+    await prisma.appSettings
+      .update({
+        where: { id: "default" },
+        data: {
+          smtpHost: "",
+          smtpUser: "",
+          smtpPass: "",
+          resendApiKey: "",
+          fromEmail: "",
+        },
+      })
+      .catch(() => {});
+    process.env.SMTP_HOST = "";
+    process.env.SMTP_USER = "";
+    process.env.SMTP_PASS = "";
+    process.env.RESEND_API_KEY = "";
+    process.env.FROM_EMAIL = "";
   }
   return true;
 }

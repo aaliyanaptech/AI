@@ -1,7 +1,5 @@
 import { prisma } from "./prisma";
 
-let contactMetaTableEnsured = false;
-
 export interface LeadContactMetaRecord {
   leadId: string;
   contactName: string;
@@ -18,11 +16,13 @@ export async function saveLeadContactMeta(params: {
   contactName?: string | null;
   contactTitle?: string | null;
   linkedinUrl?: string | null;
+  allowClear?: boolean;
 }): Promise<void> {
   const cleanName = (params.contactName ?? "").trim();
   const cleanTitle = (params.contactTitle ?? "").trim();
   const cleanUrl = (params.linkedinUrl ?? "").trim();
-  if (!params.leadId || (!cleanName && !cleanTitle && !cleanUrl)) return;
+  if (!params.leadId) return;
+  if (!params.allowClear && !cleanName && !cleanTitle && !cleanUrl) return;
 
   const existing = await prisma.leadContactMeta
     .findUnique({ where: { leadId: params.leadId } })
@@ -37,9 +37,9 @@ export async function saveLeadContactMeta(params: {
       linkedinUrl: cleanUrl,
     },
     update: {
-      contactName: cleanName || existing?.contactName || "",
-      contactTitle: cleanTitle || existing?.contactTitle || "",
-      linkedinUrl: cleanUrl || existing?.linkedinUrl || "",
+      contactName: params.allowClear && params.contactName !== undefined ? cleanName : cleanName || existing?.contactName || "",
+      contactTitle: params.allowClear && params.contactTitle !== undefined ? cleanTitle : cleanTitle || existing?.contactTitle || "",
+      linkedinUrl: params.allowClear && params.linkedinUrl !== undefined ? cleanUrl : cleanUrl || existing?.linkedinUrl || "",
       updatedAt: new Date(),
     },
   });
@@ -47,6 +47,33 @@ export async function saveLeadContactMeta(params: {
 
 export async function saveLeadContactName(leadId: string, contactName: string): Promise<void> {
   await saveLeadContactMeta({ leadId, contactName });
+}
+
+export async function getLeadContactMetaById(leadId: string): Promise<LeadContactMetaRecord | null> {
+  if (!leadId) return null;
+  const r = await prisma.leadContactMeta
+    .findUnique({ where: { leadId } })
+    .catch(() => null);
+  if (!r) return null;
+  return {
+    leadId: r.leadId,
+    contactName: (r.contactName ?? "").trim(),
+    contactTitle: (r.contactTitle ?? "").trim(),
+    linkedinUrl: (r.linkedinUrl ?? "").trim(),
+  };
+}
+
+export async function deleteLeadContactMeta(leadId?: string | string[]): Promise<void> {
+  if (!leadId) {
+    await prisma.leadContactMeta.deleteMany({}).catch(() => {});
+    return;
+  }
+  if (Array.isArray(leadId)) {
+    if (leadId.length === 0) return;
+    await prisma.leadContactMeta.deleteMany({ where: { leadId: { in: leadId } } }).catch(() => {});
+    return;
+  }
+  await prisma.leadContactMeta.deleteMany({ where: { leadId } }).catch(() => {});
 }
 
 export async function getLeadContactMetaMap(): Promise<Map<string, LeadContactMetaRecord>> {
@@ -386,6 +413,17 @@ export interface ResolvedOutreachRecipient {
  * Priority 1: Real extracted human name (from website HTML, business text, or personal email)
  * Priority 2: Clean Business / Clinic Team greeting (never "[Last Name]" or brackets!)
  */
+function isPlausibleExplicitName(raw: string): boolean {
+  const cleaned = raw.trim().replace(/^Dr\.?\s+/i, "");
+  if (cleaned.length < 2 || cleaned.length > 60) return false;
+  if (/\d|@|http|www\./i.test(cleaned)) return false;
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 4) return false;
+  const firstLower = words[0].toLowerCase().replace(/[^a-z]/g, "");
+  if (firstLower && NON_NAME_WORDS.has(firstLower)) return false;
+  return words.every((w) => /^[\p{L}][\p{L}'’.-]{0,24}$/u.test(w));
+}
+
 export function resolveOutreachRecipient(params: {
   storedContactName?: string | null;
   businessName: string;
@@ -395,9 +433,12 @@ export function resolveOutreachRecipient(params: {
   scrapedPageTitle?: string | null;
   scrapedMetaDescription?: string | null;
 }): ResolvedOutreachRecipient {
+  const explicitStored = params.storedContactName?.trim() || "";
   const candidates: Array<string | null> = [
-    params.storedContactName && isValidPersonNamePhrase(params.storedContactName)
-      ? formatCleanPersonName(params.storedContactName)
+    explicitStored && (isValidPersonNamePhrase(explicitStored) || isPlausibleExplicitName(explicitStored))
+      ? explicitStored.startsWith("Dr")
+        ? formatCleanPersonName(explicitStored)
+        : explicitStored.replace(/\s+/g, " ").trim()
       : null,
     extractPersonNameFromText(params.businessName),
     extractPersonNameFromText(params.scrapedPageTitle),
@@ -422,8 +463,10 @@ export function resolveOutreachRecipient(params: {
   };
 }
 
+// Match ONLY actual LLM template placeholders like [First Name], [Your Agency], {name}, <first_name>
+// Never clobber intentional bracketed copy like [Video] or [2 min]
 const PLACEHOLDER_BRACKET_RX =
-  /\[[^\]]{1,45}\]|\{[^}]{1,35}\}|<(?:first|last|owner|doctor|client|clinic|business|your)[^>]{0,30}>/gi;
+  /\[(?:[^\]\n]{0,20}(?:name|business|clinic|company|practice|city|location|agency|sender|your|owner|doctor|client|recipient|insert|placeholder|title)[^\]\n]{0,20})\]|\{(?:first|last|name|business|company|city|agency|owner|sender)[^}\n]{0,25}\}|<(?:first|last|owner|doctor|client|clinic|business|your)[^>\n]{0,30}>/gi;
 
 /**
  * Hard post-LLM safety sanitizer: guarantees NO email can EVER contain "[Last Name]",
@@ -462,8 +505,16 @@ export function sanitizeOutreachDraft(params: {
   const rawLines = params.body.replace(/\r\n/g, "\n").trim().split("\n");
   const firstLine = rawLines[0]?.trim() ?? "";
 
-  // If the first line is ANY greeting (Hi ..., Hello ..., Dear ..., Hey ...) enforce our exact verified greetingLine
-  if (/^(?:hi|hello|hey|dear)\b/i.test(firstLine)) {
+  // Enforce verified greetingLine WITHOUT erasing a paragraph if the LLM put greeting + sentence on one line!
+  const inlineGreetingMatch = firstLine.match(/^((?:hi|hello|hey|dear)\b[^,!:\n]{0,60}[,!:]+)\s*(.*)$/i);
+  if (inlineGreetingMatch) {
+    const remainder = (inlineGreetingMatch[2] || "").trim();
+    if (remainder.length > 0) {
+      rawLines[0] = `${params.recipient.greetingLine}\n\n${remainder}`;
+    } else {
+      rawLines[0] = params.recipient.greetingLine;
+    }
+  } else if (/^(?:hi|hello|hey|dear)\b/i.test(firstLine) && firstLine.length <= 65) {
     rawLines[0] = params.recipient.greetingLine;
   } else {
     rawLines.unshift(params.recipient.greetingLine, "");

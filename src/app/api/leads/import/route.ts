@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { normalizeBusinessCityKey, normalizeWebsiteDomain } from "@/lib/dedup";
+import { normalizeCountryCode, normalizeOfferTrack } from "@/lib/offer-country";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -46,6 +48,19 @@ const leadImportSchema = z.object({
   vercelStatus: z.string().nullable().optional(),
   emailStatus: z.string().optional().default("NOT_SENT"),
   replied: z.boolean().optional().default(false),
+  sequenceStep: z.number().int().min(0).max(4).optional().default(0),
+  sequencePaused: z.boolean().optional().default(false),
+  bouncedAt: z.string().nullable().optional(),
+  unsubscribedAt: z.string().nullable().optional(),
+  websitePainPoints: z.unknown().optional(),
+  draftReplySubject: z.string().nullable().optional(),
+  draftReplyBody: z.string().nullable().optional(),
+  proposal: z.unknown().optional(),
+  offerType: z.string().optional().default("website"),
+  targetCountry: z.string().optional().default("us"),
+  dealValue: z.number().int().min(0).optional().default(0),
+  dealStage: z.string().optional().default(""),
+  privateNotes: z.string().nullable().optional(),
   followUpDueAt: z.string().nullable().optional(),
   followUpSentAt: z.string().nullable().optional(),
   meetingBookedAt: z.string().nullable().optional(),
@@ -67,18 +82,10 @@ const payloadSchema = z.object({
   leads: z.array(leadImportSchema).min(1).max(200),
 });
 
-function normalizeDomain(url?: string | null): string {
-  if (!url) return "";
-  try {
-    const u = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
-    return u.hostname.replace(/^www\./i, "").toLowerCase();
-  } catch {
-    return "";
-  }
-}
-
-function normalizeBusinessKey(name: string, city: string): string {
-  return `${name.toLowerCase().replace(/[^a-z0-9]/g, "")}|${city.toLowerCase().replace(/[^a-z0-9]/g, "")}`;
+function parseSafeDate(raw?: string | null, fallback: Date | null = null): Date | null {
+  if (!raw) return fallback;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? fallback : d;
 }
 
 export async function POST(req: NextRequest) {
@@ -129,38 +136,62 @@ export async function POST(req: NextRequest) {
         vercelStatus: lead.vercelStatus ?? null,
         emailStatus: lead.emailStatus || "NOT_SENT",
         replied: Boolean(lead.replied),
-        followUpDueAt: lead.followUpDueAt ? new Date(lead.followUpDueAt) : null,
-        followUpSentAt: lead.followUpSentAt ? new Date(lead.followUpSentAt) : null,
-        meetingBookedAt: lead.meetingBookedAt ? new Date(lead.meetingBookedAt) : null,
+        sequenceStep: lead.sequenceStep ?? 0,
+        sequencePaused: Boolean(lead.sequencePaused),
+        bouncedAt: parseSafeDate(lead.bouncedAt),
+        unsubscribedAt: parseSafeDate(lead.unsubscribedAt),
+        websitePainPoints: lead.websitePainPoints ? JSON.stringify(lead.websitePainPoints) : null,
+        draftReplySubject: lead.draftReplySubject ?? null,
+        draftReplyBody: lead.draftReplyBody ?? null,
+        proposalJson: lead.proposal ? JSON.stringify(lead.proposal) : null,
+        offerType: normalizeOfferTrack(lead.offerType),
+        targetCountry: normalizeCountryCode(lead.targetCountry),
+        dealValue: lead.dealValue ?? 0,
+        dealStage: lead.dealStage ?? "",
+        privateNotes: lead.privateNotes ?? null,
+        followUpDueAt: parseSafeDate(lead.followUpDueAt),
+        followUpSentAt: parseSafeDate(lead.followUpSentAt),
+        meetingBookedAt: parseSafeDate(lead.meetingBookedAt),
         meetingNotes: lead.meetingNotes ?? null,
         sourceProvider: lead.sourceProvider || "openstreetmap",
-        createdAt: lead.createdAt ? new Date(lead.createdAt) : new Date(),
+        createdAt: parseSafeDate(lead.createdAt, new Date()) ?? new Date(),
       };
 
-      const existing = await prisma.lead.findUnique({
+      const existingBySlug = await prisma.lead.findUnique({
         where: { slug: lead.slug },
         select: { id: true },
       });
+      const existingById = existingBySlug
+        ? null
+        : await prisma.lead.findUnique({ where: { id: lead.id }, select: { id: true } });
 
-      const targetLeadId = existing ? existing.id : lead.id;
+      const targetLeadId = existingBySlug ? existingBySlug.id : existingById ? crypto.randomBytes(12).toString("hex") : lead.id;
 
-      if (existing) {
+      if (existingBySlug) {
         await prisma.lead.update({
-          where: { id: existing.id },
+          where: { id: existingBySlug.id },
           data: leadData,
         });
       } else {
         await prisma.lead.create({
-          data: { id: lead.id, ...leadData },
+          data: { id: targetLeadId, ...leadData },
         });
       }
       leadsImported++;
 
       for (const em of lead.emails) {
+        const existingThread = await prisma.emailThread
+          .findUnique({ where: { id: em.id }, select: { leadId: true } })
+          .catch(() => null);
+        const safeThreadId =
+          existingThread && existingThread.leadId !== targetLeadId
+            ? `imp_${crypto.randomBytes(8).toString("hex")}`
+            : em.id;
+
         await prisma.emailThread.upsert({
-          where: { id: em.id },
+          where: { id: safeThreadId },
           create: {
-            id: em.id,
+            id: safeThreadId,
             leadId: targetLeadId,
             direction: em.direction || "OUTBOUND",
             messageType: em.messageType || "INITIAL_OUTREACH",
@@ -171,7 +202,7 @@ export async function POST(req: NextRequest) {
             provider: em.provider || "resend",
             externalMessageId: em.externalMessageId ?? null,
             aiIntent: em.aiIntent ?? null,
-            createdAt: em.createdAt ? new Date(em.createdAt) : new Date(),
+            createdAt: parseSafeDate(em.createdAt, new Date()) ?? new Date(),
           },
           update: {
             subject: em.subject || "",
@@ -187,9 +218,9 @@ export async function POST(req: NextRequest) {
             where: { email: cleanEmail },
             create: {
               email: cleanEmail,
-              businessKey: normalizeBusinessKey(lead.businessName, lead.city),
-              websiteDomain: normalizeDomain(lead.existingWebsite),
-              sentAt: em.createdAt ? new Date(em.createdAt) : new Date(),
+              businessKey: normalizeBusinessCityKey(lead.businessName, lead.city),
+              websiteDomain: normalizeWebsiteDomain(lead.existingWebsite),
+              sentAt: parseSafeDate(em.createdAt, new Date()) ?? new Date(),
             },
             update: {},
           });
@@ -203,9 +234,9 @@ export async function POST(req: NextRequest) {
           where: { email: cleanEmail },
           create: {
             email: cleanEmail,
-            businessKey: normalizeBusinessKey(lead.businessName, lead.city),
-            websiteDomain: normalizeDomain(lead.existingWebsite),
-            sentAt: lead.updatedAt ? new Date(lead.updatedAt) : new Date(),
+            businessKey: normalizeBusinessCityKey(lead.businessName, lead.city),
+            websiteDomain: normalizeWebsiteDomain(lead.existingWebsite),
+            sentAt: parseSafeDate(lead.updatedAt, new Date()) ?? new Date(),
           },
           update: {},
         });

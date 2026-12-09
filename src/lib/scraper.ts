@@ -1,6 +1,7 @@
 import { extractPersonNameFromHtml } from "./contact-name";
 import type { EffectiveSettings } from "./settings";
 import { classifyEmailInboxType } from "./deliverability";
+import { isSafePublicHttpUrl } from "./security";
 import { emitActivityLog } from "./realtime";
 import {
   slugifyBusiness,
@@ -127,13 +128,20 @@ function extractEmailsFromHtml(html: string): { email: string | null; source: st
   while ((m = mailtoRegex.exec(html)) !== null) {
     mailtoMatches.push(m[1]);
   }
-  const fromMailto = cleanEmailCandidates(mailtoMatches);
-  if (fromMailto) return { email: fromMailto, source: "scraped_mailto" };
 
+  // Strip <script>/<style> before regex scanning so JS unicode escapes & third-party SaaS SDK emails don't pollute candidates
+  const visibleHtml = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ");
   const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
-  const regexMatches = html.match(emailRegex) ?? [];
-  const fromRegex = cleanEmailCandidates(regexMatches);
-  if (fromRegex) return { email: fromRegex, source: "scraped_regex" };
+  const regexMatches = visibleHtml.match(emailRegex) ?? [];
+
+  // Combine both pools so an owner_direct email in visible text is NEVER shadowed by a generic mailto:info@!
+  const bestOverall = cleanEmailCandidates([...mailtoMatches, ...regexMatches]);
+  if (bestOverall) {
+    const wasMailto = mailtoMatches.some((raw) => raw.toLowerCase().includes(bestOverall));
+    return { email: bestOverall, source: wasMailto ? "scraped_mailto" : "scraped_regex" };
+  }
 
   return { email: null, source: null };
 }
@@ -168,6 +176,29 @@ function extractMetadataFromHtml(html: string): {
   };
 }
 
+async function readSafeHtmlText(res: Response, maxChars: number): Promise<string | null> {
+  const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (ctype && !ctype.includes("text/") && !ctype.includes("xhtml") && !ctype.includes("xml")) {
+    return null;
+  }
+  const reader = res.body?.getReader();
+  if (!reader) {
+    return (await res.text()).slice(0, maxChars);
+  }
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let out = "";
+  try {
+    while (out.length < maxChars) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) out += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return out.slice(0, maxChars);
+}
+
 export async function enrichFromWebsiteUrl(
   websiteUrl: string,
   context?: { businessName?: string; rating?: number; reviewCount?: number }
@@ -183,6 +214,11 @@ export async function enrichFromWebsiteUrl(
     websitePainPoints: null,
   };
 
+  // SSRF Guard: only crawl public internet HTTP/HTTPS hosts (blocks localhost, private IPs, cloud IMDS)
+  if (!isSafePublicHttpUrl(normalizedUrl)) {
+    return empty;
+  }
+
   try {
     const t0 = Date.now();
     const res = await fetch(normalizedUrl, {
@@ -196,14 +232,17 @@ export async function enrichFromWebsiteUrl(
     });
 
     if (!res.ok) return empty;
+    const finalUrl = res.url || normalizedUrl;
+    if (!isSafePublicHttpUrl(finalUrl)) return empty;
     const loadTimeMs = Date.now() - t0;
 
-    const html = (await res.text()).slice(0, 250_000);
+    const html = await readSafeHtmlText(res, 250_000);
+    if (!html) return empty;
     const meta = extractMetadataFromHtml(html);
     let { email, source } = extractEmailsFromHtml(html);
     let contactName = extractPersonNameFromHtml(html);
     const websitePainPoints = analyzeHtmlPainPoints({
-      url: res.url || normalizedUrl,
+      url: finalUrl,
       html,
       loadTimeMs,
       businessName: context?.businessName,
@@ -211,7 +250,7 @@ export async function enrichFromWebsiteUrl(
       reviewCount: context?.reviewCount,
     });
 
-    // Check secondary pages for missing email and/or real owner/doctor name
+    // Check secondary pages using post-redirect finalUrl for missing email and/or real owner name
     const subPaths = !email
       ? ["/contact", "/contact-us", "/about", "/about-us", "/team"]
       : !contactName
@@ -221,14 +260,16 @@ export async function enrichFromWebsiteUrl(
     for (const subPath of subPaths) {
       if (email && contactName) break;
       try {
-        const subUrl = new URL(subPath, normalizedUrl).toString();
+        const subUrl = new URL(subPath, finalUrl).toString();
+        if (!isSafePublicHttpUrl(subUrl)) continue;
         const subRes = await fetch(subUrl, {
           headers: { "User-Agent": "Mozilla/5.0 (compatible; LeadForgeBot/1.0)" },
           redirect: "follow",
           signal: AbortSignal.timeout(2800),
         });
-        if (subRes.ok) {
-          const subHtml = (await subRes.text()).slice(0, 150_000);
+        if (subRes.ok && isSafePublicHttpUrl(subRes.url || subUrl)) {
+          const subHtml = await readSafeHtmlText(subRes, 150_000);
+          if (!subHtml) continue;
           if (!email) {
             const found = extractEmailsFromHtml(subHtml);
             if (found.email) {

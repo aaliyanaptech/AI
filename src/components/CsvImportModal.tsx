@@ -190,8 +190,13 @@ export function CsvImportModal({ open, onClose, onImported }: CsvImportModalProp
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/12 bg-[#14141B] p-6 shadow-2xl">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
+      <div className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/15 bg-[#14141B] p-6 shadow-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300">
@@ -311,16 +316,18 @@ export function CsvImportModal({ open, onClose, onImported }: CsvImportModalProp
               onChange={(e) => setScanWebsites(e.target.checked)}
               className="h-3.5 w-3.5 accent-emerald-500"
             />
-            <span>Auto-scan live websites on import (captures SSL, PDF catalog, live chat &amp; ERP gaps)</span>
+            <span>
+              Auto-scan live websites on import (scans up to first 15 sites with URLs for SSL, PDF catalog, chat &amp; ERP gaps)
+            </span>
           </label>
 
           {parsed && parsed.mapped.length > 0 && (
             <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] p-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" />
                 <span>
-                  Detected {parsed.mapped.length} lead row{parsed.mapped.length === 1 ? "" : "s"}{" "}
-                  (showing first {Math.min(4, parsed.mapped.length)}):
+                  Detected {parsed.mapped.length} lead row{parsed.mapped.length === 1 ? "" : "s"}
+                  {parsed.mapped.length > 250 ? " (will import first 250 per batch)" : ""} — preview:
                 </span>
               </div>
               <div className="mt-2 space-y-1 font-mono text-[11px] text-zinc-300">
@@ -363,7 +370,7 @@ export function CsvImportModal({ open, onClose, onImported }: CsvImportModalProp
               ) : (
                 <>
                   <Upload className="h-3.5 w-3.5" />
-                  <span>Import {parsed?.mapped.length ?? 0} Lead(s)</span>
+                  <span>Import {Math.min(250, parsed?.mapped.length ?? 0)} Lead(s)</span>
                 </>
               )}
             </button>

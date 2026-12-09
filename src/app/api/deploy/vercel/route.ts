@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError } from "@/lib/ai-builder";
+import { getLeadContactMetaById } from "@/lib/contact-name";
+import { getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
@@ -69,7 +71,21 @@ export async function POST(req: NextRequest) {
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });
 
-    const dto = serializeLead(updated);
+    const [meta, track] = await Promise.all([
+      getLeadContactMetaById(lead.id).catch(() => null),
+      getLeadTrackingSummary(lead.id).catch(() => null),
+    ]);
+    const dto = serializeLead(updated, { includeHtml: false });
+    if (meta) {
+      dto.contactName = meta.contactName || null;
+      dto.contactTitle = meta.contactTitle || null;
+      dto.linkedinUrl = meta.linkedinUrl || null;
+    }
+    dto.openCount = track?.openCount ?? 0;
+    dto.lastOpenedAt = track?.lastOpenedAt ?? null;
+    dto.clickCount = track?.clickCount ?? 0;
+    dto.lastClickedAt = track?.lastClickedAt ?? null;
+
     emitRealtimeEvent({ type: "lead:updated", lead: dto });
     emitRealtimeEvent({ type: "stage", stage: null });
     emitActivityLog({

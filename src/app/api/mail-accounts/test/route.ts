@@ -57,17 +57,29 @@ export async function POST(req: NextRequest) {
     accountIdForUpdate = d.accountId;
     const stored = d.accountId ? await getEmailAccountById(d.accountId) : null;
 
+    const targetHost = (d.smtpHost || stored?.smtpHost || "").trim();
+    const targetPort = d.smtpPort || stored?.smtpPort || 465;
+    // Security: NEVER send a stored smtpPass to a different caller-supplied host/port (prevents credential exfiltration)
+    const hostMatchesStored =
+      Boolean(stored) &&
+      targetHost.toLowerCase() === (stored?.smtpHost ?? "").trim().toLowerCase() &&
+      targetPort === (stored?.smtpPort ?? 465);
+
     const conn: MailConnectionInput = {
       provider: d.provider || stored?.provider || "custom_smtp",
       displayName: d.displayName || stored?.displayName || "LeadForge Digital",
       email: d.email || stored?.email || "",
       replyTo: d.replyTo ?? stored?.replyTo ?? "",
-      smtpHost: d.smtpHost || stored?.smtpHost || "",
-      smtpPort: d.smtpPort || stored?.smtpPort || 465,
+      smtpHost: targetHost,
+      smtpPort: targetPort,
       smtpSecure: d.smtpSecure ?? stored?.smtpSecure ?? true,
       smtpUser: d.smtpUser || stored?.smtpUser || d.email || stored?.email || "",
-      smtpPass: (d.smtpPass && d.smtpPass.trim()) || stored?.smtpPass || "",
-      resendApiKey: (d.resendApiKey && d.resendApiKey.trim()) || stored?.resendApiKey || "",
+      smtpPass:
+        (d.smtpPass && d.smtpPass.trim()) ||
+        (hostMatchesStored ? stored?.smtpPass || "" : ""),
+      resendApiKey:
+        (d.resendApiKey && d.resendApiKey.trim()) ||
+        (stored?.provider === "resend" ? stored?.resendApiKey || "" : ""),
       signature:
         d.sigFullName !== undefined ||
         d.sigCompany !== undefined ||

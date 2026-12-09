@@ -105,8 +105,10 @@ export function resolveLeadTimeZone(
   if (country.code === "ae") return "Asia/Dubai";
 
   if (country.code === "ca") {
-    const provMatch = rawCity.match(/,\s*([A-Z]{2})\b/);
-    if (provMatch && CA_PROVINCE_TZ[provMatch[1]]) return CA_PROVINCE_TZ[provMatch[1]];
+    const provMatch = rawCity.match(/,\s*([A-Za-z]{2})\b/);
+    if (provMatch && CA_PROVINCE_TZ[provMatch[1].toUpperCase()]) {
+      return CA_PROVINCE_TZ[provMatch[1].toUpperCase()];
+    }
     if (/vancouver|victoria|surrey|burnaby|kelowna/.test(lower)) return "America/Vancouver";
     if (/calgary|edmonton|red deer/.test(lower)) return "America/Edmonton";
     if (/winnipeg/.test(lower)) return "America/Winnipeg";
@@ -128,12 +130,17 @@ export function resolveLeadTimeZone(
   }
 
   // US default
-  const stateMatch = rawCity.match(/,\s*([A-Z]{2})\b/);
-  if (stateMatch && US_STATE_TZ[stateMatch[1]]) return US_STATE_TZ[stateMatch[1]];
+  const stateMatch = rawCity.match(/,\s*([A-Za-z]{2})\b/);
+  if (stateMatch && US_STATE_TZ[stateMatch[1].toUpperCase()]) {
+    return US_STATE_TZ[stateMatch[1].toUpperCase()];
+  }
   if (/los angeles|san francisco|seattle|san diego|portland|las vegas|san jose|sacramento/.test(lower)) {
     return "America/Los_Angeles";
   }
-  if (/denver|aurora|phoenix|salt lake|albuquerque|boise/.test(lower)) {
+  if (/phoenix|scottsdale|mesa|tempe|tucson|chandler/.test(lower)) {
+    return "America/Phoenix";
+  }
+  if (/denver|aurora|salt lake|albuquerque|boise/.test(lower)) {
     return "America/Denver";
   }
   if (/chicago|dallas|houston|austin|san antonio|nashville|minneapolis|kansas city|birmingham|springdale|new orleans/.test(lower)) {
@@ -144,6 +151,39 @@ export function resolveLeadTimeZone(
   return "America/New_York";
 }
 
+// Cache Intl.DateTimeFormat instances per timezone so rendering 200+ leads allocates 0 formatters per keystroke
+const partsFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const timeFormatterCache = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedPartsFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = partsFormatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      weekday: "short",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: false,
+    });
+    partsFormatterCache.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
+function getCachedTimeFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = timeFormatterCache.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    });
+    timeFormatterCache.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
 export function getLeadLocalTimeInfo(
   city?: string | null,
   targetCountry?: TargetCountryCode | string | null,
@@ -151,25 +191,14 @@ export function getLeadLocalTimeInfo(
 ): LeadLocalTimeInfo {
   const timeZone = resolveLeadTimeZone(city, targetCountry);
   try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      weekday: "short",
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(now);
+    const parts = getCachedPartsFormatter(timeZone).formatToParts(now);
 
     const dayShort = parts.find((p) => p.type === "weekday")?.value || "Mon";
     const rawHour = Number(parts.find((p) => p.type === "hour")?.value ?? 10);
     const hour24 = rawHour === 24 ? 0 : rawHour;
     const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
 
-    const formattedTime = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      hour: "numeric",
-      minute: "2-digit",
-      hour12: true,
-    }).format(now);
+    const formattedTime = getCachedTimeFormatter(timeZone).format(now);
 
     const isWeekend = dayShort === "Sat" || dayShort === "Sun";
     const minsFromMidnight = hour24 * 60 + minute;

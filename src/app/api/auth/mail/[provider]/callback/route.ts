@@ -7,6 +7,7 @@ import {
   resolvePublicOrigin,
 } from "@/lib/oauth-mail";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
+import { safeJsonForScript } from "@/lib/security";
 import { getEffectiveSettings, getIntegrationStatus } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ function popupResultResponse(params: {
   email?: string;
   error?: string;
 }) {
-  const payload = JSON.stringify({
+  const payload = safeJsonForScript({
     type: "leadforge-oauth-result",
     ok: params.ok,
     provider: params.provider,
@@ -44,10 +45,10 @@ function popupResultResponse(params: {
     (function() {
       var data = ${payload};
       if (window.opener && !window.opener.closed) {
-        window.opener.postMessage(data, ${JSON.stringify(params.origin)});
+        window.opener.postMessage(data, ${safeJsonForScript(params.origin)});
         setTimeout(function() { window.close(); }, 250);
       } else {
-        window.location.replace(${JSON.stringify(fallbackUrl)});
+        window.location.replace(${safeJsonForScript(fallbackUrl)});
       }
     })();
   </script>

@@ -8,8 +8,34 @@ let mainWindow = null;
 let activeCloudUrl = DEFAULT_CLOUD_URL;
 let pendingOAuthRefresh = false;
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeJsonLiteral(value) {
+  return JSON.stringify(String(value ?? ""))
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 function getConfigPath() {
   return path.join(app.getPath("userData"), "cloud-config.json");
+}
+
+function getActiveCloudOrigin() {
+  try {
+    return new URL(activeCloudUrl).origin;
+  } catch {
+    return new URL(DEFAULT_CLOUD_URL).origin;
+  }
 }
 
 function loadCloudUrl() {
@@ -43,9 +69,10 @@ function saveCloudUrl(url) {
   }
 }
 
-function shouldOpenExternally(targetUrl, cloudOrigin) {
+function shouldOpenExternally(targetUrl) {
   try {
     const parsed = new URL(targetUrl);
+    const cloudOrigin = getActiveCloudOrigin();
 
     // Google, Microsoft, and Yahoo block OAuth inside Electron webviews (disallowed_useragent).
     // Open OAuth flows in the user's real Chrome/Edge browser; Vercel Cloud saves tokens and syncs back live.
@@ -76,6 +103,7 @@ function shouldOpenExternally(targetUrl, cloudOrigin) {
 }
 
 function createSplashHtml(targetUrl) {
+  const safeUrlHtml = escapeHtml(targetUrl);
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8" /><title>LeadForge AI Cloud</title></head>
@@ -87,7 +115,7 @@ function createSplashHtml(targetUrl) {
     <div style="height:4px;border-radius:999px;background:#27272A;overflow:hidden;">
       <div style="width:45%;height:100%;background:linear-gradient(90deg,#F97316,#FB923C);animation:slide 1.2s infinite ease-in-out;"></div>
     </div>
-    <p style="margin:14px 0 0;font-size:11px;color:#71717A;font-family:monospace;">${targetUrl}</p>
+    <p style="margin:14px 0 0;font-size:11px;color:#71717A;font-family:monospace;">${safeUrlHtml}</p>
   </div>
   <style>@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}</style>
 </body>
@@ -95,6 +123,8 @@ function createSplashHtml(targetUrl) {
 }
 
 function createOfflineHtml(targetUrl, reason) {
+  const safeReasonHtml = escapeHtml(reason || "Connection failed");
+  const safeUrlJs = safeJsonLiteral(targetUrl);
   return `data:text/html;charset=utf-8,${encodeURIComponent(`<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8" /><title>LeadForge AI Cloud — Reconnecting</title></head>
@@ -105,27 +135,32 @@ function createOfflineHtml(targetUrl, reason) {
     <p style="margin:0 0 14px;font-size:12px;color:#A1A1AA;line-height:1.5;">
       Vercel Cloud server may be deploying a fresh update or your internet connection is offline. Retrying automatically in <span id="cd">5</span>s.
     </p>
-    <p style="margin:0 0 18px;padding:8px 10px;border-radius:10px;background:#0B0B0F;font-size:11px;color:#F87171;font-family:monospace;word-break:break-word;">${reason || "Connection failed"}</p>
-    <button onclick="window.location.href='${targetUrl}'" style="cursor:pointer;border:0;border-radius:10px;background:#F97316;color:#fff;font-weight:700;font-size:12px;padding:10px 20px;">Retry Now</button>
+    <p style="margin:0 0 18px;padding:8px 10px;border-radius:10px;background:#0B0B0F;font-size:11px;color:#F87171;font-family:monospace;word-break:break-word;">${safeReasonHtml}</p>
+    <button id="retryBtn" style="cursor:pointer;border:0;border-radius:10px;background:#F97316;color:#fff;font-weight:700;font-size:12px;padding:10px 20px;">Retry Now</button>
   </div>
   <script>
+    var target = ${safeUrlJs};
+    var btn = document.getElementById('retryBtn');
+    if (btn) btn.addEventListener('click', function(){ window.location.href = target; });
     var s = 5;
     setInterval(function(){
       s--;
       var el = document.getElementById('cd');
       if (el) el.textContent = String(Math.max(0, s));
-      if (s <= 0) window.location.href = '${targetUrl}';
+      if (s <= 0) window.location.href = target;
     }, 1000);
   </script>
 </body>
 </html>`)}`;
 }
 
-async function loadLatestCloudApp(win) {
-  try {
-    await session.defaultSession.clearCache();
-  } catch {
-    // Non-fatal
+async function loadLatestCloudApp(win, clearCache = false) {
+  if (clearCache) {
+    try {
+      await session.defaultSession.clearCache();
+    } catch {
+      // Non-fatal
+    }
   }
   await win.loadURL(activeCloudUrl);
 }
@@ -136,17 +171,17 @@ function buildAppMenu() {
       label: "LeadForge AI",
       submenu: [
         {
-          label: "Check for Updates & Reload",
+          label: "Reload",
           accelerator: "CmdOrCtrl+R",
           click: () => {
-            if (mainWindow) void loadLatestCloudApp(mainWindow);
+            if (mainWindow) void loadLatestCloudApp(mainWindow, false);
           },
         },
         {
           label: "Hard Refresh (Clear Cache)",
           accelerator: "CmdOrCtrl+Shift+R",
           click: () => {
-            if (mainWindow) void loadLatestCloudApp(mainWindow);
+            if (mainWindow) void loadLatestCloudApp(mainWindow, true);
           },
         },
         { type: "separator" },
@@ -172,7 +207,7 @@ function buildAppMenu() {
           click: () => {
             activeCloudUrl = DEFAULT_CLOUD_URL;
             saveCloudUrl(activeCloudUrl);
-            if (mainWindow) void loadLatestCloudApp(mainWindow);
+            if (mainWindow) void loadLatestCloudApp(mainWindow, true);
           },
         },
         { type: "separator" },
@@ -208,7 +243,6 @@ function buildAppMenu() {
 
 async function createMainWindow() {
   activeCloudUrl = loadCloudUrl();
-  const cloudOrigin = new URL(activeCloudUrl).origin;
   const iconPath = path.join(__dirname, "..", "build", "icon.ico");
 
   mainWindow = new BrowserWindow({
@@ -232,7 +266,7 @@ async function createMainWindow() {
   await mainWindow.loadURL(createSplashHtml(activeCloudUrl));
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (shouldOpenExternally(url, cloudOrigin)) {
+    if (shouldOpenExternally(url)) {
       void shell.openExternal(url);
       return { action: "deny" };
     }
@@ -241,18 +275,24 @@ async function createMainWindow() {
 
   mainWindow.webContents.on("will-navigate", (event, url) => {
     if (url.startsWith("data:")) return;
-    if (shouldOpenExternally(url, cloudOrigin)) {
+    if (shouldOpenExternally(url)) {
       event.preventDefault();
       void shell.openExternal(url);
     }
   });
 
-  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL) => {
-    if (errorCode === -3 || validatedURL.startsWith("data:")) return;
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      void mainWindow.loadURL(createOfflineHtml(activeCloudUrl, `${errorDescription} (${errorCode})`));
+  mainWindow.webContents.on(
+    "did-fail-load",
+    (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      // Ignore subframe/iframe failures (e.g. website preview iframe) so they never nuke the main window
+      if (!isMainFrame || errorCode === -3 || validatedURL.startsWith("data:")) return;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        void mainWindow.loadURL(
+          createOfflineHtml(activeCloudUrl, `${errorDescription} (${errorCode})`)
+        );
+      }
     }
-  });
+  );
 
   mainWindow.on("focus", () => {
     if (pendingOAuthRefresh && mainWindow && !mainWindow.isDestroyed()) {
@@ -266,7 +306,7 @@ async function createMainWindow() {
   });
 
   try {
-    await loadLatestCloudApp(mainWindow);
+    await loadLatestCloudApp(mainWindow, false);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     await mainWindow.loadURL(createOfflineHtml(activeCloudUrl, msg));
@@ -294,7 +334,15 @@ if (!gotSingleInstanceLock) {
     });
   });
 
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      void createMainWindow();
+    }
+  });
+
   app.on("window-all-closed", () => {
-    app.quit();
+    if (process.platform !== "darwin") {
+      app.quit();
+    }
   });
 }

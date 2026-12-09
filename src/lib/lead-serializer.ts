@@ -14,9 +14,15 @@ import {
   type WebsiteStatus,
 } from "./types";
 
-type LeadWithEmails = Lead & { emails?: EmailThread[] };
+type LeadWithEmails = Omit<Lead, "generatedHtml"> & {
+  generatedHtml?: string | null;
+  emails?: EmailThread[];
+};
 
-export function serializeLead(lead: LeadWithEmails): LeadDTO {
+export function serializeLead(
+  lead: LeadWithEmails,
+  options?: { includeHtml?: boolean; hasGeneratedHtml?: boolean }
+): LeadDTO {
   const emails = lead.emails ?? [];
   const outboundCount = emails.filter((e) => e.direction === "OUTBOUND").length;
   const effectiveSequenceStep =
@@ -25,6 +31,12 @@ export function serializeLead(lead: LeadWithEmails): LeadDTO {
       : lead.emailStatus === "NOT_SENT"
         ? 0
         : Math.min(4, Math.max(1, outboundCount || (lead.emailStatus === "FOLLOW_UP_SENT" ? 2 : 1)));
+
+  const includeHtml = options?.includeHtml !== false;
+  const hasHtml =
+    options?.hasGeneratedHtml !== undefined
+      ? options.hasGeneratedHtml
+      : Boolean(lead.generatedHtml && lead.generatedHtml.length > 0);
 
   return {
     id: lead.id,
@@ -48,13 +60,17 @@ export function serializeLead(lead: LeadWithEmails): LeadDTO {
       : "NO_WEBSITE") as WebsiteStatus,
     pipelineStage: lead.pipelineStage,
     aiAudit: safeJsonParse<AiWebsiteAudit | null>(lead.aiAuditSummary, null),
-    generatedHtml: lead.generatedHtml,
+    generatedHtml: includeHtml ? (lead.generatedHtml ?? null) : null,
+    hasGeneratedHtml: hasHtml,
     demoUrl: lead.demoUrl,
     vercelDeploymentId: lead.vercelDeploymentId,
     vercelStatus: lead.vercelStatus,
     emailStatus: lead.emailStatus as EmailStatus,
     replied: lead.replied,
     sequenceStep: effectiveSequenceStep,
+    sequencePaused: Boolean(lead.sequencePaused),
+    bouncedAt: lead.bouncedAt ? lead.bouncedAt.toISOString() : null,
+    unsubscribedAt: lead.unsubscribedAt ? lead.unsubscribedAt.toISOString() : null,
     websitePainPoints: safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null),
     draftReplySubject: lead.draftReplySubject ?? null,
     draftReplyBody: lead.draftReplyBody ?? null,

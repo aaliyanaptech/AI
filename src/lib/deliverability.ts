@@ -74,6 +74,18 @@ export async function verifyEmailMxDeliverability(email: string): Promise<MxChec
       }
       return { valid: true, mxHost: best };
     }
+    // Empty MX array: fall back to A record per RFC 5321
+    try {
+      const aRecords = await timeout(dns.resolve4(domain), 2500);
+      if (Array.isArray(aRecords) && aRecords.length > 0) {
+        return { valid: true, mxHost: domain };
+      }
+    } catch (aErr) {
+      const aCode = (aErr as NodeJS.ErrnoException)?.code || (aErr instanceof Error ? aErr.message : "");
+      if (aCode === "DNS_TIMEOUT" || aCode === "ETIMEOUT" || aCode === "ESERVFAIL" || aCode === "EREFUSED") {
+        return { valid: true };
+      }
+    }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code || (err instanceof Error ? err.message : "");
     if (code === "DNS_TIMEOUT" || code === "ETIMEOUT" || code === "ESERVFAIL" || code === "EREFUSED") {
@@ -87,7 +99,11 @@ export async function verifyEmailMxDeliverability(email: string): Promise<MxChec
         if (Array.isArray(aRecords) && aRecords.length > 0) {
           return { valid: true, mxHost: domain };
         }
-      } catch {
+      } catch (aErr) {
+        const aCode = (aErr as NodeJS.ErrnoException)?.code || (aErr instanceof Error ? aErr.message : "");
+        if (aCode === "DNS_TIMEOUT" || aCode === "ETIMEOUT" || aCode === "ESERVFAIL" || aCode === "EREFUSED") {
+          return { valid: true };
+        }
         return {
           valid: false,
           reason: `Domain "${domain}" has no live MX/A mail server (would hard-bounce)`,
@@ -190,20 +206,17 @@ export async function selectMailboxForSend(options: {
 
 export async function recordMailboxSend(accountId: string): Promise<void> {
   const today = getTodayUtcKey();
-  const existing = await prisma.emailAccount.findUnique({
-    where: { id: accountId },
-    select: { sentToday: true, sentTodayDate: true },
+  // Atomic increment when sentTodayDate is already today; atomic reset to 1 on a new UTC day
+  const updatedToday = await prisma.emailAccount.updateMany({
+    where: { id: accountId, sentTodayDate: today },
+    data: { sentToday: { increment: 1 } },
   });
-  if (!existing) return;
-
-  const nextCount = existing.sentTodayDate === today ? existing.sentToday + 1 : 1;
-  await prisma.emailAccount.update({
-    where: { id: accountId },
-    data: {
-      sentToday: nextCount,
-      sentTodayDate: today,
-    },
-  });
+  if (updatedToday.count === 0) {
+    await prisma.emailAccount.updateMany({
+      where: { id: accountId },
+      data: { sentToday: 1, sentTodayDate: today },
+    });
+  }
 }
 
 export interface DnsCheckItem {
@@ -245,10 +258,20 @@ export async function checkDomainDeliverability(
   let score = 0;
 
   // 1. MX Records
+  let detectedProvider: "hostinger" | "google" | "microsoft" | "zoho" | "other" = "other";
   try {
     const mx = await withTimeout(dns.resolveMx(domain));
-    const best = [...mx].sort((a, b) => a.priority - b.priority).map((r) => r.exchange);
+    const best = [...mx]
+      .sort((a, b) => a.priority - b.priority)
+      .map((r) => (r.exchange ?? "").trim())
+      .filter((ex) => ex.length > 0 && ex !== ".");
     if (best.length > 0) {
+      const mxJoined = best.join(" ").toLowerCase();
+      if (/hostinger|titan\.email/.test(mxJoined)) detectedProvider = "hostinger";
+      else if (/google|googlemail|aspmx/.test(mxJoined)) detectedProvider = "google";
+      else if (/outlook|protection\.outlook/.test(mxJoined)) detectedProvider = "microsoft";
+      else if (/zoho/.test(mxJoined)) detectedProvider = "zoho";
+
       score += 20;
       checks.push({
         key: "mx",
@@ -263,7 +286,7 @@ export async function checkDomainDeliverability(
         label: "MX Mail Server",
         status: "fail",
         record: null,
-        detail: "No MX records found — replies cannot be delivered.",
+        detail: "No valid MX records found (empty or null MX) — replies cannot be delivered.",
       });
     }
   } catch {
@@ -276,16 +299,38 @@ export async function checkDomainDeliverability(
     });
   }
 
+  const suggestedSpf =
+    detectedProvider === "google"
+      ? "v=spf1 include:_spf.google.com ~all"
+      : detectedProvider === "microsoft"
+        ? "v=spf1 include:spf.protection.outlook.com ~all"
+        : detectedProvider === "zoho"
+          ? "v=spf1 include:zoho.com ~all"
+          : "v=spf1 include:_spf.mail.hostinger.com ~all";
+
   // 2. SPF Record (TXT on root domain)
-  let isHostinger = false;
+  let isHostinger = detectedProvider === "hostinger";
   try {
     const txtRows = await withTimeout(dns.resolveTxt(domain));
     const flat = txtRows.map((parts) => parts.join(""));
     const spf = flat.find((r) => r.toLowerCase().startsWith("v=spf1")) ?? null;
     if (spf) {
-      isHostinger = /mail\.hostinger\.com|titan\.email/i.test(spf);
+      if (/mail\.hostinger\.com|titan\.email/i.test(spf)) isHostinger = true;
       const multipleSpf = flat.filter((r) => r.toLowerCase().startsWith("v=spf1")).length > 1;
-      if (multipleSpf) {
+      const hasInsecurePlusAll = /\+all\b/i.test(spf);
+      if (hasInsecurePlusAll) {
+        score += 5;
+        checks.push({
+          key: "spf",
+          label: "SPF Record",
+          status: "fail",
+          record: spf,
+          detail: "SPF ends with '+all' (allows ANY server on earth to spoof your domain — Gmail/Outlook reject this). Change '+all' to '~all'.",
+          fixHost: "@",
+          fixType: "TXT",
+          fixValue: spf.replace(/\+all\b/i, "~all"),
+        });
+      } else if (multipleSpf) {
         score += 10;
         checks.push({
           key: "spf",
@@ -313,7 +358,7 @@ export async function checkDomainDeliverability(
         detail: "Missing SPF record — Gmail & Outlook heavily flag emails without SPF.",
         fixHost: "@",
         fixType: "TXT",
-        fixValue: "v=spf1 include:_spf.mail.hostinger.com ~all",
+        fixValue: suggestedSpf,
       });
     }
   } catch {
@@ -325,7 +370,7 @@ export async function checkDomainDeliverability(
       detail: "No TXT/SPF record resolved on root domain.",
       fixHost: "@",
       fixType: "TXT",
-      fixValue: "v=spf1 include:_spf.mail.hostinger.com ~all",
+      fixValue: suggestedSpf,
     });
   }
 

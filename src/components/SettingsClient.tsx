@@ -290,7 +290,7 @@ export function SettingsClient() {
 
   return (
     <div className="obsidian-grid min-h-screen bg-[#0B0B0F]">
-      <Navbar integrations={integrations} agencyName={form.agencyName} realtimeConnected />
+      <Navbar integrations={integrations} agencyName={form.agencyName} />
 
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
         <div>
@@ -299,7 +299,7 @@ export function SettingsClient() {
           </h1>
           <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
             All demo/mock data is disabled. Connect your real API keys below to run live scraping,
-            AI website generation, Vercel deployments, and automated email outreach in real time.
+            AI site &amp; software builds, unlimited edge demos, and primary-inbox outreach in real time.
           </p>
         </div>
 
@@ -819,18 +819,18 @@ export function SettingsClient() {
                   }
                   className="h-10 w-full rounded-xl border border-white/[0.1] bg-[#14141B] px-3 text-xs text-white focus:border-[#10B981] focus:outline-none"
                 >
-                  <option value="permission_first">
-                    Permission-First — Zero Links in Email #1 (Highest Primary Inbox &amp; 3x Reply Rate · Demo Link Sent on Reply or 24h Follow-Up)
-                  </option>
-                  <option value="direct_demo">
-                    Direct Live Demo — Include Tracked Vercel Preview Link Immediately in Email #1 (65–95 words · Non-Spammy Human Copy)
-                  </option>
-                </select>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
-                  {form.outreachStyle === "permission_first"
-                    ? "Recommended: Uses measured live website pain points in a short ~45-word human note with zero links in Email #1. Days 3, 6 & 10 follow-ups share your live demo link inside the same Re: thread."
-                    : "Includes your live Vercel demo URL directly inside the very first cold email."}
-                </p>
+                    <option value="permission_first">
+                      Permission-First — Zero Links in Email #1 (Highest Primary Inbox &amp; 3x Reply Rate · Demo Link Sent on Reply or Day 3 Follow-Up)
+                    </option>
+                    <option value="direct_demo">
+                      Direct Live Demo — Include Live Demo Preview Link Immediately in Email #1 (65–95 words · Non-Spammy Human Copy)
+                    </option>
+                  </select>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
+                    {form.outreachStyle === "permission_first"
+                      ? "Recommended: Uses measured live website pain points in a short ~45-word human note with zero links in Email #1. Days 3, 6 & 10 follow-ups share your live demo link inside the same Re: thread."
+                      : "Includes your live demo URL directly inside the very first cold email."}
+                  </p>
 
                 {/* Primary-Inbox Deliverability & High-Reply Angle Controls */}
                 <div className="mt-4 grid gap-3 border-t border-white/[0.07] pt-4 sm:grid-cols-2">
@@ -1110,6 +1110,47 @@ export function SettingsClient() {
                     className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#F97316] focus:outline-none"
                   />
                 </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
+                    Default Agency Offer Track
+                  </label>
+                  <select
+                    value={form.defaultOfferType}
+                    onChange={(e) =>
+                      updateField(
+                        "defaultOfferType",
+                        e.target.value as SettingsPayload["defaultOfferType"]
+                      )
+                    }
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                  >
+                    <option value="website">Custom Website ($499–$1,499)</option>
+                    <option value="erp_system">Custom ERP &amp; Billing ($3,500–$14,500)</option>
+                    <option value="ai_automation">AI Automation &amp; Agents ($1,500–$4,900)</option>
+                    <option value="client_portal">Client Portal &amp; App ($2,400–$8,900)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-zinc-200">
+                    Default Target Country &amp; Currency
+                  </label>
+                  <select
+                    value={form.defaultCountry}
+                    onChange={(e) =>
+                      updateField(
+                        "defaultCountry",
+                        e.target.value as SettingsPayload["defaultCountry"]
+                      )
+                    }
+                    className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#0B0B0F] px-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
+                  >
+                    <option value="us">United States ($ USD)</option>
+                    <option value="ca">Canada (C$ CAD)</option>
+                    <option value="gb">United Kingdom (£ GBP)</option>
+                    <option value="au">Australia (A$ AUD)</option>
+                    <option value="ae">United Arab Emirates (AED)</option>
+                  </select>
+                </div>
                 <div className="sm:col-span-2">
                   <div className="mb-1.5 flex items-center justify-between">
                     <label className="text-xs font-semibold text-zinc-200">Sender Signature</label>
@@ -1185,7 +1226,7 @@ export function SettingsClient() {
         <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 sm:p-6">
           <div className="mb-4 flex items-center gap-2.5">
             <Webhook className="h-4 w-4 text-[#F97316]" />
-            <h2 className="text-sm font-bold text-white">Live Inbound Webhook &amp; 24h Cron Endpoints</h2>
+            <h2 className="text-sm font-bold text-white">Live Inbound Webhook &amp; Sequence Cron Endpoints</h2>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             {[
@@ -1197,9 +1238,9 @@ export function SettingsClient() {
               },
               {
                 id: "cron",
-                title: "24-Hour Auto Follow-Up Cron (GET / POST)",
+                title: "Day 3/6/10 Sequence Cron (GET / POST)",
                 url: `${origin}/api/cron/follow-up`,
-                desc: "Runs hourly via vercel.json cron. Set optional CRON_SECRET for Bearer token protection.",
+                desc: "Runs daily at 14:00 UTC via vercel.json cron (and manually via Dashboard Run Sequence Sweep). Optional CRON_SECRET protects external cron calls.",
               },
             ].map((ep) => (
               <div

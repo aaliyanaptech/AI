@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateLeadProposal } from "@/lib/ai-builder";
-import { getLeadContactMetaMap } from "@/lib/contact-name";
+import { getLeadContactMetaById } from "@/lib/contact-name";
 import { getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
 import { normalizeOfferTrack, resolveLeadCountry } from "@/lib/offer-country";
@@ -47,11 +47,23 @@ export async function POST(req: NextRequest) {
     }
 
     const origin = resolvePublicOrigin(req);
-    const proposalUrl = `${origin.replace(/\/$/, "")}/proposal/${lead.slug}`;
+    const proposalUrl = `${origin.replace(/\/$/, "")}/proposal/${encodeURIComponent(lead.slug)}`;
+
+    const [meta, tSummary] = await Promise.all([
+      getLeadContactMetaById(lead.id).catch(() => null),
+      getLeadTrackingSummary(lead.id).catch(() => null),
+    ]);
 
     const existingProposal = safeJsonParse<LeadProposal | null>(lead.proposalJson, null);
     if (existingProposal && !parsed.data.regenerate) {
-      const dto = serializeLead(lead);
+      const dto = serializeLead(lead, { includeHtml: false });
+      dto.contactName = meta?.contactName ?? null;
+      dto.contactTitle = meta?.contactTitle ?? null;
+      dto.linkedinUrl = meta?.linkedinUrl ?? null;
+      dto.openCount = tSummary?.openCount ?? 0;
+      dto.lastOpenedAt = tSummary?.lastOpenedAt ?? null;
+      dto.clickCount = tSummary?.clickCount ?? 0;
+      dto.lastClickedAt = tSummary?.lastClickedAt ?? null;
       return NextResponse.json({
         success: true,
         proposal: existingProposal,
@@ -61,11 +73,6 @@ export async function POST(req: NextRequest) {
     }
 
     const settings = await getEffectiveSettings();
-    const [metaMap, tSummary] = await Promise.all([
-      getLeadContactMetaMap().catch(() => new Map()),
-      getLeadTrackingSummary(lead.id).catch(() => null),
-    ]);
-    const meta = metaMap.get(lead.id);
 
     const proposal = await generateLeadProposal({
       lead: {
@@ -101,7 +108,7 @@ export async function POST(req: NextRequest) {
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });
 
-    const dto = serializeLead(updated);
+    const dto = serializeLead(updated, { includeHtml: false });
     dto.contactName = meta?.contactName ?? null;
     dto.contactTitle = meta?.contactTitle ?? null;
     dto.linkedinUrl = meta?.linkedinUrl ?? null;

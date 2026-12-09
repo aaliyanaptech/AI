@@ -7,6 +7,7 @@ import {
   type EmailAccountRecord,
 } from "./mail-accounts";
 import { sendViaOAuthAccount, verifyOAuthAccount } from "./oauth-mail";
+import { formatRfc5322From, stripHeaderCrlf } from "./security";
 import type { EffectiveSettings } from "./settings";
 import {
   buildHtmlSignature,
@@ -254,11 +255,14 @@ export async function verifyMailConnection(
 }
 
 function normalizeRfcMessageId(raw?: string | null): string | undefined {
-  const s = (raw ?? "").trim();
+  const s = stripHeaderCrlf(raw ?? "");
   if (!s) return undefined;
-  if (s.startsWith("<") && s.endsWith(">")) return s;
+  if (s.startsWith("<") && s.endsWith(">") && s.includes("@")) return s;
   if (s.includes("@")) return `<${s.replace(/^<+|>+$/g, "")}>`;
-  if (/^[0-9a-f-]{16,}$/i.test(s)) return `<${s}@resend.dev>`;
+  // Resend returns UUIDs with hyphens (36 chars); Gmail hex IDs (16 chars without hyphens) must NOT be turned into @resend.dev!
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) {
+    return `<${s}@resend.dev>`;
+  }
   return undefined;
 }
 
@@ -308,14 +312,16 @@ export async function sendViaConnection(params: {
     };
   }
 
-  const fromAddress = conn.email.trim();
+  const fromAddress = stripHeaderCrlf(conn.email);
   if (!fromAddress) {
     throw new ConfigurationError("Sender email address is required.");
   }
 
-  const displayName = (conn.displayName || "LeadForge Digital").trim();
-  const formattedFrom = `${displayName} <${fromAddress}>`;
-  const replyTo = (params.replyTo || conn.replyTo || fromAddress).trim();
+  const displayName = stripHeaderCrlf(conn.displayName || "LeadForge Digital");
+  const formattedFrom = formatRfc5322From(displayName, fromAddress);
+  const replyTo = stripHeaderCrlf(params.replyTo || conn.replyTo || fromAddress);
+  const cleanSubject = stripHeaderCrlf(subject);
+  const listUnsubHeader = plainTextOnly ? `<mailto:${replyTo}?subject=unsubscribe>` : undefined;
 
   if (conn.provider === "resend") {
     const apiKey = (conn.resendApiKey ?? "").trim();
@@ -325,6 +331,7 @@ export async function sendViaConnection(params: {
     const threadHeaders: Record<string, string> = {};
     if (inReplyTo) threadHeaders["In-Reply-To"] = inReplyTo;
     if (references.length > 0) threadHeaders["References"] = references.join(" ");
+    if (listUnsubHeader) threadHeaders["List-Unsubscribe"] = listUnsubHeader;
 
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -335,7 +342,7 @@ export async function sendViaConnection(params: {
       body: JSON.stringify({
         from: formattedFrom,
         to: [to],
-        subject,
+        subject: cleanSubject,
         text: finalText,
         ...(plainTextOnly || !finalHtml ? {} : { html: finalHtml }),
         reply_to: replyTo,
@@ -344,7 +351,7 @@ export async function sendViaConnection(params: {
       signal: AbortSignal.timeout(15000),
     });
 
-    const payload = (await res.json()) as { id?: string; message?: string };
+    const payload = (await res.json().catch(() => ({}))) as { id?: string; message?: string };
     if (!res.ok) {
       throw new Error(payload.message ?? `Resend API returned HTTP ${res.status}`);
     }
@@ -364,11 +371,12 @@ export async function sendViaConnection(params: {
       from: formattedFrom,
       to,
       replyTo,
-      subject,
+      subject: cleanSubject,
       text: finalText,
       ...(plainTextOnly || !finalHtml ? {} : { html: finalHtml }),
       ...(inReplyTo ? { inReplyTo } : {}),
       ...(references.length > 0 ? { references: references.join(" ") } : {}),
+      ...(listUnsubHeader ? { headers: { "List-Unsubscribe": listUnsubHeader } } : {}),
     });
 
     // Save a clean copy into Hostinger/Titan/Zoho IMAP Sent folder

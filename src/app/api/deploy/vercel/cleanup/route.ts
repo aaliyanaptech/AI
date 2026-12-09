@@ -76,10 +76,16 @@ export async function POST(req: NextRequest) {
 
       const toMigrate = leadsWithVercelUrls.filter((lead) => {
         const lowerUrl = (lead.demoUrl ?? "").toLowerCase();
+        let host = "";
+        try {
+          host = new URL(lowerUrl).hostname;
+        } catch {
+          return false;
+        }
         return deletedNames.some(
           (name) =>
-            lowerUrl.includes(`//${name}.`) ||
-            lowerUrl.includes(`//${name}-`)
+            host === `${name}.vercel.app` ||
+            new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-[a-z0-9]{6,}\\.vercel\\.app$`).test(host)
         );
       });
 

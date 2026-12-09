@@ -9,6 +9,15 @@ let mainWindow = null;
 let serverProcess = null;
 let activePort = DEFAULT_PORT;
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function isPortOpen(port) {
   return new Promise((resolve) => {
     const socket = net.createConnection({ port, host: "127.0.0.1" });
@@ -47,27 +56,6 @@ async function waitForHttpReady(url, timeoutMs = 35000) {
     await new Promise((r) => setTimeout(r, 350));
   }
   return false;
-}
-
-function ensurePersistentDatabase() {
-  const userDataDir = app.getPath("userData");
-  fs.mkdirSync(userDataDir, { recursive: true });
-  const targetDbPath = path.join(userDataDir, "leadforge.db");
-
-  if (!fs.existsSync(targetDbPath)) {
-    const templateCandidates = [
-      path.join(process.resourcesPath || "", "standalone", "prisma", "dev.db"),
-      path.join(__dirname, "..", "prisma", "dev.db"),
-    ];
-    for (const candidate of templateCandidates) {
-      if (candidate && fs.existsSync(candidate)) {
-        fs.copyFileSync(candidate, targetDbPath);
-        break;
-      }
-    }
-  }
-
-  return targetDbPath;
 }
 
 function loadEnvFile(envPath) {
@@ -114,6 +102,9 @@ async function startBackendServer() {
       stdio: "pipe",
     });
 
+    serverProcess.on("error", (err) => {
+      console.error("[next] Failed to spawn dev server:", err);
+    });
     serverProcess.stdout?.on("data", (d) => process.stdout.write(`[next] ${d}`));
     serverProcess.stderr?.on("data", (d) => process.stderr.write(`[next] ${d}`));
 
@@ -124,22 +115,29 @@ async function startBackendServer() {
     return `http://localhost:${activePort}`;
   }
 
-  // Production Packaged .exe Mode: boot embedded standalone Next.js server with persistent %APPDATA% DB
+  // Production Packaged .exe Mode: boot embedded standalone Next.js server with PostgreSQL DATABASE_URL
   const standaloneDir = path.join(process.resourcesPath, "standalone");
   const serverJs = path.join(standaloneDir, "server.js");
   if (!fs.existsSync(serverJs)) {
     throw new Error(`Embedded Next.js server not found at ${serverJs}`);
   }
 
-  const dbPath = ensurePersistentDatabase();
   const userDataDir = app.getPath("userData");
-  const envFromUserDir = loadEnvFile(path.join(userDataDir, ".env"));
+  fs.mkdirSync(userDataDir, { recursive: true });
+  const envFilePath = path.join(userDataDir, ".env");
+  const envFromUserDir = loadEnvFile(envFilePath);
+
+  // Prisma uses PostgreSQL (Neon / Postgres). Never overwrite it with a SQLite file: URL!
+  const effectiveDbUrl = (envFromUserDir.DATABASE_URL || process.env.DATABASE_URL || "").trim();
+  if (!effectiveDbUrl || !/^postgres(ql)?:\/\//i.test(effectiveDbUrl)) {
+    throw new Error(
+      `PostgreSQL DATABASE_URL is required for the standalone desktop app.\n\nAdd DATABASE_URL="postgresql://..." to:\n${envFilePath}\n\nOr use the LeadForge AI Cloud Sync desktop app to connect directly to Vercel.`
+    );
+  }
 
   // Prefer port 3000 so OAuth Redirect URIs (http://localhost:3000/api/auth/mail/google/callback) work seamlessly
   const port3000Busy = await isPortOpen(DEFAULT_PORT);
   activePort = port3000Busy ? await findAvailablePort(3001) : DEFAULT_PORT;
-
-  const dbUrl = `file:${dbPath.replace(/\\/g, "/")}`;
 
   serverProcess = spawn(process.execPath, [serverJs], {
     cwd: standaloneDir,
@@ -150,13 +148,16 @@ async function startBackendServer() {
       NODE_ENV: "production",
       HOSTNAME: "127.0.0.1",
       PORT: String(activePort),
-      DATABASE_URL: dbUrl,
-      LEADFORGE_ENV_PATH: path.join(userDataDir, ".env"),
+      DATABASE_URL: effectiveDbUrl,
+      LEADFORGE_ENV_PATH: envFilePath,
       NEXT_PUBLIC_APP_URL: `http://localhost:${activePort}`,
     },
     stdio: "pipe",
   });
 
+  serverProcess.on("error", (err) => {
+    console.error("[server] Failed to spawn standalone server:", err);
+  });
   serverProcess.stdout?.on("data", (d) => process.stdout.write(`[server] ${d}`));
   serverProcess.stderr?.on("data", (d) => process.stderr.write(`[server] ${d}`));
 
@@ -174,7 +175,6 @@ function shouldOpenExternally(targetUrl, appBaseUrl) {
     const appOrigin = new URL(appBaseUrl).origin;
 
     // Google/Microsoft/Yahoo block OAuth inside embedded Electron webviews (disallowed_useragent).
-    // Open OAuth login flows in the user's real Chrome/Edge browser; callback updates SQLite + SSE in real time!
     if (
       parsed.pathname.startsWith("/api/auth/mail/") ||
       parsed.hostname.includes("accounts.google.com") ||
@@ -184,8 +184,13 @@ function shouldOpenExternally(targetUrl, appBaseUrl) {
       return true;
     }
 
-    // Open external websites, Vercel previews, WhatsApp, and developer consoles in default system browser
-    if (parsed.origin !== appOrigin) {
+    // Open external websites, live client demos, proposals, WhatsApp, and developer consoles in default system browser
+    if (
+      parsed.origin !== appOrigin ||
+      parsed.pathname.startsWith("/demo/") ||
+      parsed.pathname.startsWith("/preview/") ||
+      parsed.pathname.startsWith("/proposal/")
+    ) {
       return true;
     }
 
@@ -193,6 +198,38 @@ function shouldOpenExternally(targetUrl, appBaseUrl) {
   } catch {
     return false;
   }
+}
+
+function buildDesktopMenu() {
+  const template = [
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { role: "reload" },
+        { role: "forceReload" },
+        { type: "separator" },
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+        { role: "toggleDevTools" },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 function createSplashHtml() {
@@ -210,7 +247,7 @@ function createSplashHtml() {
 }
 
 async function createDesktopWindow() {
-  Menu.setApplicationMenu(null);
+  buildDesktopMenu();
 
   const iconPath = path.join(__dirname, "..", "build", "icon.ico");
   mainWindow = new BrowserWindow({
@@ -220,12 +257,14 @@ async function createDesktopWindow() {
     minHeight: 700,
     title: "LeadForge AI — Autonomous Agency OS",
     backgroundColor: "#0B0B0F",
+    autoHideMenuBar: true,
     show: false,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
 
@@ -247,6 +286,7 @@ async function createDesktopWindow() {
     });
 
     mainWindow.webContents.on("will-navigate", (event, url) => {
+      if (url.startsWith("data:")) return;
       if (shouldOpenExternally(url, appUrl)) {
         event.preventDefault();
         void shell.openExternal(url);
@@ -255,10 +295,10 @@ async function createDesktopWindow() {
 
     await mainWindow.loadURL(appUrl);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const safeMsg = escapeHtml(err instanceof Error ? err.message : String(err));
     await mainWindow.loadURL(
       `data:text/html;charset=utf-8,${encodeURIComponent(
-        `<body style="background:#0B0B0F;color:#FCA5A5;font-family:system-ui;padding:40px;"><h2>LeadForge AI Failed to Start</h2><pre style="white-space:pre-wrap;color:#E4E4E7;">${msg}</pre></body>`
+        `<body style="background:#0B0B0F;color:#FCA5A5;font-family:system-ui;padding:40px;"><h2>LeadForge AI Failed to Start</h2><pre style="white-space:pre-wrap;color:#E4E4E7;">${safeMsg}</pre></body>`
       )}`
     );
   }
@@ -279,21 +319,33 @@ function stopBackendServer() {
   }
 }
 
-app.whenReady().then(createDesktopWindow);
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
 
-app.on("window-all-closed", () => {
-  stopBackendServer();
-  if (process.platform !== "darwin") {
-    app.quit();
-  }
-});
+  app.whenReady().then(createDesktopWindow);
 
-app.on("before-quit", () => {
-  stopBackendServer();
-});
+  app.on("window-all-closed", () => {
+    stopBackendServer();
+    if (process.platform !== "darwin") {
+      app.quit();
+    }
+  });
 
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    void createDesktopWindow();
-  }
-});
+  app.on("before-quit", () => {
+    stopBackendServer();
+  });
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      void createDesktopWindow();
+    }
+  });
+}

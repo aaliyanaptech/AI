@@ -113,15 +113,17 @@ export async function deployHtmlToVercel(params: {
     );
   }
 
+  // Use publicDemoOrigin (NEVER http://localhost:3000!) so live Vercel demos always have reachable Claim/Visit/Proposal URLs
+  const safeBannerOrigin = publicDemoOrigin || normalizePublicOrigin(appOrigin);
   const finalHtml =
-    appOrigin && appOrigin.startsWith("http")
+    safeBannerOrigin && safeBannerOrigin.startsWith("http")
       ? injectClaimBannerIntoHtml({
           html,
           slug,
           businessName,
           agencyName: settings.agencyName,
           bookingLink: settings.calendarBookingLink,
-          appOrigin,
+          appOrigin: safeBannerOrigin,
           offerType,
         })
       : html;

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { analyzeAndBuildWebsite, ConfigurationError } from "@/lib/ai-builder";
+import { getLeadContactMetaById } from "@/lib/contact-name";
+import { getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
 import { normalizeOfferTrack, resolveLeadCountry } from "@/lib/offer-country";
 import { prisma } from "@/lib/prisma";
@@ -18,7 +20,7 @@ export const maxDuration = 60;
 
 const buildSchema = z.object({
   leadId: z.string().min(1).optional(),
-  leadIds: z.array(z.string().min(1)).optional(),
+  leadIds: z.array(z.string().min(1)).max(10).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -88,13 +90,28 @@ export async function POST(req: NextRequest) {
         data: {
           aiAuditSummary: JSON.stringify(audit),
           generatedHtml: html,
+          proposalJson: null, // Invalidate stale proposal so next view reflects fresh audit & offer track
           pipelineStage: Math.max(lead.pipelineStage, 4),
         },
         include: { emails: { orderBy: { createdAt: "asc" } } },
       });
 
-      const dto = serializeLead(updated);
-      emitRealtimeEvent({ type: "lead:updated", lead: dto });
+      const [meta, track] = await Promise.all([
+        getLeadContactMetaById(lead.id).catch(() => null),
+        getLeadTrackingSummary(lead.id).catch(() => null),
+      ]);
+      const dto = serializeLead(updated, { includeHtml: true });
+      if (meta) {
+        dto.contactName = meta.contactName || null;
+        dto.contactTitle = meta.contactTitle || null;
+        dto.linkedinUrl = meta.linkedinUrl || null;
+      }
+      dto.openCount = track?.openCount ?? 0;
+      dto.lastOpenedAt = track?.lastOpenedAt ?? null;
+      dto.clickCount = track?.clickCount ?? 0;
+      dto.lastClickedAt = track?.lastClickedAt ?? null;
+
+      emitRealtimeEvent({ type: "lead:updated", lead: { ...dto, generatedHtml: null } });
       emitActivityLog({
         stage: 4,
         level: "success",

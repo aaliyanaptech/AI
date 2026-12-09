@@ -1,13 +1,15 @@
 import { ConfigurationError, generateSequenceFollowUpEmail } from "./ai-builder";
-import { getLeadContactMetaMap } from "./contact-name";
+import { getLeadContactMetaById } from "./contact-name";
 import { verifyEmailMxDeliverability } from "./deliverability";
 import { sendTransactionalEmail } from "./email-sender";
 import { createEmailTrackingRecord, getLeadTrackingSummary } from "./email-tracking";
+import { syncAllImapReplies } from "./imap-reply-sync";
 import { serializeLead } from "./lead-serializer";
 import { normalizeOfferTrack, resolveLeadCountry } from "./offer-country";
 import { prisma } from "./prisma";
 import { emitActivityLog, emitRealtimeEvent } from "./realtime";
 import type { EffectiveSettings } from "./settings";
+import { getLeadLocalTimeInfo } from "./timezone";
 import {
   safeJsonParse,
   type LeadDTO,
@@ -54,11 +56,26 @@ export async function sendNextSequenceStepForLead(params: {
   if (!lead.demoUrl) {
     return { sent: false, skipped: true, reason: "Demo site not deployed yet", step: lead.sequenceStep };
   }
-  if (lead.replied || lead.emailStatus === "REPLIED" || lead.emailStatus === "MEETING_BOOKED") {
+  if (
+    lead.replied ||
+    lead.sequencePaused ||
+    lead.bouncedAt ||
+    lead.unsubscribedAt ||
+    lead.emailStatus === "REPLIED" ||
+    lead.emailStatus === "MEETING_BOOKED" ||
+    lead.emailStatus === "BOUNCED" ||
+    lead.emailStatus === "UNSUBSCRIBED"
+  ) {
     return {
       sent: false,
       skipped: true,
-      reason: "Prospect already replied — sequence auto-stopped",
+      reason: lead.bouncedAt
+        ? "Email bounced — sequence permanently stopped"
+        : lead.unsubscribedAt || lead.emailStatus === "UNSUBSCRIBED"
+          ? "Prospect opted out — sequence permanently stopped"
+          : lead.sequencePaused
+            ? "Sequence paused manually"
+            : "Prospect already replied — sequence auto-stopped",
       step: lead.sequenceStep,
     };
   }
@@ -82,23 +99,33 @@ export async function sendNextSequenceStepForLead(params: {
 
   const nextStep = (forceStep ?? Math.min(4, Math.max(2, currentStep + 1))) as 2 | 3 | 4;
 
-  // Free live MX/A bounce pre-check before sending
+  // Free live MX/A bounce pre-check before sending — mark bounced & clear dueAt so dead domains never starve the cron queue
   const mxCheck = await verifyEmailMxDeliverability(lead.extractedEmail);
   if (!mxCheck.valid) {
+    await prisma.lead
+      .update({
+        where: { id: lead.id },
+        data: {
+          emailStatus: "BOUNCED",
+          bouncedAt: new Date(),
+          sequencePaused: true,
+          followUpDueAt: null,
+        },
+      })
+      .catch(() => {});
     emitActivityLog({
       stage: 8,
       level: "warning",
       leadId: lead.id,
-      message: `Skipped bounce-risk follow-up to ${lead.extractedEmail}: ${mxCheck.reason}`,
+      message: `Marked ${lead.businessName} (${lead.extractedEmail}) BOUNCED: ${mxCheck.reason}`,
     });
     throw new ConfigurationError(mxCheck.reason || `Unreachable email domain: ${lead.extractedEmail}`, 400);
   }
 
-  const [metaMap, trackingSummary] = await Promise.all([
-    getLeadContactMetaMap().catch(() => new Map()),
+  const [meta, trackingSummary] = await Promise.all([
+    getLeadContactMetaById(lead.id).catch(() => null),
     getLeadTrackingSummary(lead.id).catch(() => null),
   ]);
-  const meta = metaMap.get(lead.id);
 
   const firstOutbound = outboundEmails[0];
   const lastOutbound = outboundEmails[outboundEmails.length - 1];
@@ -198,7 +225,7 @@ export async function sendNextSequenceStepForLead(params: {
     include: { emails: { orderBy: { createdAt: "asc" } } },
   });
 
-  const dto = serializeLead(updated);
+  const dto = serializeLead(updated, { includeHtml: false });
   dto.contactName = meta?.contactName ?? null;
   dto.contactTitle = meta?.contactTitle ?? null;
   dto.linkedinUrl = meta?.linkedinUrl ?? null;
@@ -227,5 +254,169 @@ export async function sendNextSequenceStepForLead(params: {
     step: nextStep,
     provider: delivery.provider,
     lead: dto,
+  };
+}
+
+export interface FollowUpSweepSummary {
+  checkedAt: string;
+  replySyncNewCount: number;
+  processedCount: number;
+  deferredCount: number;
+  results: Array<{
+    leadId: string;
+    businessName: string;
+    recipient: string;
+    step: number;
+    provider: string;
+    status: "sent" | "skipped" | "error";
+    reason?: string;
+  }>;
+}
+
+/**
+ * Shared follow-up sequence sweep used by both Vercel Cron (/api/cron/follow-up)
+ * and the Dashboard "Run Sequence Sweep" button (/api/outreach/sweep).
+ * Scans up to 50 due candidates so off-hours timezones NEVER starve prime-hours leads!
+ */
+export async function executeFollowUpSweep(params: {
+  publicOrigin: string;
+  settings: EffectiveSettings;
+}): Promise<FollowUpSweepSummary> {
+  const { publicOrigin, settings } = params;
+  const now = new Date();
+
+  let replySyncNewCount = 0;
+  if (settings.autoSyncReplies) {
+    const syncRes = await syncAllImapReplies(settings).catch(() => null);
+    replySyncNewCount = syncRes?.newReplies ?? 0;
+  }
+
+  emitRealtimeEvent({ type: "stage", stage: 8, label: "4-Step Sequence Follow-Up" });
+
+  // Fetch up to 50 eligible due leads (excluding paused/bounced/unsubscribed/missing-email/missing-demo)
+  // so off-hours Pacific/Mountain/AU/UAE leads NEVER head-of-line starve US East / UK leads!
+  const candidates = await prisma.lead.findMany({
+    where: {
+      emailStatus: { in: ["EMAILED", "FOLLOW_UP_SENT"] },
+      replied: false,
+      sequencePaused: false,
+      bouncedAt: null,
+      unsubscribedAt: null,
+      extractedEmail: { not: null },
+      demoUrl: { not: null },
+      sequenceStep: { lt: 4 },
+      followUpDueAt: { lte: now },
+    },
+    select: {
+      id: true,
+      businessName: true,
+      extractedEmail: true,
+      city: true,
+      targetCountry: true,
+      sequenceStep: true,
+      followUpDueAt: true,
+    },
+    orderBy: [{ followUpDueAt: "asc" }],
+    take: 50,
+  });
+
+  if (candidates.length === 0) {
+    emitRealtimeEvent({ type: "stage", stage: null });
+    emitActivityLog({
+      stage: 8,
+      level: "info",
+      message: `Sequence Sweep ran (${replySyncNewCount} new replies synced): 0 leads currently due for Steps 2–4.`,
+    });
+    return {
+      checkedAt: now.toISOString(),
+      replySyncNewCount,
+      processedCount: 0,
+      deferredCount: 0,
+      results: [],
+    };
+  }
+
+  const MAX_SENDS_PER_RUN = 8;
+  const results: FollowUpSweepSummary["results"] = [];
+  let sentCount = 0;
+  let deferredCount = 0;
+
+  for (const lead of candidates) {
+    if (sentCount >= MAX_SENDS_PER_RUN) break;
+
+    if (settings.sendInBusinessHoursOnly) {
+      const localInfo = getLeadLocalTimeInfo(lead.city, lead.targetCountry, now);
+      // Safety valve against daily 14:00 UTC Vercel Hobby cron starvation:
+      // If a lead is >48h overdue on a weekday because its timezone (Pacific/AU/UAE) never overlaps 14:00 UTC, release it cleanly instead of deadlocking forever!
+      const overdueMs = lead.followUpDueAt ? now.getTime() - lead.followUpDueAt.getTime() : 0;
+      const allowOverdueRelease = !localInfo.isWeekend && overdueMs > 48 * 60 * 60 * 1000;
+
+      if (!localInfo.isPrimeBusinessHours && !allowOverdueRelease) {
+        deferredCount++;
+        results.push({
+          leadId: lead.id,
+          businessName: lead.businessName,
+          recipient: lead.extractedEmail ?? "",
+          step: lead.sequenceStep,
+          provider: "none",
+          status: "skipped",
+          reason: `Deferred — client local time is ${localInfo.dayShort} ${localInfo.formattedTime} (${localInfo.statusLabel})`,
+        });
+        continue;
+      }
+    }
+
+    try {
+      const res = await sendNextSequenceStepForLead({
+        leadId: lead.id,
+        publicOrigin,
+        settings,
+      });
+      if (res.sent) {
+        sentCount++;
+        results.push({
+          leadId: lead.id,
+          businessName: lead.businessName,
+          recipient: lead.extractedEmail ?? "",
+          step: res.step,
+          provider: res.provider ?? "smtp",
+          status: "sent",
+        });
+      } else {
+        results.push({
+          leadId: lead.id,
+          businessName: lead.businessName,
+          recipient: lead.extractedEmail ?? "",
+          step: res.step,
+          provider: "none",
+          status: "skipped",
+          reason: res.reason,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Follow-up failed";
+      results.push({
+        leadId: lead.id,
+        businessName: lead.businessName,
+        recipient: lead.extractedEmail ?? "",
+        step: lead.sequenceStep,
+        provider: "none",
+        status: "error",
+        reason: msg,
+      });
+      if (err instanceof ConfigurationError && err.statusCode === 429) {
+        break;
+      }
+    }
+  }
+
+  emitRealtimeEvent({ type: "stage", stage: null });
+
+  return {
+    checkedAt: now.toISOString(),
+    replySyncNewCount,
+    processedCount: sentCount,
+    deferredCount,
+    results,
   };
 }

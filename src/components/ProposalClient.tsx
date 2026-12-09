@@ -12,13 +12,15 @@ import {
   Loader2,
   X,
 } from "lucide-react";
-import type { LeadProposal, ProposalPackage } from "@/lib/types";
+import { OFFER_PROFILES, normalizeOfferTrack } from "@/lib/offer-country";
+import type { LeadProposal, OfferTrack, ProposalPackage } from "@/lib/types";
 
 interface ProposalClientProps {
   slug: string;
   businessName: string;
   category: string;
   city: string;
+  offerType?: OfferTrack;
   agencyName: string;
   demoUrl: string | null;
   calendarBookingLink: string;
@@ -30,11 +32,29 @@ export function ProposalClient({
   businessName,
   category,
   city,
+  offerType = "website",
   agencyName,
   demoUrl,
   calendarBookingLink,
   proposal,
 }: ProposalClientProps) {
+  const offer = OFFER_PROFILES[normalizeOfferTrack(offerType)];
+  const demoButtonLabel =
+    offer.id === "erp_system"
+      ? "Open Live ERP Prototype"
+      : offer.id === "ai_automation"
+        ? "Test Live AI Agent Demo"
+        : offer.id === "client_portal"
+          ? "Open Client Portal Demo"
+          : "Open Live Website Demo";
+  const confirmTimelineNote =
+    offer.id === "website"
+      ? "your 48-hour launch checklist!"
+      : `your ${offer.label.toLowerCase()} kickoff roadmap & onboarding checklist!`;
+  const notesPlaceholder =
+    offer.id === "website"
+      ? "Domain to connect or copy changes..."
+      : "Key workflows, team size, timeline, or custom requirements...";
   const [selectedPkg, setSelectedPkg] = useState<ProposalPackage | null>(null);
   const [contactName, setContactName] = useState("");
   const [phone, setPhone] = useState("");
@@ -94,9 +114,9 @@ export function ProposalClient({
                 href={demoUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#10B981]/35 bg-[#10B981]/12 px-3.5 py-2 text-xs font-bold text-[#34D399] hover:bg-[#10B981]/20"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#10B981]/35 bg-[#10B981]/15 px-3.5 py-2 text-xs font-bold text-[#34D399] hover:bg-[#10B981]/20"
               >
-                <span>Open Live Website Demo</span>
+                <span>{demoButtonLabel}</span>
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             )}
@@ -117,7 +137,7 @@ export function ProposalClient({
 
       <main className="mx-auto max-w-5xl space-y-10 px-5 py-10">
         {confirmedPkgName && (
-          <div className="rounded-2xl border border-[#10B981]/45 bg-[#10B981]/12 p-5">
+          <div className="rounded-2xl border border-[#10B981]/45 bg-[#10B981]/15 p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#34D399]" />
@@ -126,7 +146,7 @@ export function ProposalClient({
                     Package Selected: {confirmedPkgName}
                   </h2>
                   <p className="mt-1 text-xs text-emerald-100/85">
-                    Our team at {agencyName} has been notified and will reach out with your 48-hour launch checklist!
+                    Our team at {agencyName} has been notified and will reach out with {confirmTimelineNote}
                   </p>
                 </div>
               </div>
@@ -147,7 +167,7 @@ export function ProposalClient({
 
         {/* Hero */}
         <section className="rounded-3xl border border-white/[0.08] bg-[#14141B] p-6 sm:p-9">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F97316]/35 bg-[#F97316]/12 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FB923C]">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-[#F97316]/35 bg-[#F97316]/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#FB923C]">
             <Sparkles className="h-3 w-3" />
             <span>Prepared Exclusively for {businessName} · {city}</span>
           </span>
@@ -265,8 +285,13 @@ export function ProposalClient({
 
       {/* Package Claim Modal */}
       {selectedPkg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-2xl border border-white/[0.12] bg-[#14141B] p-6 shadow-2xl">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedPkg(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-white/[0.15] bg-[#14141B] p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#FB923C]">
@@ -320,7 +345,7 @@ export function ProposalClient({
                   rows={3}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="Domain to connect or copy changes..."
+                  placeholder={notesPlaceholder}
                   className="w-full rounded-xl border border-white/[0.1] bg-[#0B0B0F] p-3 text-xs text-white focus:border-[#F97316] focus:outline-none"
                 />
               </div>

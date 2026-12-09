@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateColdOutreachEmail } from "@/lib/ai-builder";
-import { getLeadContactMetaMap, saveLeadContactName } from "@/lib/contact-name";
+import { getLeadContactMetaById, saveLeadContactName } from "@/lib/contact-name";
 import { hasEmailAlreadyBeenSent, recordContactedEmail } from "@/lib/dedup";
 import { verifyEmailMxDeliverability } from "@/lib/deliverability";
 import { sendTransactionalEmail } from "@/lib/email-sender";
@@ -29,6 +29,8 @@ const outreachSchema = z.object({
   leadId: z.string().min(1),
   customEmail: z.string().email().optional(),
   respectBusinessHours: z.boolean().optional(),
+  subjectOverride: z.string().trim().min(1).max(240).optional(),
+  bodyOverride: z.string().trim().min(1).max(8000).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -62,9 +64,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Deploy the generated website live to Vercel before sending cold outreach so the prospect receives a real live URL.",
+            "Publish the live demo preview first before sending cold outreach so the prospect receives a working live URL.",
         },
         { status: 400 }
+      );
+    }
+    if (lead.unsubscribedAt || lead.emailStatus === "UNSUBSCRIBED") {
+      return NextResponse.json(
+        { error: "This prospect opted out / unsubscribed. Outreach is blocked." },
+        { status: 409 }
       );
     }
 
@@ -132,8 +140,7 @@ export async function POST(req: NextRequest) {
     const reviews = safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []);
     let painPoints = safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null);
 
-    const metaMap = await getLeadContactMetaMap().catch(() => new Map());
-    const contactMeta = metaMap.get(lead.id);
+    const contactMeta = await getLeadContactMetaById(lead.id).catch(() => null);
     let contactName: string | null = contactMeta?.contactName ?? null;
     if ((!contactName || !painPoints) && lead.existingWebsite) {
       const liveEnrich = await enrichFromWebsiteUrl(lead.existingWebsite, {
@@ -150,33 +157,39 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const draft = await generateColdOutreachEmail({
-      lead: {
-        businessName: lead.businessName,
-        category: lead.category,
-        city: lead.city,
-        address: lead.address,
-        phone: lead.phone,
-        rating: lead.rating,
-        reviewCount: lead.reviewCount,
-        reviewsSummary: reviews,
-        existingWebsite: lead.existingWebsite,
-        extractedEmail: recipient,
-        contactName,
-        businessDescription: lead.businessDescription,
-        scrapedPageTitle: lead.scrapedPageTitle,
-        scrapedMetaDescription: lead.scrapedMetaDescription,
-        websitePainPoints: painPoints,
-        websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
-          ? "NEEDS_REDESIGN"
-          : "NO_WEBSITE") as WebsiteStatus,
-        offerType: normalizeOfferTrack(lead.offerType),
-        targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
-      },
-      demoUrl: lead.demoUrl,
-      audit,
-      settings,
-    });
+    const draft =
+      parsed.data.subjectOverride && parsed.data.bodyOverride
+        ? {
+            subject: parsed.data.subjectOverride,
+            body: parsed.data.bodyOverride,
+          }
+        : await generateColdOutreachEmail({
+            lead: {
+              businessName: lead.businessName,
+              category: lead.category,
+              city: lead.city,
+              address: lead.address,
+              phone: lead.phone,
+              rating: lead.rating,
+              reviewCount: lead.reviewCount,
+              reviewsSummary: reviews,
+              existingWebsite: lead.existingWebsite,
+              extractedEmail: recipient,
+              contactName,
+              businessDescription: lead.businessDescription,
+              scrapedPageTitle: lead.scrapedPageTitle,
+              scrapedMetaDescription: lead.scrapedMetaDescription,
+              websitePainPoints: painPoints,
+              websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
+                ? "NEEDS_REDESIGN"
+                : "NO_WEBSITE") as WebsiteStatus,
+              offerType: normalizeOfferTrack(lead.offerType),
+              targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
+            },
+            demoUrl: lead.demoUrl,
+            audit,
+            settings,
+          });
 
     const publicOrigin = resolvePublicOrigin(req);
     const usePlainText = settings.plainTextColdMode !== false;
@@ -245,7 +258,7 @@ export async function POST(req: NextRequest) {
     });
 
     const tSummary = await getLeadTrackingSummary(lead.id).catch(() => null);
-    const dto = serializeLead(updated);
+    const dto = serializeLead(updated, { includeHtml: false });
     dto.contactName = contactName;
     dto.contactTitle = contactMeta?.contactTitle ?? null;
     dto.linkedinUrl = contactMeta?.linkedinUrl ?? null;

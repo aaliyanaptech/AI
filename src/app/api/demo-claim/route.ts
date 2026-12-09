@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { sendHotLeadAlertEmail } from "@/lib/alerts";
-import { getLeadContactMetaMap } from "@/lib/contact-name";
-import { getLeadTrackingSummary } from "@/lib/email-tracking";
+import { getLeadContactMetaById } from "@/lib/contact-name";
+import { getLeadTrackingSummary, recordDirectDemoVisitBySlug } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
@@ -87,19 +87,24 @@ export async function POST(req: NextRequest) {
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });
 
-    const [metaMap, tSummary] = await Promise.all([
-      getLeadContactMetaMap().catch(() => new Map()),
+    // Persist claim engagement cleanly into EmailTracking so click counts survive reloads
+    await recordDirectDemoVisitBySlug({
+      slug: lead.slug,
+      userAgent: req.headers.get("user-agent") || "demo-claim",
+    }).catch(() => {});
+
+    const [meta, tSummary] = await Promise.all([
+      getLeadContactMetaById(lead.id).catch(() => null),
       getLeadTrackingSummary(lead.id).catch(() => null),
     ]);
-    const meta = metaMap.get(lead.id);
-    const dto = serializeLead(updated);
+    const dto = serializeLead(updated, { includeHtml: false });
     dto.contactName = contactName.trim() || meta?.contactName || null;
     dto.contactTitle = meta?.contactTitle ?? null;
     dto.linkedinUrl = meta?.linkedinUrl ?? null;
     dto.openCount = tSummary?.openCount ?? 0;
     dto.lastOpenedAt = tSummary?.lastOpenedAt ?? null;
-    dto.clickCount = (tSummary?.clickCount ?? 0) + 1;
-    dto.lastClickedAt = new Date().toISOString();
+    dto.clickCount = Math.max(1, tSummary?.clickCount ?? 1);
+    dto.lastClickedAt = tSummary?.lastClickedAt ?? new Date().toISOString();
 
     emitRealtimeEvent({ type: "lead:updated", lead: dto });
     emitActivityLog({
@@ -118,7 +123,16 @@ export async function POST(req: NextRequest) {
       appOrigin: resolvePublicOrigin(req),
     }).catch(() => {});
 
-    return NextResponse.json({ success: true, lead: dto }, { headers: CORS_HEADERS });
+    // Return ONLY safe public confirmation fields (never leak privateNotes, email threads, or extractedEmail over CORS *)
+    return NextResponse.json(
+      {
+        success: true,
+        leadId: dto.id,
+        businessName: dto.businessName,
+        emailStatus: dto.emailStatus,
+      },
+      { headers: CORS_HEADERS }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to submit claim" },

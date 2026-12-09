@@ -40,14 +40,38 @@ export function resolveImapHostForSentSync(
   if (!host || p === "gmail" || p === "resend" || host.includes("gmail.com")) {
     return null;
   }
-  if (p === "hostinger" || host.includes("hostinger.com")) {
-    return "imap.hostinger.com";
+  return resolveImapHostForReplySync(provider, smtpHost);
+}
+
+/**
+ * Resolves IMAPS (port 993) server for inbox reply syncing across all SMTP providers
+ * (including Hostinger Titan, Gmail SMTP App Password, Outlook/Office365, Zoho, Yahoo, iCloud).
+ */
+export function resolveImapHostForReplySync(
+  provider: string,
+  smtpHost?: string | null
+): string | null {
+  const p = provider.toLowerCase().trim();
+  const host = (smtpHost ?? "").toLowerCase().trim();
+
+  if (p === "resend") return null;
+  if (p === "gmail" || host.includes("gmail.com")) {
+    return "imap.gmail.com";
   }
+  // Check Titan BEFORE generic hostinger (Hostinger Titan plans use provider="hostinger", smtpHost="smtp.titan.email")
   if (host.includes("titan.email")) {
     return "imap.titan.email";
   }
+  if (p === "hostinger" || host.includes("hostinger.com")) {
+    return "imap.hostinger.com";
+  }
+  if (p === "outlook" || host.includes("office365.com") || host.includes("outlook.com")) {
+    return "outlook.office365.com";
+  }
   if (p === "zoho" || host.includes("zoho.")) {
-    return host.replace(/^smtppro\./, "imappro.").replace(/^smtp\./, "imap.");
+    return host
+      ? host.replace(/^smtppro\./, "imappro.").replace(/^smtp\./, "imap.")
+      : "imap.zoho.com";
   }
   if (p === "yahoo" || host.includes("yahoo.com")) {
     return "imap.mail.yahoo.com";
@@ -55,6 +79,7 @@ export function resolveImapHostForSentSync(
   if (p === "icloud" || host.includes("me.com") || host.includes("icloud.com")) {
     return "imap.mail.me.com";
   }
+  if (!host) return null;
   if (host.startsWith("smtp.")) {
     return `imap.${host.slice("smtp.".length)}`;
   }
@@ -65,7 +90,7 @@ export function resolveImapHostForSentSync(
 }
 
 function escapeImapString(val: string): string {
-  return val.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return val.replace(/[\r\n\0]+/g, "").replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
 function parseMailboxFromListLine(line: string): { flags: string; name: string } | null {

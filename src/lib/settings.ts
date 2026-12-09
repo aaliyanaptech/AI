@@ -111,7 +111,7 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     enableMailboxRotation: extra?.enableMailboxRotation ?? false,
     sendDelaySeconds: Math.max(0, Math.min(180, extra?.sendDelaySeconds ?? 25)),
     autoSyncReplies: extra?.autoSyncReplies ?? true,
-    alertEmail: (extra?.alertEmail ?? process.env.ALERT_EMAIL ?? "").trim(),
+    alertEmail: (extra?.alertEmail?.trim() || process.env.ALERT_EMAIL || "").trim(),
     enableEmailAlerts: extra?.enableEmailAlerts ?? true,
     demoHostingMode,
     demoCustomBaseUrl,
@@ -258,7 +258,10 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
     DEMO_HOSTING_MODE: next.demoHostingMode,
     DEMO_BASE_URL: next.demoCustomBaseUrl,
     VERCEL_TOKEN: next.vercelToken,
-    VERCEL_PROJECT_ID: next.vercelProjectId,
+    // Never overwrite Vercel's host-injected VERCEL_PROJECT_ID when the user leaves custom project ID blank
+    ...(process.env.VERCEL !== "1" || next.vercelProjectId
+      ? { VERCEL_PROJECT_ID: next.vercelProjectId }
+      : {}),
     SMTP_HOST: next.smtpHost,
     SMTP_PORT: String(next.smtpPort),
     SMTP_USER: next.smtpUser,
@@ -363,7 +366,11 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
 }
 
 function escapeEnvVal(val: string): string {
-  return val.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/"/g, '\\"');
+  return val
+    .replace(/\\/g, "\\\\")
+    .replace(/\r/g, "")
+    .replace(/\n/g, "\\n")
+    .replace(/"/g, '\\"');
 }
 
 async function syncEnvFile(settings: SettingsPayload): Promise<void> {

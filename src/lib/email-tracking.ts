@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { sendHotLeadAlertEmail } from "./alerts";
-import { getLeadContactMetaMap } from "./contact-name";
+import { getLeadContactMetaById } from "./contact-name";
 import { serializeLead } from "./lead-serializer";
 import { prisma } from "./prisma";
 import { emitActivityLog, emitRealtimeEvent } from "./realtime";
@@ -121,23 +121,35 @@ function isLikelySecurityScanner(userAgent: string): boolean {
   return SECURITY_SCANNER_UA_RX.test(userAgent);
 }
 
+export async function deleteEmailTrackingForLead(leadId?: string | string[]): Promise<void> {
+  if (!leadId) {
+    await prisma.emailTracking.deleteMany({}).catch(() => {});
+    return;
+  }
+  if (Array.isArray(leadId)) {
+    if (leadId.length === 0) return;
+    await prisma.emailTracking.deleteMany({ where: { leadId: { in: leadId } } }).catch(() => {});
+    return;
+  }
+  await prisma.emailTracking.deleteMany({ where: { leadId } }).catch(() => {});
+}
+
 async function broadcastTrackedLeadUpdate(
   leadId: string,
   logMessage: string
 ): Promise<LeadDTO | null> {
   try {
-    const [lead, tracking, metaMap] = await Promise.all([
+    const [lead, tracking, meta] = await Promise.all([
       prisma.lead.findUnique({
         where: { id: leadId },
         include: { emails: { orderBy: { createdAt: "asc" } } },
       }),
       getLeadTrackingSummary(leadId),
-      getLeadContactMetaMap().catch(() => new Map()),
+      getLeadContactMetaById(leadId).catch(() => null),
     ]);
 
     if (!lead) return null;
-    const dto = serializeLead(lead);
-    const meta = metaMap.get(lead.id);
+    const dto = serializeLead(lead, { includeHtml: false });
     if (meta) {
       dto.contactName = meta.contactName || null;
       dto.contactTitle = meta.contactTitle || null;
@@ -185,8 +197,7 @@ export async function recordEmailOpen(params: {
   }
 
   const now = new Date();
-  const nextCount = row.openCount + 1;
-  await prisma.emailTracking.update({
+  const updatedRow = await prisma.emailTracking.update({
     where: { id: row.id },
     data: {
       openCount: { increment: 1 },
@@ -194,7 +205,9 @@ export async function recordEmailOpen(params: {
       lastOpenAt: now,
       lastUserAgent: params.userAgent.slice(0, 220),
     },
+    select: { openCount: true },
   });
+  const nextCount = updatedRow.openCount;
 
   const updatedDto = await broadcastTrackedLeadUpdate(
     row.leadId,
@@ -241,6 +254,10 @@ export async function recordEmailClick(params: {
   try {
     const parsed = new URL(row.targetUrl);
     if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      // Tag redirect with tk=1 so demo-banner's /api/demo-visit beacon does NOT double-count this exact click!
+      if (!parsed.searchParams.has("tk")) {
+        parsed.searchParams.set("tk", "1");
+      }
       safeUrl = parsed.toString();
     }
   } catch {
@@ -250,19 +267,20 @@ export async function recordEmailClick(params: {
 
   if (!isLikelySecurityScanner(params.userAgent)) {
     const now = new Date();
-    const nextClicks = row.clickCount + 1;
-    await prisma.emailTracking.update({
+    const updatedRow = await prisma.emailTracking.update({
       where: { id: row.id },
       data: {
         clickCount: { increment: 1 },
         firstClickAt: row.firstClickAt ?? now,
         lastClickAt: now,
-        openCount: row.openCount === 0 ? 1 : row.openCount,
+        ...(row.openCount === 0 ? { openCount: 1 } : {}),
         firstOpenAt: row.firstOpenAt ?? now,
         lastOpenAt: row.lastOpenAt ?? now,
         lastUserAgent: params.userAgent.slice(0, 220),
       },
+      select: { clickCount: true },
     });
+    const nextClicks = updatedRow.clickCount;
 
     const updatedDto = await broadcastTrackedLeadUpdate(
       row.leadId,
@@ -300,7 +318,7 @@ export async function recordDirectDemoVisitBySlug(params: {
   const lead = await prisma.lead
     .findUnique({
       where: { slug: params.slug },
-      select: { id: true, businessName: true, extractedEmail: true, demoUrl: true },
+      select: { id: true, businessName: true, extractedEmail: true, demoUrl: true, emailStatus: true },
     })
     .catch(() => null);
   if (!lead) return { recorded: false, clickCount: 0 };
@@ -313,21 +331,27 @@ export async function recordDirectDemoVisitBySlug(params: {
     })
     .catch(() => null);
 
+  // Deduplicate rapid duplicate beacons (e.g. click-tracker redirect + page beacon within 15 seconds)
+  if (existing?.lastClickAt && now.getTime() - existing.lastClickAt.getTime() < 15_000) {
+    return { recorded: false, clickCount: existing.clickCount };
+  }
+
   let nextClicks = 1;
   if (existing) {
-    nextClicks = existing.clickCount + 1;
-    await prisma.emailTracking.update({
+    const updatedRow = await prisma.emailTracking.update({
       where: { id: existing.id },
       data: {
         clickCount: { increment: 1 },
         firstClickAt: existing.firstClickAt ?? now,
         lastClickAt: now,
-        openCount: existing.openCount === 0 ? 1 : existing.openCount,
+        ...(existing.openCount === 0 ? { openCount: 1 } : {}),
         firstOpenAt: existing.firstOpenAt ?? now,
         lastOpenAt: existing.lastOpenAt ?? now,
         lastUserAgent: params.userAgent.slice(0, 220),
       },
+      select: { clickCount: true },
     });
+    nextClicks = updatedRow.clickCount;
   } else {
     const trackingId = crypto.randomBytes(12).toString("hex");
     await prisma.emailTracking.create({
@@ -353,7 +377,8 @@ export async function recordDirectDemoVisitBySlug(params: {
     `HOT LEAD: {business} OPENED your live demo in browser (${nextClicks}x)!`
   );
 
-  if ((nextClicks === 1 || nextClicks === 3) && updatedDto) {
+  // Only fire Hot-Lead email alerts for contacted leads (prevents accidental agency test previews before sending)
+  if ((nextClicks === 1 || nextClicks === 3) && updatedDto && lead.emailStatus !== "NOT_SENT") {
     await sendHotLeadAlertEmail({
       eventType: "DEMO_CLICKED",
       lead: updatedDto,

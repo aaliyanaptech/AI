@@ -104,7 +104,13 @@ export async function POST(req: NextRequest) {
     }
 
     const data = parsed.data;
-    if (!data.id && data.authType !== "oauth2") {
+    const existingAccount = data.id
+      ? (await listEmailAccounts()).find((a) => a.id === data.id) ?? null
+      : null;
+    if (data.id && !existingAccount) {
+      return NextResponse.json({ error: "Mailbox account not found" }, { status: 404 });
+    }
+    if (!existingAccount && data.authType !== "oauth2") {
       if (data.provider === "resend" && !data.resendApiKey.trim()) {
         return NextResponse.json({ error: "Resend API Key is required" }, { status: 400 });
       }

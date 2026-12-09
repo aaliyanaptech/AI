@@ -116,11 +116,21 @@ function buildProviderOrder(settings: EffectiveSettings): ProviderSlot[] {
   return order;
 }
 
+function withAttemptTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)
+    ),
+  ]);
+}
+
 async function runGeminiCascade(params: {
   apiKey: string;
   systemInstruction: string;
   prompt: string;
   jsonMode?: boolean;
+  maxTokens?: number;
 }): Promise<{ text: string; modelUsed: string }> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
   let lastError: unknown = null;
@@ -128,19 +138,26 @@ async function runGeminiCascade(params: {
   for (let i = 0; i < GEMINI_MODEL_CASCADE.length; i++) {
     const model = GEMINI_MODEL_CASCADE[i];
     try {
-      const interaction = await ai.interactions.create({
-        model,
-        system_instruction: params.systemInstruction,
-        input: params.prompt,
-        ...(params.jsonMode
-          ? {
-              response_format: {
-                type: "text" as const,
-                mime_type: "application/json",
-              },
-            }
-          : {}),
-      });
+      const interaction = await withAttemptTimeout(
+        ai.interactions.create({
+          model,
+          system_instruction: params.systemInstruction,
+          input: params.prompt,
+          ...(params.maxTokens
+            ? { generation_config: { max_output_tokens: params.maxTokens } }
+            : {}),
+          ...(params.jsonMode
+            ? {
+                response_format: {
+                  type: "text" as const,
+                  mime_type: "application/json",
+                },
+              }
+            : {}),
+        }),
+        28000,
+        `Gemini ${model}`
+      );
       const text = interaction.output_text?.trim();
       if (!text) throw new Error(`${model} returned an empty response.`);
       return { text, modelUsed: model };
@@ -178,6 +195,8 @@ async function runOpenAiCompatible(params: {
 }): Promise<{ text: string; modelUsed: string }> {
   const client = new OpenAI({
     apiKey: params.apiKey || "ollama",
+    timeout: 28000,
+    maxRetries: 0,
     ...(params.baseURL ? { baseURL: params.baseURL } : {}),
     ...(params.extraHeaders ? { defaultHeaders: params.extraHeaders } : {}),
   });
@@ -187,16 +206,20 @@ async function runOpenAiCompatible(params: {
   for (let i = 0; i < params.models.length; i++) {
     const model = params.models[i];
     try {
-      const completion = await client.chat.completions.create({
-        model,
-        temperature: 0.65,
-        ...(params.maxTokens ? { max_tokens: params.maxTokens } : {}),
-        ...(params.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
-        messages: [
-          { role: "system", content: params.systemInstruction },
-          { role: "user", content: params.prompt },
-        ],
-      });
+      const completion = await withAttemptTimeout(
+        client.chat.completions.create({
+          model,
+          temperature: 0.65,
+          ...(params.maxTokens ? { max_tokens: params.maxTokens } : {}),
+          ...(params.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
+          messages: [
+            { role: "system", content: params.systemInstruction },
+            { role: "user", content: params.prompt },
+          ],
+        }),
+        28000,
+        `${params.providerLabel}:${model}`
+      );
       const text = completion.choices[0]?.message?.content?.trim();
       if (!text) throw new Error(`${model} returned an empty response.`);
       return { text, modelUsed: `${params.providerLabel}:${model}` };
@@ -314,8 +337,9 @@ async function runLiveTextGeneration(params: {
 
 function stripMarkdownFences(raw: string): string {
   const cleaned = raw.trim();
-  const match = cleaned.match(/^```(?:html|json)?\s*([\s\S]*?)```$/i);
-  return match ? match[1].trim() : cleaned;
+  const fenced = cleaned.match(/```(?:html|json)?\s*([\s\S]*?)```/i);
+  if (fenced) return fenced[1].trim();
+  return cleaned;
 }
 
 function parseJsonObjectLoose<T>(raw: string): T {
@@ -324,9 +348,39 @@ function parseJsonObjectLoose<T>(raw: string): T {
     return JSON.parse(cleaned) as T;
   } catch {
     const start = cleaned.indexOf("{");
-    const end = cleaned.lastIndexOf("}");
-    if (start >= 0 && end > start) {
-      return JSON.parse(cleaned.slice(start, end + 1)) as T;
+    if (start >= 0) {
+      // Walk balanced braces so trailing explanation text containing "{...}" never breaks JSON.parse
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      for (let i = start; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === "\\") esc = true;
+          else if (ch === '"') inStr = false;
+        } else if (ch === '"') {
+          inStr = true;
+        } else if (ch === "{") {
+          depth++;
+        } else if (ch === "}") {
+          depth--;
+          if (depth === 0) {
+            const candidate = cleaned.slice(start, i + 1);
+            try {
+              return JSON.parse(candidate) as T;
+            } catch {
+              // Escape raw newlines inside JSON string values produced by non-strict models
+              const fixed = candidate.replace(/\r?\n/g, "\\n");
+              return JSON.parse(fixed) as T;
+            }
+          }
+        }
+      }
+      const end = cleaned.lastIndexOf("}");
+      if (end > start) {
+        return JSON.parse(cleaned.slice(start, end + 1)) as T;
+      }
     }
     throw new Error("AI response did not contain valid JSON.");
   }
@@ -335,19 +389,63 @@ function parseJsonObjectLoose<T>(raw: string): T {
 function extractHtmlDocument(raw: string): string {
   const stripped = stripMarkdownFences(raw);
   const doctypeIdx = stripped.search(/<!doctype\s+html/i);
-  if (doctypeIdx >= 0) return stripped.slice(doctypeIdx).trim();
-  const htmlIdx = stripped.search(/<html[\s>]/i);
-  if (htmlIdx >= 0) return `<!DOCTYPE html>\n${stripped.slice(htmlIdx).trim()}`;
-  return stripped;
+  let slice = stripped;
+  if (doctypeIdx >= 0) {
+    slice = stripped.slice(doctypeIdx);
+  } else {
+    const htmlIdx = stripped.search(/<html[\s>]/i);
+    if (htmlIdx >= 0) {
+      slice = `<!DOCTYPE html>\n${stripped.slice(htmlIdx)}`;
+    }
+  }
+  // Cut cleanly right after the closing </html> tag so trailing LLM prose or ``` fences never leak onto demos!
+  const endHtmlIdx = slice.toLowerCase().lastIndexOf("</html>");
+  if (endHtmlIdx >= 0) {
+    slice = slice.slice(0, endHtmlIdx + "</html>".length);
+  }
+  return slice.trim();
 }
 
 function phoneToWhatsappDigits(phone: string | null): string {
   const digits = (phone ?? "").replace(/\D/g, "");
-  return digits.length >= 10 ? digits : "";
+  return digits.length >= 9 ? digits : "";
+}
+
+function formatInternationalTelHref(phone: string | null, countryCode: string): string {
+  const raw = (phone ?? "").trim();
+  if (!raw) return "#contact";
+  if (raw.startsWith("+")) {
+    const d = raw.replace(/\D/g, "");
+    return d.length >= 9 ? `tel:+${d}` : "#contact";
+  }
+  const d = phoneToWhatsappDigits(raw);
+  if (!d) return "#contact";
+  if (countryCode === "gb") {
+    return d.startsWith("44") ? `tel:+${d}` : `tel:+44${d.replace(/^0+/, "")}`;
+  }
+  if (countryCode === "au") {
+    return d.startsWith("61") ? `tel:+${d}` : `tel:+61${d.replace(/^0+/, "")}`;
+  }
+  if (countryCode === "ae") {
+    return d.startsWith("971") ? `tel:+${d}` : `tel:+971${d.replace(/^0+/, "")}`;
+  }
+  // US & Canada (+1)
+  return d.length === 10 ? `tel:+1${d}` : `tel:+${d}`;
 }
 
 function ensureClosedHtmlDocument(html: string): string {
   let out = html.trim();
+  // Close any truncated <script> or <style> tag before appending </body></html> so banner/engine never inject inside <script>!
+  const openScripts = (out.match(/<script\b/gi) ?? []).length;
+  const closeScripts = (out.match(/<\/script>/gi) ?? []).length;
+  if (openScripts > closeScripts) {
+    out += "\n</script>";
+  }
+  const openStyles = (out.match(/<style\b/gi) ?? []).length;
+  const closeStyles = (out.match(/<\/style>/gi) ?? []).length;
+  if (openStyles > closeStyles) {
+    out += "\n</style>";
+  }
   if (!/<\/body>/i.test(out)) {
     out += "\n</body>";
   }
@@ -483,8 +581,7 @@ export async function analyzeAndBuildWebsite(
           category: lead.category,
         });
 
-  const telDigits = phoneToWhatsappDigits(lead.phone);
-  const telHref = telDigits ? `tel:+${telDigits.length === 10 && country.code !== "gb" ? `1${telDigits}` : telDigits}` : "#contact";
+  const telHref = formatInternationalTelHref(lead.phone, country.code);
 
   // Dedicated high-ticket interactive software/automation prototype tracks (ERP / AI Automation / Client Portal)
   if (offerTrack !== "website") {
@@ -609,6 +706,7 @@ OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
       profile: softwareProfile,
       businessName: lead.businessName,
       enable3D: false, // Clean SaaS/Dashboard clarity — motion_bento sliding tabs, tilt & charts stay 100% active!
+      currencySymbol: country.currencySymbol,
     });
 
     const audit: AiWebsiteAudit = {
@@ -782,6 +880,7 @@ PAGE SECTIONS TO CRAFT CLEANLY:
     profile,
     businessName: lead.businessName,
     enable3D: is3dLuxury,
+    currencySymbol: country.currencySymbol,
   });
 
   const audit: AiWebsiteAudit = {
@@ -1059,6 +1158,9 @@ Return strict JSON { "subject": string, "body": string }.`,
   let bodyText = parsed.body;
   if (step === 4) {
     bodyText = bodyText.replace(/https?:\/\/\S+/gi, "").replace(/[ \t]{2,}/g, " ");
+  } else if ((step === 2 || step === 3) && demoUrl && !bodyText.includes(demoUrl)) {
+    // Guarantee Step 2 (Live Demo Reveal) & Step 3 always deliver the live demo link!
+    bodyText = `${bodyText.trim()}\n\nLive preview: ${demoUrl}`;
   }
 
   const finalSubject = parsed.subject?.trim()
@@ -1118,13 +1220,17 @@ export async function generateSalesAgentReply(params: {
     .map((m) => `[${m.direction} | ${m.messageType}]: ${m.body}`)
     .join("\n---\n");
 
+  const offer = OFFER_PROFILES[normalizeOfferTrack(lead.offerType)];
+  const country = resolveLeadCountry(lead.targetCountry, lead.city);
+
   const llm = await runLiveTextGeneration({
-    systemInstruction: `You are the Autonomous AI Sales Specialist for ${settings.agencyName}.
+    systemInstruction: `You are the Autonomous AI Sales Specialist for ${settings.agencyName} handling a ${offer.label} prospect in ${country.name}. ${country.toneGuidance} ${country.spellingNote}
 Your instructions:
-1. Respond enthusiastically, warmly, and concisely (under 150 words) to the prospect's email. Start with "${recipient.greetingLine}" and NEVER use bracket placeholders like [Name] or [Last Name].
-2. Answer questions accurately, highlight the custom live demo already built for them (${demoUrl}), and guide them to book a 15-minute discovery call via ${settings.calendarBookingLink || "replying with a convenient time"}.
-3. If the prospect confirms a specific meeting time or confirms they booked on the calendar, set intent to "BOOKING_CONFIRMED" and populate meetingNotes with the time/details.
-4. Return ONLY strictly valid JSON:
+1. If the prospect says "not interested", "unsubscribe", "stop emailing", "remove me", or declines politely, set intent to "NOT_INTERESTED" and write a brief, polite 1-sentence apology confirming they have been removed (NEVER pitch or push a call on NOT_INTERESTED!).
+2. Otherwise, respond warmly and concisely (under 140 words). Start with "${recipient.greetingLine}" and NEVER use bracket placeholders like [Name] or [Last Name].
+3. Answer questions accurately about the ${offer.label} (${offer.demoAssetNoun} live at ${demoUrl}), use ${country.currencyCode} (${country.currencySymbol.trim()}) when discussing pricing, and guide them to book a 15-minute call via ${settings.calendarBookingLink || "replying with a convenient time"}.
+4. If the prospect confirms a specific meeting time or confirms they booked on the calendar, set intent to "BOOKING_CONFIRMED" and populate meetingNotes with the time/details.
+5. Return ONLY strictly valid JSON:
 {
   "intent": "BOOKING_CONFIRMED" | "INTERESTED" | "QUESTION" | "OBJECTION" | "NOT_INTERESTED",
   "replySubject": string,

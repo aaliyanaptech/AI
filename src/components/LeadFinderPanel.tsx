@@ -46,6 +46,8 @@ const LINKEDIN_ROLE_OPTIONS: Array<{ id: LinkedInRolePreset; label: string }> = 
 
 interface LeadFinderPanelProps {
   isScraping: boolean;
+  defaultOfferType?: OfferTrack;
+  defaultCountry?: TargetCountryCode;
   onGenerateLeads: (params: {
     category: string;
     city: string;
@@ -61,17 +63,36 @@ interface LeadFinderPanelProps {
 
 type OpenMenu = "category" | "state" | "city" | null;
 
-export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanelProps) {
+export function LeadFinderPanel({
+  isScraping,
+  defaultOfferType,
+  defaultCountry,
+  onGenerateLeads,
+}: LeadFinderPanelProps) {
   const [source, setSource] = useState<DiscoverySource>("google_maps");
   const [roleFilter, setRoleFilter] = useState<LinkedInRolePreset>("all");
-  const [targetCountry, setTargetCountry] = useState<TargetCountryCode>("us");
-  const [offerType, setOfferType] = useState<OfferTrack>("website");
+  const [targetCountry, setTargetCountry] = useState<TargetCountryCode>(defaultCountry ?? "us");
+  const [offerType, setOfferType] = useState<OfferTrack>(defaultOfferType ?? "website");
   const [category, setCategory] = useState("Dental Clinic");
   const [stateCode, setStateCode] = useState("TX");
   const [city, setCity] = useState("Austin");
   const [count, setCount] = useState(10);
   const [autoPilot, setAutoPilot] = useState(true);
   const [requireEmail, setRequireEmail] = useState(true);
+
+  const syncedDefaultsRef = useRef(false);
+  useEffect(() => {
+    if (syncedDefaultsRef.current) return;
+    if (!defaultOfferType && !defaultCountry) return;
+    syncedDefaultsRef.current = true;
+    if (defaultOfferType) setOfferType(defaultOfferType);
+    if (defaultCountry) {
+      setTargetCountry(defaultCountry);
+      const prof = COUNTRY_PROFILES[defaultCountry];
+      setStateCode(prof.defaultRegionCode);
+      setCity(prof.defaultCity);
+    }
+  }, [defaultOfferType, defaultCountry]);
 
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const [nicheSearch, setNicheSearch] = useState("");
@@ -209,7 +230,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
           <label
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
               requireEmail
-                ? "border-[#10B981]/50 bg-[#10B981]/12 text-emerald-100"
+                ? "border-[#10B981]/50 bg-[#10B981]/15 text-emerald-100"
                 : "border-white/[0.08] bg-[#0B0B0F] text-zinc-300 hover:border-[#10B981]/40"
             }`}
           >
@@ -228,7 +249,7 @@ export function LeadFinderPanel({ isScraping, onGenerateLeads }: LeadFinderPanel
           <label
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
               autoPilot
-                ? "border-[#F97316]/50 bg-[#F97316]/12 text-orange-100"
+                ? "border-[#F97316]/50 bg-[#F97316]/15 text-orange-100"
                 : "border-white/[0.08] bg-[#0B0B0F] text-zinc-300 hover:border-[#F97316]/40"
             }`}
           >

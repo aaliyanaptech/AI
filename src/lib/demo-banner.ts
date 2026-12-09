@@ -1,4 +1,5 @@
 import { normalizeOfferTrack, OFFER_PROFILES } from "./offer-country";
+import { injectBeforeLastTag, safeJsonForScript } from "./security";
 
 function escapeHtml(text: string): string {
   return text
@@ -61,10 +62,27 @@ export function injectClaimBannerIntoHtml(params: {
         : offer.id === "client_portal"
           ? `Crafted by ${escAgency} · Want this branded portal live for your clients?`
           : `Crafted by ${escAgency} · Want this live on your domain in 48 hours?`;
-  const escSlugJson = JSON.stringify(slug);
-  const escVisitEndpointJson = JSON.stringify(visitEndpoint);
-  const escEndpointJson = JSON.stringify(claimEndpoint);
-  const escBusinessJson = JSON.stringify(businessName);
+  const escSlugJson = safeJsonForScript(slug);
+  const escVisitEndpointJson = safeJsonForScript(visitEndpoint);
+  const escEndpointJson = safeJsonForScript(claimEndpoint);
+  const escBusinessJson = safeJsonForScript(businessName);
+
+  const modalHeading =
+    offer.id === "erp_system"
+      ? `Book ${escBusiness}'s ERP Walkthrough`
+      : offer.id === "ai_automation"
+        ? `Launch ${escBusiness}'s 24/7 AI Agent`
+        : offer.id === "client_portal"
+          ? `Claim ${escBusiness}'s Client Portal`
+          : `Claim ${escBusiness}'s New Website`;
+  const modalSubmitLabel =
+    offer.id === "erp_system"
+      ? "Request Custom ERP Walkthrough"
+      : offer.id === "ai_automation"
+        ? "Request AI Agent Setup"
+        : offer.id === "client_portal"
+          ? "Request Portal Launch"
+          : "Send Request &amp; Launch in 48h";
 
   const snippet = `
 <!-- LeadForge Claim Conversion Bar -->
@@ -103,18 +121,18 @@ export function injectClaimBannerIntoHtml(params: {
 </div>
 <div id="leadforge-claim-modal" role="dialog" aria-modal="true" aria-labelledby="lf-claim-title">
   <div id="leadforge-claim-card">
-    <h3 id="lf-claim-title">Claim ${escBusiness}'s New Website</h3>
-    <p>Confirm who we should reach out to and any copy, logo, or domain tweaks you want included.</p>
+    <h3 id="lf-claim-title">${modalHeading}</h3>
+    <p>Confirm who we should reach out to and any copy, logo, workflow, or domain tweaks you want included.</p>
     <form id="lf-claim-form">
-      <label for="lf-name">Your Name</label>
-      <input id="lf-name" type="text" placeholder="e.g. John Smith" />
-      <label for="lf-phone">Best Phone or Email</label>
-      <input id="lf-phone" type="text" placeholder="(555) 123-4567 or you@company.com" />
+      <label for="lf-name">Your Name *</label>
+      <input id="lf-name" type="text" required placeholder="e.g. John Smith" />
+      <label for="lf-phone">Best Phone or Email *</label>
+      <input id="lf-phone" type="text" required placeholder="(555) 123-4567 or you@company.com" />
       <label for="lf-note">Tweaks or Questions (Optional)</label>
-      <textarea id="lf-note" rows="3" placeholder="Use our existing domain, add financing section, etc."></textarea>
+      <textarea id="lf-note" rows="3" placeholder="Use our existing domain, custom features, timeline, etc."></textarea>
       <div class="lf-modal-row">
         <button type="button" class="lf-cancel" id="lf-cancel-claim">Cancel</button>
-        <button type="submit" class="lf-submit" id="lf-submit-btn">Send Request &amp; Launch in 48h</button>
+        <button type="submit" class="lf-submit" id="lf-submit-btn">${modalSubmitLabel}</button>
       </div>
       <div id="lf-claim-status" style="margin-top:10px;font-size:12px;color:#34d399;display:none;"></div>
     </form>
@@ -137,18 +155,35 @@ export function injectClaimBannerIntoHtml(params: {
   modal.addEventListener("click", function(e){ if (e.target === modal) modal.classList.remove("open"); });
   form.addEventListener("submit", function(e){
     e.preventDefault();
+    var nameVal = ((document.getElementById("lf-name") || {}).value || "").trim();
+    var phoneVal = ((document.getElementById("lf-phone") || {}).value || "").trim();
+    if (!nameVal || !phoneVal) {
+      if (statusEl) {
+        statusEl.style.display = "block";
+        statusEl.style.color = "#f87171";
+        statusEl.textContent = "Please enter your name and best phone or email.";
+      }
+      return;
+    }
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Sending..."; }
     fetch(${escEndpointJson}, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         slug: ${escSlugJson},
-        contactName: (document.getElementById("lf-name") || {}).value || "",
-        phone: (document.getElementById("lf-phone") || {}).value || "",
-        note: (document.getElementById("lf-note") || {}).value || ("Claimed live demo for " + ${escBusinessJson}),
+        contactName: nameVal,
+        phone: phoneVal,
+        note: ((document.getElementById("lf-note") || {}).value || "").trim() || ("Claimed live demo for " + ${escBusinessJson}),
         source: "demo_bar"
       })
-    }).then(function(r){ return r.json(); }).then(function(){
+    }).then(function(r){
+      return r.json().catch(function(){ return {}; }).then(function(data){
+        if (!r.ok || data.error) {
+          throw new Error(data.error || ("HTTP " + r.status));
+        }
+        return data;
+      });
+    }).then(function(){
       if (statusEl) {
         statusEl.style.display = "block";
         statusEl.style.color = "#34d399";
@@ -156,24 +191,26 @@ export function injectClaimBannerIntoHtml(params: {
       }
       if (submitBtn) submitBtn.textContent = "Request Sent!";
       setTimeout(function(){ modal.classList.remove("open"); }, 1800);
-    }).catch(function(){
+    }).catch(function(err){
       if (statusEl) {
         statusEl.style.display = "block";
         statusEl.style.color = "#f87171";
-        statusEl.textContent = "Could not send automatically — please reply to our email directly.";
+        statusEl.textContent = (err && err.message ? err.message + " — " : "") + "Could not send automatically — please reply to our email directly.";
       }
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = "Retry"; }
     });
   });
 
-  /* Real human demo visit beacon (zero email tracking pixel needed! skips dashboard iframe previews) */
+  /* Real human demo visit beacon (skips dashboard iframes, agency ?preview=1 tabs, bots, localhost) */
   try {
     var isTopWindow = window.self === window.top;
     var isAutomated = Boolean(navigator.webdriver);
     var host = (window.location.hostname || "").toLowerCase();
     var isLocalHost = host === "localhost" || host === "127.0.0.1";
+    var qs = new URLSearchParams(window.location.search || "");
+    var isAgencyPreview = qs.get("preview") === "1" || qs.get("notrack") === "1" || qs.get("tk") === "1";
     var visitKey = "lf_demo_seen_" + ${escSlugJson};
-    if (isTopWindow && !isAutomated && !isLocalHost && !sessionStorage.getItem(visitKey)) {
+    if (isTopWindow && !isAutomated && !isLocalHost && !isAgencyPreview && !sessionStorage.getItem(visitKey)) {
       sessionStorage.setItem(visitKey, "1");
       fetch(${escVisitEndpointJson}, {
         method: "POST",
@@ -187,8 +224,5 @@ export function injectClaimBannerIntoHtml(params: {
 </script>
 `;
 
-  if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, `${snippet}\n</body>`);
-  }
-  return `${html}\n${snippet}`;
+  return injectBeforeLastTag(html, "</body>", snippet);
 }

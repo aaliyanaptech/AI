@@ -56,7 +56,7 @@ export async function renderDemoHtmlResponse(
 
     const cacheControl =
       options.cacheOnEdge && !bypassCache
-        ? "public, s-maxage=60, stale-while-revalidate=3600"
+        ? "public, s-maxage=10, stale-while-revalidate=60"
         : "no-store";
 
     return new NextResponse(enhancedHtml, {
@@ -65,6 +65,8 @@ export async function renderDemoHtmlResponse(
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": cacheControl,
         "X-Robots-Tag": "noindex, nofollow",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
       },
     });
   } catch (err) {

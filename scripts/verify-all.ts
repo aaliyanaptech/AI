@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import {
+  formatRfc5322From,
+  injectBeforeLastTag,
+  isSafePublicHttpUrl,
+  safeJsonForScript,
+  sanitizeHttpHref,
+  stripHeaderCrlf,
+} from "../src/lib/security";
+import {
+  buildShortLinkedInDm,
+  classifyEmailInboxType,
+  resolveLeadCountry,
+} from "../src/lib/offer-country";
+import { getLeadLocalTimeInfo } from "../src/lib/timezone";
+import { injectClaimBannerIntoHtml } from "../src/lib/demo-banner";
+import { buildFinalEmailBodies } from "../src/lib/email-sender";
+import { resolveImapHostForReplySync, resolveImapHostForSentSync } from "../src/lib/imap-sent-sync";
+import { resolveOutreachRecipient, sanitizeOutreachDraft } from "../src/lib/contact-name";
+import {
+  enhanceDemoHtmlWith3DEngine,
+  resolveNicheDesignProfile,
+} from "../src/lib/demo-3d-engine";
+
+let passed = 0;
+function test(name: string, fn: () => void) {
+  try {
+    fn();
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } catch (err) {
+    console.error(`  FAIL  ${name}`);
+    throw err;
+  }
+}
+
+console.log("\nLeadForge AI — Automated Verification Suite\n");
+
+// 1. Security hardening utilities
+test("safeJsonForScript escapes </script>, &, and line separators", () => {
+  const out = safeJsonForScript('</script><script>alert("xss")</script>');
+  assert.ok(!out.includes("</script>"), "must escape closing script tags");
+  assert.ok(out.includes("\\u003c/script\\u003e"));
+});
+
+test("isSafePublicHttpUrl blocks SSRF private/loopback/metadata IPs & allows public domains", () => {
+  assert.equal(isSafePublicHttpUrl("http://127.0.0.1/admin"), false);
+  assert.equal(isSafePublicHttpUrl("http://localhost:3000/api/settings"), false);
+  assert.equal(isSafePublicHttpUrl("http://169.254.169.254/latest/meta-data/"), false);
+  assert.equal(isSafePublicHttpUrl("http://10.0.0.5/internal"), false);
+  assert.equal(isSafePublicHttpUrl("http://192.168.1.1/router"), false);
+  assert.equal(isSafePublicHttpUrl("http://172.16.0.2/vpc"), false);
+  assert.equal(isSafePublicHttpUrl("http://[::1]/local"), false);
+  assert.equal(isSafePublicHttpUrl("http://metadata.google.internal"), false);
+  assert.equal(isSafePublicHttpUrl("javascript:alert(1)"), false);
+  assert.equal(isSafePublicHttpUrl("https://summitroofing.com"), true);
+  assert.equal(isSafePublicHttpUrl("summitroofing.com/contact"), true);
+});
+
+test("sanitizeHttpHref blocks javascript:/data: protocols", () => {
+  assert.equal(sanitizeHttpHref("javascript:alert(1)"), null);
+  assert.equal(sanitizeHttpHref("data:text/html,hi"), null);
+  assert.equal(sanitizeHttpHref("https://cal.com/agency"), "https://cal.com/agency");
+});
+
+test("formatRfc5322From quotes special chars and strips CRLF", () => {
+  assert.equal(
+    formatRfc5322From("LeadForge, LLC\r\nBcc: evil@x.com", "hi@agency.com"),
+    '"LeadForge, LLC Bcc: evil@x.com" <hi@agency.com>'
+  );
+  assert.equal(stripHeaderCrlf("Hello\r\nBcc: bad@x.com"), "Hello Bcc: bad@x.com");
+});
+
+test("injectBeforeLastTag avoids String.replace $& and $$ corruption", () => {
+  const html = "<html><body><h1>Price $100</h1></body></html>";
+  const snippet = '<div data-price="$& $$ $1">Claim $999</div>';
+  const out = injectBeforeLastTag(html, "</body>", snippet);
+  assert.ok(out.includes('data-price="$& $$ $1"'), "must preserve literal $& and $$");
+  assert.ok(out.endsWith("</body></html>"));
+});
+
+// 2. Country & City resolution (US city collision fix)
+test("resolveLeadCountry respects explicit US targetCountry for Cambridge MA, Melbourne FL, Manchester NH, Ontario CA", () => {
+  assert.equal(resolveLeadCountry("us", "Cambridge, MA").code, "us");
+  assert.equal(resolveLeadCountry("us", "Melbourne, FL").code, "us");
+  assert.equal(resolveLeadCountry("us", "Manchester, NH").code, "us");
+  assert.equal(resolveLeadCountry("us", "Ontario, CA").code, "us");
+  assert.equal(resolveLeadCountry("", "London, UK").code, "gb");
+  assert.equal(resolveLeadCountry("", "Toronto, ON").code, "ca");
+  assert.equal(resolveLeadCountry("", "Sydney, NSW").code, "au");
+  assert.equal(resolveLeadCountry("", "Dubai, UAE").code, "ae");
+});
+
+// 3. Timezone handling
+test("getLeadLocalTimeInfo handles lowercase cities and maps Phoenix to America/Phoenix", () => {
+  const phx = getLeadLocalTimeInfo("phoenix, az", "us");
+  assert.equal(phx.timeZone, "America/Phoenix");
+  const van = getLeadLocalTimeInfo("vancouver, bc", "ca");
+  assert.equal(van.timeZone, "America/Vancouver");
+  const lon = getLeadLocalTimeInfo("manchester", "gb");
+  assert.equal(lon.timeZone, "Europe/London");
+});
+
+// 4. Demo banner XSS escaping, ?preview=1 skip, r.ok error check, offer-specific modal copy
+test("injectClaimBannerIntoHtml escapes XSS, skips tracking on ?preview=1, checks r.ok", () => {
+  const injected = injectClaimBannerIntoHtml({
+    html: "<!doctype html><html><body><main>Hello</main></body></html>",
+    slug: "acme-roofing",
+    businessName: 'Acme </script><script>alert(1)</script> $& Roofing',
+    agencyName: "LeadForge Digital",
+    bookingLink: "https://cal.com/leadforge",
+    appOrigin: "https://ai-bice-chi-26.vercel.app",
+    offerType: "erp_system",
+  });
+  assert.ok(!injected.includes("</script><script>alert(1)"), "must escape closing script tag");
+  assert.ok(injected.includes("preview") && injected.includes("notrack"), "must skip tracking on ?preview=1");
+  assert.ok(injected.includes("r.ok"), "must verify HTTP ok before showing success");
+  assert.ok(injected.includes("Book ERP Walkthrough"), "must use offer-specific CTA copy");
+});
+
+// 5. Demo 3D engine localized currency symbol
+test("enhanceDemoHtmlWith3DEngine injects localized currency symbol for UK/UAE demos", () => {
+  const profile = resolveNicheDesignProfile(
+    {
+      businessName: "London Dental Studio",
+      category: "Dentist",
+      city: "London, UK",
+    },
+    { animationEngine: "morph_stage" }
+  );
+  const out = enhanceDemoHtmlWith3DEngine({
+    html: "<html><head></head><body><section><h1>Demo</h1></section></body></html>",
+    profile,
+    businessName: "London Dental Studio",
+    currencySymbol: "£",
+  });
+  assert.ok(out.includes("\\u00a3") || out.includes("£"), "must inject £ symbol");
+  assert.ok(!out.includes('prefix:"$ "'), "must not hardcode $ on UK demos");
+});
+
+// 6. Primary-Inbox Pure Plain-Text Cold Mode
+test("buildFinalEmailBodies produces pure plain text (zero HTML, zero pixels, zero links) in cold mode", () => {
+  const out = buildFinalEmailBodies(
+    "Hi Sarah,\n\nQuick question about Summit Roofing.",
+    {
+      fullName: "Aaliyan",
+      title: "Founder",
+      company: "LeadForge Digital",
+      website: "https://leadforge.example",
+      phone: "+1 555 0100",
+      customNote: "",
+      includeHtml: true,
+    },
+    {
+      openPixelUrl: "https://ai-bice-chi-26.vercel.app/api/track/open/abc",
+      clickTrackUrl: "https://ai-bice-chi-26.vercel.app/api/track/click/abc",
+      trackedTargetUrl: "https://ai-bice-chi-26.vercel.app/demo/summit",
+    },
+    { plainTextOnly: true, fallbackCompany: "LeadForge Digital" }
+  );
+  assert.equal(out.finalHtml, "", "plainTextOnly must emit empty HTML");
+  assert.equal(out.finalHtmlWithoutPixel, "", "plainTextOnly must emit empty HTML without pixel");
+  assert.ok(!out.finalText.includes("https://leadforge.example"), "cold signature must strip website URL");
+  assert.ok(out.finalText.includes("Aaliyan"));
+  assert.ok(out.finalText.includes("Founder, LeadForge Digital"));
+});
+
+// 7. IMAP host routing (Titan, Outlook, Gmail, Hostinger)
+test("resolveImapHostForReplySync routes Titan, Gmail, Outlook, Hostinger correctly", () => {
+  assert.equal(resolveImapHostForReplySync("hostinger", "smtp.titan.email"), "imap.titan.email");
+  assert.equal(resolveImapHostForReplySync("hostinger", "smtp.hostinger.com"), "imap.hostinger.com");
+  assert.equal(resolveImapHostForReplySync("gmail", "smtp.gmail.com"), "imap.gmail.com");
+  assert.equal(resolveImapHostForReplySync("outlook", "smtp.office365.com"), "outlook.office365.com");
+  assert.equal(resolveImapHostForSentSync("gmail", "smtp.gmail.com"), null);
+  assert.equal(resolveImapHostForSentSync("hostinger", "smtp.titan.email"), "imap.titan.email");
+});
+
+// 8. Contact name & greeting sanitization
+test("resolveOutreachRecipient accepts international explicit names & sanitizeOutreachDraft keeps single-line body + [Video]", () => {
+  const recipient = resolveOutreachRecipient({
+    storedContactName: "José García",
+    businessName: "Garcia Dental",
+    category: "Dentist",
+  });
+  assert.equal(recipient.contactName, "José García");
+  assert.equal(recipient.greetingLine, "Hi José García,");
+
+  const sanitized = sanitizeOutreachDraft({
+    subject: "Quick idea for [Business Name] [Video]",
+    body: "Hi [First Name], I noticed your mobile form is slow. Here is a [2 min] preview.",
+    recipient,
+    businessName: "Garcia Dental",
+    city: "Austin, TX",
+    agencyName: "LeadForge Digital",
+  });
+  assert.equal(sanitized.subject, "Quick idea for Garcia Dental [Video]");
+  assert.ok(sanitized.body.startsWith("Hi José García,"));
+  assert.ok(
+    sanitized.body.includes("I noticed your mobile form is slow."),
+    "must not erase text on same line as greeting"
+  );
+  assert.ok(sanitized.body.includes("[2 min]"), "must preserve non-placeholder brackets like [2 min]");
+});
+
+// 9. Owner direct inbox classification & LinkedIn DM <= 200 chars
+test("classifyEmailInboxType and buildShortLinkedInDm stay accurate and <= 200 chars", () => {
+  assert.equal(classifyEmailInboxType("sarah@summitroofing.com", "Sarah"), "owner_direct");
+  assert.equal(classifyEmailInboxType("info@summitroofing.com", "Sarah"), "generic_role");
+  const dm = buildShortLinkedInDm({
+    businessName: "Very Long Premium Roofing And Commercial Restoration Contractors LLC",
+    contactName: "Alexander",
+    demoUrl: "https://ai-bice-chi-26.vercel.app/demo/very-long-premium-roofing",
+    offerType: "erp_system",
+    targetCountry: "us",
+    city: "Austin, TX",
+    maxChars: 200,
+  });
+  assert.ok(dm.length <= 200, `LinkedIn DM exceeded 200 chars (${dm.length})`);
+});
+
+console.log(`\nAll ${passed} verification tests passed!\n`);

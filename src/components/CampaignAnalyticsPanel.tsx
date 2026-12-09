@@ -136,7 +136,10 @@ export function CampaignAnalyticsPanel({
   const openTotal = leads.filter((l) => (l.openCount ?? 0) > 0).length;
   const clickTotal = leads.filter((l) => (l.clickCount ?? 0) > 0).length;
   const replyTotal = leads.filter(
-    (l) => l.replied || l.emailStatus === "REPLIED" || l.emailStatus === "MEETING_BOOKED"
+    (l) =>
+      l.emailStatus !== "BOUNCED" &&
+      l.emailStatus !== "UNSUBSCRIBED" &&
+      (l.replied || l.emailStatus === "REPLIED" || l.emailStatus === "MEETING_BOOKED")
   ).length;
 
   return (
@@ -149,7 +152,7 @@ export function CampaignAnalyticsPanel({
           </h3>
         </div>
         {winner && winner.sent > 0 && (
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/12 px-3 py-1 text-[11px] font-bold text-emerald-300">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">
             <Trophy className="h-3.5 w-3.5 text-amber-300" />
             <span>
               Top Winner Niche: {winner.name} ({winner.openRate}% open · {winner.replyRate}% reply)

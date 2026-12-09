@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError } from "@/lib/ai-builder";
-import { getLeadContactMetaMap } from "@/lib/contact-name";
+import { getLeadContactMetaById } from "@/lib/contact-name";
 import { sendTransactionalEmail } from "@/lib/email-sender";
 import { createEmailTrackingRecord, getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
@@ -44,9 +44,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (lead.emailStatus === "UNSUBSCRIBED") {
+      return NextResponse.json(
+        { error: "This prospect unsubscribed / opted out. Remove opt-out status before emailing." },
+        { status: 409 }
+      );
+    }
+
     const settings = await getEffectiveSettings();
     const lastInbound = [...lead.emails].reverse().find((e) => e.direction === "INBOUND");
     const lastAny = lead.emails[lead.emails.length - 1];
+    const hasInboundReply = Boolean(lastInbound) || lead.replied || lead.emailStatus === "REPLIED";
     const references = lead.emails
       .map((e) => e.externalMessageId)
       .filter((id): id is string => Boolean(id));
@@ -60,7 +68,7 @@ export async function POST(req: NextRequest) {
         }).catch(() => null)
       : null;
 
-    // Replies to warm prospects bypass the daily cold-outreach cap
+    // Warm replies / manual messages bypass the daily cold-outreach cap
     const delivery = await sendTransactionalEmail({
       to: lead.extractedEmail,
       subject,
@@ -69,6 +77,7 @@ export async function POST(req: NextRequest) {
       inReplyTo: (lastInbound?.externalMessageId || lastAny?.externalMessageId) ?? undefined,
       references,
       ignoreDailyLimit: true,
+      plainTextOnly: !hasInboundReply && settings.plainTextColdMode,
       tracking:
         trackingLinks && lead.demoUrl
           ? {
@@ -83,7 +92,7 @@ export async function POST(req: NextRequest) {
       data: {
         leadId: lead.id,
         direction: "OUTBOUND",
-        messageType: "AI_AGENT_REPLY",
+        messageType: hasInboundReply || Boolean(lead.draftReplyBody) ? "AI_AGENT_REPLY" : "MANUAL_EMAIL",
         sender: delivery.sender,
         recipient: lead.extractedEmail,
         subject,
@@ -93,17 +102,28 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    const nextEmailStatus = markMeetingBooked
+      ? "MEETING_BOOKED"
+      : lead.emailStatus === "NOT_SENT"
+        ? "EMAILED"
+        : lead.emailStatus;
+
     const updated = await prisma.lead.update({
       where: { id: lead.id },
       data: {
-        replied: true,
-        followUpDueAt: null,
+        replied: hasInboundReply || markMeetingBooked,
+        emailStatus: nextEmailStatus,
+        pipelineStage: markMeetingBooked
+          ? 8
+          : Math.max(lead.pipelineStage, hasInboundReply ? 7 : 6),
+        ...(hasInboundReply || markMeetingBooked ? { followUpDueAt: null } : {}),
+        ...(lead.emailStatus === "NOT_SENT" && !markMeetingBooked
+          ? { sequenceStep: Math.max(lead.sequenceStep, 1) }
+          : {}),
         draftReplySubject: null,
         draftReplyBody: null,
         ...(markMeetingBooked
           ? {
-              emailStatus: "MEETING_BOOKED",
-              pipelineStage: 8,
               meetingBookedAt: lead.meetingBookedAt ?? new Date(),
               meetingNotes: lead.meetingNotes || "Confirmed during direct reply",
             }
@@ -112,13 +132,12 @@ export async function POST(req: NextRequest) {
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });
 
-    const [metaMap, tSummary] = await Promise.all([
-      getLeadContactMetaMap().catch(() => new Map()),
+    const [meta, tSummary] = await Promise.all([
+      getLeadContactMetaById(lead.id).catch(() => null),
       getLeadTrackingSummary(lead.id).catch(() => null),
     ]);
-    const meta = metaMap.get(lead.id);
 
-    const dto = serializeLead(updated);
+    const dto = serializeLead(updated, { includeHtml: false });
     dto.contactName = meta?.contactName ?? null;
     dto.contactTitle = meta?.contactTitle ?? null;
     dto.linkedinUrl = meta?.linkedinUrl ?? null;
@@ -129,10 +148,10 @@ export async function POST(req: NextRequest) {
 
     emitRealtimeEvent({ type: "lead:updated", lead: dto });
     emitActivityLog({
-      stage: 7,
+      stage: hasInboundReply || markMeetingBooked ? 7 : 6,
       level: "success",
       leadId: dto.id,
-      message: `Sent approved reply to ${dto.businessName} (${lead.extractedEmail}) via ${delivery.accountLabel || delivery.provider}.`,
+      message: `Sent ${hasInboundReply ? "approved reply" : "manual email"} to ${dto.businessName} (${lead.extractedEmail}) via ${delivery.accountLabel || delivery.provider}.`,
     });
 
     return NextResponse.json({ success: true, provider: delivery.provider, lead: dto });

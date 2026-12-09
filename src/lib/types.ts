@@ -19,7 +19,9 @@ export type EmailStatus =
   | "EMAILED"
   | "FOLLOW_UP_SENT"
   | "REPLIED"
-  | "MEETING_BOOKED";
+  | "MEETING_BOOKED"
+  | "BOUNCED"
+  | "UNSUBSCRIBED";
 
 export type EmailDirection = "OUTBOUND" | "INBOUND";
 
@@ -27,7 +29,8 @@ export type EmailMessageType =
   | "INITIAL_OUTREACH"
   | "FOLLOW_UP"
   | "CLIENT_REPLY"
-  | "AI_AGENT_REPLY";
+  | "AI_AGENT_REPLY"
+  | "MANUAL_EMAIL";
 
 export type SalesIntent =
   | "BOOKING_CONFIRMED"
@@ -138,12 +141,16 @@ export interface LeadDTO {
   pipelineStage: number;
   aiAudit: AiWebsiteAudit | null;
   generatedHtml: string | null;
+  hasGeneratedHtml?: boolean;
   demoUrl: string | null;
   vercelDeploymentId: string | null;
   vercelStatus: string | null;
   emailStatus: EmailStatus;
   replied: boolean;
   sequenceStep: number; // 0..4
+  sequencePaused?: boolean;
+  bouncedAt?: string | null;
+  unsubscribedAt?: string | null;
   websitePainPoints: WebsitePainPointAudit | null;
   draftReplySubject: string | null;
   draftReplyBody: string | null;
@@ -205,28 +212,28 @@ export const PIPELINE_STAGES: PipelineStageDefinition[] = [
     key: "go_live",
     label: "Go Live",
     shortLabel: "Go Live",
-    description: "Deploy live preview URL via Vercel Deployments v13 API",
+    description: "Publish live preview via Built-In Edge Hosting or Vercel API",
   },
   {
     stage: 6,
     key: "outreach_email",
     label: "Outreach Email",
     shortLabel: "Outreach",
-    description: "Send personalized cold pitch via Resend or SMTP",
+    description: "Send personalized plain-text cold pitch via connected mailbox",
   },
   {
     stage: 7,
     key: "ai_conversation",
     label: "AI Conversation",
     shortLabel: "AI Sales Chat",
-    description: "Autonomous AI replies to inbound client emails in real time",
+    description: "Autonomous AI drafts & replies to inbound client emails in real time",
   },
   {
     stage: 8,
     key: "auto_follow_up",
     label: "Auto Follow-Up",
     shortLabel: "Auto Follow-Up",
-    description: "24h automated follow-up cron & booked discovery calls",
+    description: "Day 3/6/10 automated follow-up sequence & booked discovery calls",
   },
 ];
 

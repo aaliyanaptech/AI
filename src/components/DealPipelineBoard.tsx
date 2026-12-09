@@ -16,6 +16,7 @@ import {
   UserCheck,
   RotateCcw,
   StickyNote,
+  XCircle,
 } from "lucide-react";
 import {
   classifyEmailInboxType,
@@ -110,7 +111,13 @@ const COLUMNS: ColumnDef[] = [
 ];
 
 function resolveLeadColumn(lead: LeadDTO): KanbanColumnId | "LOST" {
-  if (lead.dealStage === "LOST") return "LOST";
+  if (
+    lead.dealStage === "LOST" ||
+    lead.emailStatus === "BOUNCED" ||
+    lead.emailStatus === "UNSUBSCRIBED"
+  ) {
+    return "LOST";
+  }
   if (lead.dealStage === "WON") return "CLOSED_WON";
   if (lead.emailStatus === "MEETING_BOOKED") return "CALL_BOOKED";
   if (lead.replied || lead.emailStatus === "REPLIED") return "REPLIED";
@@ -128,13 +135,46 @@ function resolveLeadColumn(lead: LeadDTO): KanbanColumnId | "LOST" {
   return "NEW";
 }
 
-function getEffectiveDealValueUsd(lead: LeadDTO): { amount: number; isExplicit: boolean } {
+function getEffectiveDealValue(lead: LeadDTO): {
+  localAmount: number;
+  usdEquivalent: number;
+  currencySymbol: string;
+  isExplicit: boolean;
+} {
+  const country = resolveLeadCountry(lead.targetCountry, lead.city);
   if (typeof lead.dealValue === "number" && lead.dealValue > 0) {
-    return { amount: lead.dealValue, isExplicit: true };
+    return {
+      localAmount: lead.dealValue,
+      usdEquivalent: Math.round(lead.dealValue / (country.priceMultiplier || 1)),
+      currencySymbol: country.currencySymbol,
+      isExplicit: true,
+    };
   }
   const offer = OFFER_PROFILES[normalizeOfferTrack(lead.offerType)];
   const midTierUsd = offer.usdProposalTiers[1]?.usd ?? 999;
-  return { amount: midTierUsd, isExplicit: false };
+  const rawLocal = midTierUsd * country.priceMultiplier;
+  const roundedLocal =
+    rawLocal >= 2000
+      ? Math.round(rawLocal / 100) * 100
+      : rawLocal >= 500
+        ? Math.round(rawLocal / 50) * 50
+        : Math.round(rawLocal / 10) * 10;
+  return {
+    localAmount: roundedLocal,
+    usdEquivalent: midTierUsd,
+    currencySymbol: country.currencySymbol,
+    isExplicit: false,
+  };
+}
+
+function withAgencyPreviewParam(url: string): string {
+  try {
+    const u = new URL(url);
+    u.searchParams.set("preview", "1");
+    return u.toString();
+  } catch {
+    return url.includes("?") ? `${url}&preview=1` : `${url}?preview=1`;
+  }
 }
 
 export function DealPipelineBoard({
@@ -164,8 +204,8 @@ export function DealPipelineBoard({
       else map[col].push(lead);
     }
 
-    const sumVal = (items: LeadDTO[]) =>
-      items.reduce((acc, l) => acc + getEffectiveDealValueUsd(l).amount, 0);
+    const sumUsd = (items: LeadDTO[]) =>
+      items.reduce((acc, l) => acc + getEffectiveDealValue(l).usdEquivalent, 0);
 
     const activeOutreachLeads = [
       ...map.CONTACTED,
@@ -179,11 +219,11 @@ export function DealPipelineBoard({
       grouped: map,
       lostLeads: lost,
       stats: {
-        activePipelineUsd: sumVal(activeOutreachLeads),
+        activePipelineUsd: sumUsd(activeOutreachLeads),
         activeCount: activeOutreachLeads.length,
-        hotForecastUsd: sumVal(hotClosingLeads),
+        hotForecastUsd: sumUsd(hotClosingLeads),
         hotCount: hotClosingLeads.length,
-        wonRevenueUsd: sumVal(map.CLOSED_WON),
+        wonRevenueUsd: sumUsd(map.CLOSED_WON),
         wonCount: map.CLOSED_WON.length,
         totalLeads: leads.length,
       },
@@ -202,7 +242,7 @@ export function DealPipelineBoard({
         dealStage: nextStage,
       };
       if (setDefaultValueIfZero && (!lead.dealValue || lead.dealValue <= 0)) {
-        updates.dealValue = getEffectiveDealValueUsd(lead).amount;
+        updates.dealValue = getEffectiveDealValue(lead).localAmount;
       }
       await onUpdateLeadCrm(lead.id, updates);
     } finally {
@@ -212,12 +252,12 @@ export function DealPipelineBoard({
 
   return (
     <div className="space-y-4 p-4 sm:p-5">
-      {/* Revenue Forecast & Pipeline Summary Strip */}
+      {/* Revenue Forecast & Pipeline Summary Strip (USD-Normalized Portfolio Totals) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-3.5">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
-              Active Outreach Pipeline
+              Active Outreach Pipeline (USD Eq.)
             </span>
             <DollarSign className="h-4 w-4 text-sky-400" />
           </div>
@@ -225,14 +265,14 @@ export function DealPipelineBoard({
             ${stats.activePipelineUsd.toLocaleString()}
           </p>
           <p className="mt-0.5 text-[11px] text-zinc-500">
-            {stats.activeCount} active deal{stats.activeCount === 1 ? "" : "s"} in motion (est. + custom CRM values)
+            {stats.activeCount} active deal{stats.activeCount === 1 ? "" : "s"} in motion (cards show local currency)
           </p>
         </div>
 
         <div className="rounded-xl border border-[#F97316]/30 bg-[#F97316]/[0.05] p-3.5">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#FB923C]">
-              Hot &amp; Closing Forecast
+              Hot &amp; Closing Forecast (USD Eq.)
             </span>
             <TrendingUp className="h-4 w-4 text-[#FB923C]" />
           </div>
@@ -247,7 +287,7 @@ export function DealPipelineBoard({
         <div className="rounded-xl border border-[#10B981]/35 bg-[#10B981]/[0.06] p-3.5">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#34D399]">
-              Closed Won Revenue
+              Closed Won Revenue (USD Eq.)
             </span>
             <Trophy className="h-4 w-4 text-[#34D399]" />
           </div>
@@ -261,7 +301,7 @@ export function DealPipelineBoard({
                 onClick={() => setShowLost((v) => !v)}
                 className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-semibold text-zinc-400 hover:text-white"
               >
-                {showLost ? "Hide" : "Show"} Lost ({lostLeads.length})
+                {showLost ? "Hide" : "Show"} Lost/Opt-Out ({lostLeads.length})
               </button>
             )}
           </div>
@@ -275,8 +315,8 @@ export function DealPipelineBoard({
       <div className="flex gap-3.5 overflow-x-auto pb-3">
         {COLUMNS.map((col) => {
           const items = grouped[col.id];
-          const colTotal = items.reduce(
-            (sum, l) => sum + getEffectiveDealValueUsd(l).amount,
+          const colTotalUsd = items.reduce(
+            (sum, l) => sum + getEffectiveDealValue(l).usdEquivalent,
             0
           );
 
@@ -297,7 +337,7 @@ export function DealPipelineBoard({
                   </span>
                 </div>
                 <p className="mt-1 font-mono text-[10px] text-zinc-500">
-                  ${colTotal.toLocaleString()} value
+                  ~${colTotalUsd.toLocaleString()} USD eq.
                 </p>
               </div>
 
@@ -316,7 +356,7 @@ export function DealPipelineBoard({
                       lead.contactName
                     );
                     const localTime = getLeadLocalTimeInfo(lead.city, lead.targetCountry);
-                    const val = getEffectiveDealValueUsd(lead);
+                    const val = getEffectiveDealValue(lead);
                     const isBusy = Boolean(busyLeadIds[lead.id]) || updatingId === lead.id;
 
                     return (
@@ -335,8 +375,8 @@ export function DealPipelineBoard({
                           <span
                             title={
                               val.isExplicit
-                                ? "Custom CRM Deal Value (edit in Inspector)"
-                                : `Estimated ${offer.shortBadge} value (edit in Inspector)`
+                                ? `Custom CRM Deal Value (${country.currencyCode})`
+                                : `Estimated ${offer.shortBadge} value (${country.currencyCode})`
                             }
                             className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
                               val.isExplicit
@@ -344,7 +384,9 @@ export function DealPipelineBoard({
                                 : "bg-white/[0.05] text-zinc-400"
                             }`}
                           >
-                            {val.isExplicit ? "" : "~"}${val.amount.toLocaleString()}
+                            {val.isExplicit ? "" : "~"}
+                            {val.currencySymbol}
+                            {val.localAmount.toLocaleString()}
                           </span>
                         </div>
 
@@ -355,13 +397,13 @@ export function DealPipelineBoard({
                         {/* Offer + Country + Local Time + Inbox Type pills */}
                         <div className="mt-2 flex flex-wrap items-center gap-1">
                           <span
-                            className={`rounded border px-1.5 py-0.2 font-mono text-[9px] font-bold uppercase ${
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
                               offer.id === "erp_system"
-                                ? "border-amber-400/35 bg-amber-500/12 text-amber-300"
+                                ? "border-amber-400/35 bg-amber-500/15 text-amber-300"
                                 : offer.id === "ai_automation"
-                                  ? "border-violet-400/35 bg-violet-500/12 text-violet-300"
+                                  ? "border-violet-400/35 bg-violet-500/15 text-violet-300"
                                   : offer.id === "client_portal"
-                                    ? "border-sky-400/35 bg-sky-500/12 text-sky-300"
+                                    ? "border-sky-400/35 bg-sky-500/15 text-sky-300"
                                     : "border-white/10 bg-white/[0.04] text-zinc-400"
                             }`}
                           >
@@ -370,9 +412,9 @@ export function DealPipelineBoard({
 
                           <span
                             title={`${localTime.dayShort} ${localTime.formattedTime} (${localTime.timeZone})`}
-                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.2 font-mono text-[9px] font-semibold ${
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold ${
                               localTime.isPrimeBusinessHours
-                                ? "bg-emerald-500/12 text-emerald-300"
+                                ? "bg-emerald-500/15 text-emerald-300"
                                 : "bg-white/[0.04] text-zinc-500"
                             }`}
                           >
@@ -383,7 +425,7 @@ export function DealPipelineBoard({
                           </span>
 
                           {inboxType === "owner_direct" && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-bold text-[#34D399]">
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-[#34D399]">
                               <UserCheck className="h-2.5 w-2.5" />
                               <span>Direct</span>
                             </span>
@@ -403,7 +445,7 @@ export function DealPipelineBoard({
                               </span>
                             )}
                             {(lead.openCount ?? 0) > 0 && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/12 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-300">
                                 <Flame className="h-2.5 w-2.5" />
                                 <span>Opened {lead.openCount}x</span>
                               </span>
@@ -435,8 +477,8 @@ export function DealPipelineBoard({
                         )}
 
                         {/* Card Action Footer */}
-                        <div className="mt-2.5 flex items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2">
-                          <div className="flex items-center gap-1.5">
+                        <div className="mt-2.5 flex items-center justify-between gap-1 border-t border-white/[0.06] pt-2">
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() => onInspectLead(lead, "overview")}
@@ -447,9 +489,10 @@ export function DealPipelineBoard({
                             </button>
                             {lead.demoUrl && (
                               <a
-                                href={lead.demoUrl}
+                                href={withAgencyPreviewParam(lead.demoUrl)}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                title="Open live demo preview (owner view — does not trigger client click alerts)"
                                 className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
                               >
                                 <span>Demo</span>
@@ -459,16 +502,27 @@ export function DealPipelineBoard({
                           </div>
 
                           {onUpdateLeadCrm && col.id !== "CLOSED_WON" && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleQuickStage(lead, "WON", true)}
-                              title="Mark deal Closed Won"
-                              className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/35 bg-[#10B981]/12 px-2 py-1 text-[10px] font-bold text-[#34D399] transition hover:bg-[#10B981]/25 disabled:opacity-50"
-                            >
-                              <CheckCircle2 className="h-2.5 w-2.5" />
-                              <span>Won</span>
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleQuickStage(lead, "WON", true)}
+                                title="Mark deal Closed Won"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#10B981]/35 bg-[#10B981]/15 px-2 py-1 text-[10px] font-bold text-[#34D399] transition hover:bg-[#10B981]/25 disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-2.5 w-2.5" />
+                                <span>Won</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleQuickStage(lead, "LOST")}
+                                title="Archive as Closed Lost"
+                                className="rounded-md border border-white/10 bg-white/[0.03] p-1 text-zinc-500 transition hover:border-red-500/35 hover:text-red-300 disabled:opacity-50"
+                              >
+                                <XCircle className="h-3 w-3" />
+                              </button>
+                            </div>
                           )}
 
                           {onUpdateLeadCrm && col.id === "CLOSED_WON" && (
@@ -494,12 +548,12 @@ export function DealPipelineBoard({
         })}
       </div>
 
-      {/* Optional Lost Deals Drawer */}
+      {/* Optional Lost / Bounced / Opted-Out Drawer */}
       {showLost && lostLeads.length > 0 && (
         <div className="rounded-2xl border border-red-500/20 bg-[#0B0B0F] p-4">
           <div className="mb-2.5 flex items-center justify-between">
             <h4 className="text-xs font-bold uppercase tracking-wider text-red-300">
-              Closed Lost / Archived ({lostLeads.length})
+              Closed Lost, Bounced &amp; Opted-Out ({lostLeads.length})
             </h4>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -516,9 +570,16 @@ export function DealPipelineBoard({
                   >
                     {lead.businessName}
                   </button>
-                  <p className="truncate text-[10px] text-zinc-500">{lead.city}</p>
+                  <p className="truncate text-[10px] text-zinc-500">
+                    {lead.city}
+                    {lead.emailStatus === "BOUNCED"
+                      ? " · Bounced"
+                      : lead.emailStatus === "UNSUBSCRIBED"
+                        ? " · Opted Out"
+                        : " · Lost"}
+                  </p>
                 </div>
-                {onUpdateLeadCrm && (
+                {onUpdateLeadCrm && lead.dealStage === "LOST" && (
                   <button
                     type="button"
                     onClick={() => void handleQuickStage(lead, "")}

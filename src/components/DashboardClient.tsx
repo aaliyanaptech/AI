@@ -16,6 +16,12 @@ import {
   KeyRound,
   Eye,
 } from "lucide-react";
+import {
+  normalizeOfferTrack,
+  resolveLeadCountry,
+  type OfferTrack,
+  type TargetCountryCode,
+} from "@/lib/offer-country";
 import type {
   ActivityLogItem,
   DealStageOverride,
@@ -27,14 +33,73 @@ import { Navbar } from "./Navbar";
 import { PipelineStepper } from "./PipelineStepper";
 import { LeadFinderPanel } from "./LeadFinderPanel";
 import { LeadTableAndCards } from "./LeadTableAndCards";
-import { LeadInspectorDrawer } from "./LeadInspectorDrawer";
+import { LeadInspectorDrawer, type LeadDetailUpdates } from "./LeadInspectorDrawer";
 import { CsvImportModal } from "./CsvImportModal";
+import { EmailPreviewModal } from "./EmailPreviewModal";
+import { AddLeadModal } from "./AddLeadModal";
 
 interface ToastMessage {
   id: string;
   type: "success" | "error" | "info";
   title: string;
   detail?: string;
+}
+
+function mergeLeadRecord(existing: LeadDTO, updated: LeadDTO): LeadDTO {
+  const mergedHtml =
+    updated.generatedHtml !== null && updated.generatedHtml !== undefined
+      ? updated.generatedHtml
+      : updated.hasGeneratedHtml === false
+        ? null
+        : (existing.generatedHtml ?? null);
+
+  return {
+    ...updated,
+    generatedHtml: mergedHtml,
+    hasGeneratedHtml:
+      updated.hasGeneratedHtml !== undefined
+        ? updated.hasGeneratedHtml
+        : Boolean(mergedHtml || existing.hasGeneratedHtml),
+    contactName:
+      updated.contactName !== undefined ? updated.contactName : (existing.contactName ?? null),
+    contactTitle:
+      updated.contactTitle !== undefined ? updated.contactTitle : (existing.contactTitle ?? null),
+    linkedinUrl:
+      updated.linkedinUrl !== undefined ? updated.linkedinUrl : (existing.linkedinUrl ?? null),
+    openCount: updated.openCount ?? existing.openCount ?? 0,
+    lastOpenedAt: updated.lastOpenedAt ?? existing.lastOpenedAt ?? null,
+    clickCount: updated.clickCount ?? existing.clickCount ?? 0,
+    lastClickedAt: updated.lastClickedAt ?? existing.lastClickedAt ?? null,
+    websitePainPoints:
+      updated.websitePainPoints !== undefined
+        ? updated.websitePainPoints
+        : (existing.websitePainPoints ?? null),
+    sequenceStep: updated.sequenceStep ?? existing.sequenceStep ?? 0,
+    sequencePaused:
+      updated.sequencePaused !== undefined
+        ? updated.sequencePaused
+        : (existing.sequencePaused ?? false),
+    bouncedAt: updated.bouncedAt !== undefined ? updated.bouncedAt : (existing.bouncedAt ?? null),
+    unsubscribedAt:
+      updated.unsubscribedAt !== undefined
+        ? updated.unsubscribedAt
+        : (existing.unsubscribedAt ?? null),
+    draftReplySubject:
+      updated.draftReplySubject !== undefined
+        ? updated.draftReplySubject
+        : (existing.draftReplySubject ?? null),
+    draftReplyBody:
+      updated.draftReplyBody !== undefined
+        ? updated.draftReplyBody
+        : (existing.draftReplyBody ?? null),
+    proposal: updated.proposal !== undefined ? updated.proposal : (existing.proposal ?? null),
+    offerType: updated.offerType ?? existing.offerType,
+    targetCountry: updated.targetCountry ?? existing.targetCountry,
+    dealValue: updated.dealValue ?? existing.dealValue ?? 0,
+    dealStage: updated.dealStage ?? existing.dealStage ?? "",
+    privateNotes:
+      updated.privateNotes !== undefined ? updated.privateNotes : (existing.privateNotes ?? null),
+  };
 }
 
 export function DashboardClient() {
@@ -44,6 +109,10 @@ export function DashboardClient() {
   const [calendarBookingLink, setCalendarBookingLink] = useState("");
   const [dueFollowUps, setDueFollowUps] = useState(0);
   const [sendDelaySeconds, setSendDelaySeconds] = useState(25);
+  const [plainTextColdMode, setPlainTextColdMode] = useState(true);
+  const [demoHostingMode, setDemoHostingMode] = useState<"built_in" | "vercel_api">("built_in");
+  const [defaultOfferType, setDefaultOfferType] = useState<OfferTrack>("website");
+  const [defaultCountry, setDefaultCountry] = useState<TargetCountryCode>("us");
 
   const [isLoading, setIsLoading] = useState(true);
   const [isScraping, setIsScraping] = useState(false);
@@ -56,7 +125,6 @@ export function DashboardClient() {
     currentName: string;
   } | null>(null);
   const stopAutoRef = useRef(false);
-  const autoCronTriggeredRef = useRef(false);
   const [activeRunningStage, setActiveRunningStage] = useState<number | null>(null);
   const [selectedStageFilter, setSelectedStageFilter] = useState<number | null>(null);
   const [busyLeadIds, setBusyLeadIds] = useState<Record<string, string>>({});
@@ -66,7 +134,9 @@ export function DashboardClient() {
 
   const [inspectedLeadId, setInspectedLeadId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<"overview" | "website" | "thread">("overview");
+  const [previewOutreachLeadId, setPreviewOutreachLeadId] = useState<string | null>(null);
   const [csvModalOpen, setCsvModalOpen] = useState(false);
+  const [addLeadModalOpen, setAddLeadModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = useCallback(
@@ -84,90 +154,132 @@ export function DashboardClient() {
     setLeads((prev) => {
       const existing = prev.find((l) => l.id === updated.id);
       if (existing) {
-        // Trigger lightweight Windows / Browser desktop notification on high-intent buyer events
-        if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+        // Trigger browser desktop notification on high-intent buyer events
+        if (
+          typeof window !== "undefined" &&
+          "Notification" in window &&
+          Notification.permission === "granted"
+        ) {
           const prevClicks = existing.clickCount ?? 0;
           const nextClicks = updated.clickCount ?? 0;
           if (nextClicks > prevClicks) {
             new Notification(`HOT LEAD: ${updated.businessName}`, {
-              body: `Clicked your live Vercel website demo (${nextClicks}x)!`,
+              body: `Visited your live custom demo (${nextClicks}x)!`,
             });
-          } else if (!existing.replied && updated.replied) {
+          } else if (
+            !existing.replied &&
+            updated.replied &&
+            updated.emailStatus !== "BOUNCED" &&
+            updated.emailStatus !== "UNSUBSCRIBED"
+          ) {
             new Notification(`NEW BUYER SIGNAL: ${updated.businessName}`, {
               body:
                 updated.emailStatus === "MEETING_BOOKED"
-                  ? "Claimed website / booked a call!"
+                  ? "Claimed demo / booked a call!"
                   : "Replied to your outreach email!",
             });
           }
         }
 
-        const merged: LeadDTO = {
-          ...updated,
-          contactName: updated.contactName ?? existing.contactName ?? null,
-          contactTitle: updated.contactTitle ?? existing.contactTitle ?? null,
-          linkedinUrl: updated.linkedinUrl ?? existing.linkedinUrl ?? null,
-          openCount: updated.openCount ?? existing.openCount ?? 0,
-          lastOpenedAt: updated.lastOpenedAt ?? existing.lastOpenedAt ?? null,
-          clickCount: updated.clickCount ?? existing.clickCount ?? 0,
-          lastClickedAt: updated.lastClickedAt ?? existing.lastClickedAt ?? null,
-          websitePainPoints: updated.websitePainPoints ?? existing.websitePainPoints ?? null,
-          sequenceStep: updated.sequenceStep ?? existing.sequenceStep ?? 0,
-          draftReplySubject: updated.draftReplySubject ?? existing.draftReplySubject ?? null,
-          draftReplyBody: updated.draftReplyBody ?? existing.draftReplyBody ?? null,
-          proposal: updated.proposal ?? existing.proposal ?? null,
-          offerType: updated.offerType ?? existing.offerType,
-          targetCountry: updated.targetCountry ?? existing.targetCountry,
-          dealValue: updated.dealValue ?? existing.dealValue ?? 0,
-          dealStage: updated.dealStage ?? existing.dealStage ?? "",
-          privateNotes:
-            updated.privateNotes !== undefined ? updated.privateNotes : existing.privateNotes ?? null,
-        };
+        const merged = mergeLeadRecord(existing, updated);
         return prev.map((l) => (l.id === updated.id ? merged : l));
       }
       return [updated, ...prev];
     });
   }, []);
 
-  const fetchLeads = useCallback(async (silent = false) => {
-    try {
-      const res = await fetch("/api/leads", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load pipeline leads");
-      const data = (await res.json()) as {
-        leads: LeadDTO[];
-        integrations: IntegrationStatusSummary;
-        agencyName: string;
-        calendarBookingLink: string;
-        dueFollowUps: number;
-        sendDelaySeconds?: number;
-      };
-      setLeads(data.leads);
-      setIntegrations(data.integrations);
-      setAgencyName(data.agencyName);
-      setCalendarBookingLink(data.calendarBookingLink);
-      setDueFollowUps(data.dueFollowUps);
-      if (typeof data.sendDelaySeconds === "number") {
-        setSendDelaySeconds(data.sendDelaySeconds);
+  const upsertManyLeadsInState = useCallback((incoming: LeadDTO[]) => {
+    if (incoming.length === 0) return;
+    setLeads((prev) => {
+      const byId = new Map(prev.map((l) => [l.id, l]));
+      const prepended: LeadDTO[] = [];
+      for (const item of incoming) {
+        const existing = byId.get(item.id);
+        if (existing) {
+          byId.set(item.id, mergeLeadRecord(existing, item));
+        } else {
+          byId.set(item.id, item);
+          prepended.push(item);
+        }
       }
-    } catch (err) {
-      if (!silent) {
-        pushToast(
-          "error",
-          "Could not load pipeline",
-          err instanceof Error ? err.message : "Database error"
-        );
+      const updatedExisting = prev.map((l) => byId.get(l.id) ?? l);
+      return [...prepended, ...updatedExisting];
+    });
+  }, []);
+
+  const fetchLeads = useCallback(
+    async (silent = false) => {
+      try {
+        const res = await fetch("/api/leads", { cache: "no-store" });
+        if (!res.ok) throw new Error("Failed to load pipeline leads");
+        const data = (await res.json()) as {
+          leads: LeadDTO[];
+          integrations: IntegrationStatusSummary;
+          agencyName: string;
+          calendarBookingLink: string;
+          dueFollowUps: number;
+          sendDelaySeconds?: number;
+          plainTextColdMode?: boolean;
+          demoHostingMode?: "built_in" | "vercel_api";
+          defaultOfferType?: string;
+          defaultCountry?: string;
+        };
+
+        // Preserve any already-hydrated generatedHtml in memory across background refreshes
+        setLeads((prev) => {
+          const prevHtmlById = new Map<string, string>();
+          for (const p of prev) {
+            if (p.generatedHtml) prevHtmlById.set(p.id, p.generatedHtml);
+          }
+          return data.leads.map((incoming) => {
+            const cachedHtml = prevHtmlById.get(incoming.id);
+            if (cachedHtml && incoming.hasGeneratedHtml && !incoming.generatedHtml) {
+              return { ...incoming, generatedHtml: cachedHtml };
+            }
+            return incoming;
+          });
+        });
+
+        setIntegrations(data.integrations);
+        setAgencyName(data.agencyName);
+        setCalendarBookingLink(data.calendarBookingLink);
+        setDueFollowUps(data.dueFollowUps);
+        if (typeof data.sendDelaySeconds === "number") {
+          setSendDelaySeconds(data.sendDelaySeconds);
+        }
+        if (typeof data.plainTextColdMode === "boolean") {
+          setPlainTextColdMode(data.plainTextColdMode);
+        }
+        if (data.demoHostingMode === "built_in" || data.demoHostingMode === "vercel_api") {
+          setDemoHostingMode(data.demoHostingMode);
+        }
+        if (data.defaultOfferType) {
+          setDefaultOfferType(normalizeOfferTrack(data.defaultOfferType));
+        }
+        if (data.defaultCountry) {
+          setDefaultCountry(resolveLeadCountry(data.defaultCountry).code);
+        }
+      } catch (err) {
+        if (!silent) {
+          pushToast(
+            "error",
+            "Could not load pipeline",
+            err instanceof Error ? err.message : "Database error"
+          );
+        }
+      } finally {
+        setIsLoading(false);
       }
-    } finally {
-      setIsLoading(false);
-    }
-  }, [pushToast]);
+    },
+    [pushToast]
+  );
 
   // Initial fetch
   useEffect(() => {
     void fetchLeads();
   }, [fetchLeads]);
 
-  // Serverless-safe live sync (keeps Open Pixel, Demo Clicks & Replies fresh on Vercel)
+  // Lightweight visibility-aware background sync (45s when visible & idle; no duplicate 15s polling spam)
   useEffect(() => {
     const syncIfIdle = () => {
       if (
@@ -181,7 +293,7 @@ export function DashboardClient() {
       }
     };
 
-    const interval = setInterval(syncIfIdle, 15000);
+    const interval = setInterval(syncIfIdle, 45000);
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
         syncIfIdle();
@@ -250,7 +362,7 @@ export function DashboardClient() {
     };
   }, [upsertLeadInState]);
 
-  // Recompute dueFollowUps live when leads update
+  // Recompute dueFollowUps live when leads update (excluding paused, bounced & opted-out)
   useEffect(() => {
     const now = Date.now();
     setDueFollowUps(
@@ -258,6 +370,7 @@ export function DashboardClient() {
         (l) =>
           (l.emailStatus === "EMAILED" || l.emailStatus === "FOLLOW_UP_SENT") &&
           !l.replied &&
+          !l.sequencePaused &&
           l.sequenceStep < 4 &&
           l.followUpDueAt !== null &&
           new Date(l.followUpDueAt).getTime() <= now
@@ -273,6 +386,23 @@ export function DashboardClient() {
       return next;
     });
   };
+
+  // Lazy-load full generatedHtml on demand when opening the Inspector Drawer
+  const handleHydrateLeadHtml = useCallback(
+    async (leadId: string) => {
+      try {
+        const res = await fetch(`/api/leads/${leadId}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { lead?: LeadDTO };
+        if (data.lead) {
+          upsertLeadInState(data.lead);
+        }
+      } catch {
+        // Silent retry available in UI
+      }
+    },
+    [upsertLeadInState]
+  );
 
   const handleBuildLead = async (leadId: string): Promise<LeadDTO | null> => {
     setLeadBusy(leadId, "AI Building...");
@@ -302,7 +432,7 @@ export function DashboardClient() {
   };
 
   const handleDeployLead = async (leadId: string): Promise<LeadDTO | null> => {
-    setLeadBusy(leadId, "Deploying...");
+    setLeadBusy(leadId, "Publishing...");
     try {
       const res = await fetch("/api/deploy/vercel", {
         method: "POST",
@@ -316,7 +446,7 @@ export function DashboardClient() {
         error?: string;
       };
       if (!res.ok || !data.lead) {
-        throw new Error(data.error || "Live deployment failed");
+        throw new Error(data.error || "Live publishing failed");
       }
       upsertLeadInState(data.lead);
       pushToast(
@@ -339,7 +469,11 @@ export function DashboardClient() {
 
   const handleSendOutreach = async (
     leadId: string,
-    options?: { respectBusinessHours?: boolean }
+    options?: {
+      respectBusinessHours?: boolean;
+      subjectOverride?: string;
+      bodyOverride?: string;
+    }
   ): Promise<{ lead: LeadDTO | null; deferred?: boolean }> => {
     setLeadBusy(leadId, "Sending Email...");
     try {
@@ -349,6 +483,8 @@ export function DashboardClient() {
         body: JSON.stringify({
           leadId,
           respectBusinessHours: Boolean(options?.respectBusinessHours),
+          ...(options?.subjectOverride ? { subjectOverride: options.subjectOverride } : {}),
+          ...(options?.bodyOverride ? { bodyOverride: options.bodyOverride } : {}),
         }),
       });
       const data = (await res.json()) as {
@@ -372,7 +508,7 @@ export function DashboardClient() {
       pushToast(
         "success",
         `Live email sent to ${data.lead.businessName}`,
-        `Delivered via ${data.provider} · 24h auto follow-up queued`
+        `Delivered via ${data.provider} · Day-3 follow-up scheduled`
       );
       return { lead: data.lead };
     } catch (err) {
@@ -381,6 +517,10 @@ export function DashboardClient() {
     } finally {
       setLeadBusy(leadId, null);
     }
+  };
+
+  const handleOpenManualOutreachPreview = async (leadId: string) => {
+    setPreviewOutreachLeadId(leadId);
   };
 
   const runAutoPipelineForLeads = async (targets: LeadDTO[]) => {
@@ -397,7 +537,7 @@ export function DashboardClient() {
     pushToast(
       "info",
       `Full Autopilot Started (${targets.length} lead${targets.length === 1 ? "" : "s"})`,
-      "Running AI Analysis → Build Website → Go Live → Outreach Email automatically."
+      "Running AI Analysis → Build Website → Publish Live Demo → Outreach Email automatically."
     );
 
     try {
@@ -415,9 +555,10 @@ export function DashboardClient() {
         });
 
         let sentEmailThisTurn = false;
+        const alreadyBuilt = Boolean(current.hasGeneratedHtml || current.generatedHtml);
 
         // Stages 3 & 4: AI Analysis + Build Website
-        if (!current.generatedHtml) {
+        if (!alreadyBuilt) {
           const built = await handleBuildLead(current.id);
           if (!built) {
             await new Promise((r) => setTimeout(r, 800));
@@ -429,7 +570,7 @@ export function DashboardClient() {
 
         if (stopAutoRef.current) break;
 
-        // Stage 5: Go Live on Vercel
+        // Stage 5: Publish Live Demo
         if (!current.demoUrl) {
           const live = await handleDeployLead(current.id);
           if (!live) {
@@ -442,8 +583,8 @@ export function DashboardClient() {
 
         if (stopAutoRef.current) break;
 
-        // Stage 6: Live Outreach Email (only when a real email exists; respects Prime Hours setting)
-        if (current.emailStatus === "NOT_SENT") {
+        // Stage 6: Live Outreach Email (respects Prime Hours setting)
+        if (current.emailStatus === "NOT_SENT" && !current.sequencePaused) {
           if (current.extractedEmail) {
             const sentResult = await handleSendOutreach(current.id, {
               respectBusinessHours: true,
@@ -467,7 +608,6 @@ export function DashboardClient() {
 
         if (i < targets.length - 1 && !stopAutoRef.current) {
           if (sentEmailThisTurn && sendDelaySeconds > 0) {
-            // Human-jittered smart send pacing (±15%) to protect domain reputation
             const jitter = 0.85 + Math.random() * 0.3;
             const totalMs = Math.round(sendDelaySeconds * 1000 * jitter);
             const endAt = Date.now() + totalMs;
@@ -519,8 +659,8 @@ export function DashboardClient() {
     requireEmail: boolean;
     source: "google_maps" | "linkedin";
     roleFilter: "all" | "founder_owner" | "ceo_president" | "doctor_practice" | "partner_director";
-    offerType: "website" | "erp_system" | "ai_automation" | "client_portal";
-    targetCountry: "us" | "ca" | "gb" | "au" | "ae";
+    offerType: OfferTrack;
+    targetCountry: TargetCountryCode;
   }) => {
     setIsScraping(true);
     let scrapedLeads: LeadDTO[] = [];
@@ -555,9 +695,7 @@ export function DashboardClient() {
       }
 
       scrapedLeads = data.leads;
-      for (const l of data.leads) {
-        upsertLeadInState(l);
-      }
+      upsertManyLeadsInState(data.leads);
 
       const skipNotes: string[] = [];
       if (data.duplicatesSkipped) skipNotes.push(`${data.duplicatesSkipped} duplicate(s)`);
@@ -577,7 +715,7 @@ export function DashboardClient() {
         );
       }
       if (data.warning) {
-        pushToast("info", "Google Places / SerpApi Notice", data.warning);
+        pushToast("info", "Lead Discovery Notice", data.warning);
       }
     } catch (err) {
       pushToast(
@@ -598,25 +736,30 @@ export function DashboardClient() {
   };
 
   const handleRunFullAutopilot = async () => {
-    const pending = leads.filter(
-      (l) =>
+    const pending = leads.filter((l) => {
+      const isBuilt = Boolean(l.hasGeneratedHtml || l.generatedHtml);
+      return (
         Boolean(l.extractedEmail) &&
-        (!l.generatedHtml || !l.demoUrl || l.emailStatus === "NOT_SENT")
-    );
+        !l.sequencePaused &&
+        l.emailStatus !== "BOUNCED" &&
+        l.emailStatus !== "UNSUBSCRIBED" &&
+        (!isBuilt || !l.demoUrl || l.emailStatus === "NOT_SENT")
+      );
+    });
     if (pending.length === 0) {
       pushToast(
         "info",
-        "All leads with email are processed",
-        "Leads without an email are skipped automatically to save AI & Vercel quota."
+        "All eligible leads are processed",
+        "Leads without an email, paused, bounced, or opted-out are skipped automatically."
       );
       return;
     }
 
-    // Priority: (1) live waiting for email, (2) built waiting for deploy, (3) unbuilt with email
+    // Priority: (1) live waiting for email, (2) built waiting for publish, (3) unbuilt with email
     const sorted = [...pending].sort((a, b) => {
       const score = (l: LeadDTO) => {
         if (l.demoUrl && l.emailStatus === "NOT_SENT") return 3;
-        if (l.generatedHtml && !l.demoUrl) return 2;
+        if ((l.hasGeneratedHtml || l.generatedHtml) && !l.demoUrl) return 2;
         return 1;
       };
       return score(b) - score(a);
@@ -635,62 +778,58 @@ export function DashboardClient() {
       const data = (await res.json()) as { lead?: LeadDTO; error?: string };
       if (!res.ok || !data.lead) throw new Error(data.error || "Could not update email");
       upsertLeadInState(data.lead);
-      pushToast("success", "Saved verified email", email);
+      pushToast(
+        "success",
+        email ? "Saved verified email" : "Cleared email address",
+        email || "Lead email removed."
+      );
     } catch (err) {
       pushToast("error", "Email Update Failed", err instanceof Error ? err.message : "Error");
     }
   };
 
-  const handleRunFollowUpCron = useCallback(async (silent = false) => {
-    setIsRunningCron(true);
-    try {
-      const res = await fetch("/api/cron/follow-up", { method: "POST" });
-      const data = (await res.json()) as { processedCount?: number; error?: string };
-      if (!res.ok) throw new Error(data.error || "Cron run failed");
-      await fetchLeads();
-      if (!silent || (data.processedCount ?? 0) > 0) {
-        pushToast(
-          "success",
-          "24-Hour Follow-Up Sweep Complete",
-          data.processedCount
-            ? `Sent ${data.processedCount} live follow-up email(s).`
-            : "No emailed leads have crossed the 24-hour follow-up threshold yet."
-        );
+  // Dashboard-facing sweep route (never blocked by CRON_SECRET)
+  const handleRunFollowUpCron = useCallback(
+    async (silent = false) => {
+      setIsRunningCron(true);
+      try {
+        const res = await fetch("/api/outreach/sweep", { method: "POST" });
+        const data = (await res.json()) as {
+          processedCount?: number;
+          repliesSynced?: number;
+          deferredOffHours?: number;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(data.error || "Sequence sweep failed");
+        await fetchLeads(true);
+        if (!silent || (data.processedCount ?? 0) > 0 || (data.repliesSynced ?? 0) > 0) {
+          const notes: string[] = [];
+          if (data.processedCount) notes.push(`Sent ${data.processedCount} follow-up(s)`);
+          if (data.repliesSynced) notes.push(`Synced ${data.repliesSynced} reply/replies`);
+          if (data.deferredOffHours)
+            notes.push(`${data.deferredOffHours} deferred (outside business hours)`);
+          pushToast(
+            "success",
+            "Sequence Sweep Complete",
+            notes.length > 0
+              ? notes.join(" · ")
+              : "No active leads are due for their next Day-3 / Day-6 / Day-10 touch yet."
+          );
+        }
+      } catch (err) {
+        if (!silent) {
+          pushToast(
+            "error",
+            "Sequence Sweep Error",
+            err instanceof Error ? err.message : "Error"
+          );
+        }
+      } finally {
+        setIsRunningCron(false);
       }
-    } catch (err) {
-      if (!silent) {
-        pushToast("error", "Follow-Up Cron Error", err instanceof Error ? err.message : "Error");
-      }
-    } finally {
-      setIsRunningCron(false);
-    }
-  }, [fetchLeads, pushToast]);
-
-  // Automatic 24-hour follow-up runner (works in both Desktop App & Web without external cron)
-  useEffect(() => {
-    if (
-      dueFollowUps > 0 &&
-      integrations &&
-      integrations.emailSender !== "unconfigured" &&
-      !isRunningCron &&
-      !autoCronTriggeredRef.current
-    ) {
-      autoCronTriggeredRef.current = true;
-      void handleRunFollowUpCron(true);
-    }
-    if (dueFollowUps === 0) {
-      autoCronTriggeredRef.current = false;
-    }
-  }, [dueFollowUps, integrations, isRunningCron, handleRunFollowUpCron]);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      if (integrations && integrations.emailSender !== "unconfigured") {
-        void handleRunFollowUpCron(true);
-      }
-    }, 15 * 60 * 1000);
-    return () => clearInterval(timer);
-  }, [integrations, handleRunFollowUpCron]);
+    },
+    [fetchLeads, pushToast]
+  );
 
   const handleSyncReplies = async () => {
     if (
@@ -714,8 +853,8 @@ export function DashboardClient() {
       if ((data.newReplies ?? 0) > 0) {
         pushToast(
           "success",
-          `Synced ${data.newReplies} New Prospect Repl${data.newReplies === 1 ? "y" : "ies"}!`,
-          "Follow-ups auto-stopped & AI reply drafts prepared in Thread."
+          `Synced ${data.newReplies} New Inbox Event${data.newReplies === 1 ? "" : "s"}!`,
+          "Follow-ups updated & AI reply drafts prepared in Thread."
         );
       } else {
         pushToast(
@@ -768,8 +907,11 @@ export function DashboardClient() {
       (l) =>
         (l.openCount ?? 0) > 0 &&
         !l.replied &&
+        !l.sequencePaused &&
         l.emailStatus !== "REPLIED" &&
         l.emailStatus !== "MEETING_BOOKED" &&
+        l.emailStatus !== "BOUNCED" &&
+        l.emailStatus !== "UNSUBSCRIBED" &&
         l.sequenceStep >= 1 &&
         l.sequenceStep < 4 &&
         Boolean(l.extractedEmail) &&
@@ -779,7 +921,7 @@ export function DashboardClient() {
       pushToast(
         "info",
         "No Hot Openers Ready",
-        "All opened prospects have either replied or completed Step 4/4."
+        "All opened prospects have either replied, paused, or completed Step 4/4."
       );
       return;
     }
@@ -846,7 +988,7 @@ export function DashboardClient() {
     body: string,
     markMeetingBooked = false
   ) => {
-    setLeadBusy(leadId, "Sending Reply...");
+    setLeadBusy(leadId, "Sending Email...");
     try {
       const res = await fetch("/api/outreach/send-reply", {
         method: "POST",
@@ -855,16 +997,16 @@ export function DashboardClient() {
       });
       const data = (await res.json()) as { lead?: LeadDTO; provider?: string; error?: string };
       if (!res.ok || !data.lead) {
-        throw new Error(data.error || "Failed to send reply");
+        throw new Error(data.error || "Failed to send email");
       }
       upsertLeadInState(data.lead);
       pushToast(
         "success",
-        `Reply Sent to ${data.lead.businessName}`,
+        `Email Sent to ${data.lead.businessName}`,
         `Delivered in thread via ${data.provider}`
       );
     } catch (err) {
-      pushToast("error", "Send Reply Failed", err instanceof Error ? err.message : "Error");
+      pushToast("error", "Send Email Failed", err instanceof Error ? err.message : "Error");
     } finally {
       setLeadBusy(leadId, null);
     }
@@ -907,8 +1049,8 @@ export function DashboardClient() {
   const handleUpdateLeadPitch = async (
     leadId: string,
     updates: {
-      offerType?: "website" | "erp_system" | "ai_automation" | "client_portal";
-      targetCountry?: "us" | "ca" | "gb" | "au" | "ae";
+      offerType?: OfferTrack;
+      targetCountry?: TargetCountryCode;
     }
   ) => {
     try {
@@ -947,17 +1089,44 @@ export function DashboardClient() {
       const data = (await res.json()) as { lead?: LeadDTO; error?: string };
       if (!res.ok || !data.lead) throw new Error(data.error || "Failed to save CRM details");
       upsertLeadInState(data.lead);
+      const currency = resolveLeadCountry(data.lead.targetCountry, data.lead.city).currencySymbol;
       pushToast(
         "success",
         updates.dealStage === "WON"
           ? `Closed Won: ${data.lead.businessName}!`
           : "CRM Deal Saved",
         data.lead.dealValue
-          ? `Deal value: $${data.lead.dealValue.toLocaleString()}`
+          ? `Deal value: ${currency}${data.lead.dealValue.toLocaleString()}`
           : "Pipeline stage & notes updated."
       );
     } catch (err) {
       pushToast("error", "CRM Update Failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
+  const handleUpdateLeadDetails = async (leadId: string, updates: LeadDetailUpdates) => {
+    try {
+      const res = await fetch(`/api/leads/${leadId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(updates),
+      });
+      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      if (!res.ok || !data.lead) throw new Error(data.error || "Failed to update lead");
+      upsertLeadInState(data.lead);
+      if (updates.sequencePaused !== undefined) {
+        pushToast(
+          "info",
+          updates.sequencePaused ? "Sequence Paused" : "Sequence Resumed",
+          updates.sequencePaused
+            ? `Automatic follow-ups paused for ${data.lead.businessName}.`
+            : `Automatic follow-ups resumed for ${data.lead.businessName}.`
+        );
+      } else {
+        pushToast("success", "Lead Updated", data.lead.businessName);
+      }
+    } catch (err) {
+      pushToast("error", "Update Failed", err instanceof Error ? err.message : "Error");
     }
   };
 
@@ -972,7 +1141,29 @@ export function DashboardClient() {
     }
   };
 
+  const handleBulkDeleteLeads = async (leadIds: string[]) => {
+    if (leadIds.length === 0) return;
+    try {
+      const params = new URLSearchParams({ ids: leadIds.join(",") });
+      const res = await fetch(`/api/leads?${params.toString()}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to delete selected leads");
+      const removeSet = new Set(leadIds);
+      setLeads((prev) => prev.filter((l) => !removeSet.has(l.id)));
+      if (inspectedLeadId && removeSet.has(inspectedLeadId)) {
+        setInspectedLeadId(null);
+      }
+      pushToast(
+        "success",
+        `Deleted ${leadIds.length} Lead${leadIds.length === 1 ? "" : "s"}`,
+        "Removed selected leads and cleaned up tracking records."
+      );
+    } catch (err) {
+      pushToast("error", "Bulk Delete Failed", err instanceof Error ? err.message : "Error");
+    }
+  };
+
   const inspectedLead = leads.find((l) => l.id === inspectedLeadId) ?? null;
+  const previewOutreachLead = leads.find((l) => l.id === previewOutreachLeadId) ?? null;
 
   const missingApis: string[] = [];
   if (integrations) {
@@ -981,12 +1172,16 @@ export function DashboardClient() {
     if (integrations.emailSender === "unconfigured") missingApis.push("Resend or SMTP");
   }
 
+  const builtCount = leads.filter((l) => Boolean(l.hasGeneratedHtml || l.generatedHtml)).length;
   const liveDemosCount = leads.filter((l) => Boolean(l.demoUrl)).length;
   const emailedCount = leads.filter((l) => l.emailStatus !== "NOT_SENT").length;
   const openedLeadsCount = leads.filter((l) => (l.openCount ?? 0) > 0).length;
   const clickedLeadsCount = leads.filter((l) => (l.clickCount ?? 0) > 0).length;
   const repliedCount = leads.filter(
-    (l) => l.replied || l.emailStatus === "REPLIED" || l.emailStatus === "MEETING_BOOKED"
+    (l) =>
+      l.emailStatus !== "BOUNCED" &&
+      l.emailStatus !== "UNSUBSCRIBED" &&
+      (l.replied || l.emailStatus === "REPLIED" || l.emailStatus === "MEETING_BOOKED")
   ).length;
   const bookedCount = leads.filter((l) => l.emailStatus === "MEETING_BOOKED").length;
 
@@ -1015,7 +1210,7 @@ export function DashboardClient() {
                   </span>
                   . Add <strong className="text-white">{missingApis.join(", ")}</strong> to unlock{" "}
                   {missingApis.length === 1 && integrations?.emailSender === "unconfigured"
-                    ? "Stages 6–8 (Cold Outreach Email, AI Replies & 24h Auto Follow-Up)."
+                    ? "Stages 6–8 (Cold Outreach Email, AI Replies & Sequence Follow-Ups)."
                     : "all remaining automated pipeline stages."}
                 </p>
               </div>
@@ -1050,7 +1245,12 @@ export function DashboardClient() {
         />
 
         {/* Lead Finder Control Panel */}
-        <LeadFinderPanel isScraping={isScraping} onGenerateLeads={handleGenerateLeads} />
+        <LeadFinderPanel
+          isScraping={isScraping}
+          defaultOfferType={defaultOfferType}
+          defaultCountry={defaultCountry}
+          onGenerateLeads={handleGenerateLeads}
+        />
 
         {/* Agency Telemetry KPI Strip */}
         <section className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
@@ -1063,23 +1263,25 @@ export function DashboardClient() {
               accent: "text-zinc-200",
             },
             {
-              label: "Live on Vercel",
+              label: demoHostingMode === "vercel_api" ? "Live on Vercel" : "Live Demos",
               value: liveDemosCount,
-              sub: `${leads.filter((l) => Boolean(l.generatedHtml)).length} AI sites built`,
+              sub: `${builtCount} AI sites built`,
               icon: Globe,
               accent: "text-[#FB923C]",
             },
             {
               label: "Outreach Sent",
               value: emailedCount,
-              sub: `${dueFollowUps} due for 24h bump`,
+              sub: `${dueFollowUps} due for follow-up`,
               icon: Mail,
               accent: "text-blue-400",
             },
             {
-              label: "Emails Opened",
-              value: openedLeadsCount,
-              sub: `${emailedCount > 0 ? Math.round((openedLeadsCount / emailedCount) * 100) : 0}% open · ${clickedLeadsCount} clicked`,
+              label: plainTextColdMode ? "Demo Visits" : "Emails Opened",
+              value: plainTextColdMode ? clickedLeadsCount : openedLeadsCount,
+              sub: plainTextColdMode
+                ? `Plain-Text Mode · ${openedLeadsCount} legacy opens`
+                : `${emailedCount > 0 ? Math.round((openedLeadsCount / emailedCount) * 100) : 0}% open · ${clickedLeadsCount} visited`,
               icon: Eye,
               accent: "text-cyan-400",
             },
@@ -1096,7 +1298,7 @@ export function DashboardClient() {
             {
               label: "Meetings Booked",
               value: bookedCount,
-              sub: "Autonomous closes",
+              sub: "Booked & claimed",
               icon: CalendarCheck2,
               accent: "text-[#34D399]",
             },
@@ -1156,8 +1358,8 @@ export function DashboardClient() {
 
           {activityLogs.length === 0 ? (
             <p className="rounded-xl border border-white/[0.05] bg-[#0B0B0F] px-3.5 py-2.5 font-mono text-[11px] text-zinc-500">
-              Listening for live events — run a lead search, AI build, Vercel deployment, or receive
-              an inbound email reply webhook to watch live telemetry stream here.
+              Listening for live events — run a lead search, AI build, live demo publish, or sync
+              inbox replies to watch telemetry stream here.
             </p>
           ) : (
             <div className="max-h-36 space-y-1.5 overflow-y-auto rounded-xl border border-white/[0.05] bg-[#0B0B0F] p-3 font-mono text-[11px]">
@@ -1190,13 +1392,14 @@ export function DashboardClient() {
           )}
         </section>
 
-        {/* Live Leads Table / Cards */}
+        {/* Live Leads Table / Cards / Kanban */}
         <LeadTableAndCards
           leads={leads}
           isLoading={isLoading}
           isScraping={isScraping}
           busyLeadIds={busyLeadIds}
           dueFollowUps={dueFollowUps}
+          demoHostingMode={demoHostingMode}
           isRunningCron={isRunningCron}
           isSyncingReplies={isSyncingReplies}
           isAutoRunning={isAutoRunning}
@@ -1212,37 +1415,59 @@ export function DashboardClient() {
           onDeployLead={async (id) => {
             await handleDeployLead(id);
           }}
-          onSendOutreach={async (id) => {
-            await handleSendOutreach(id);
-          }}
+          onSendOutreach={handleOpenManualOutreachPreview}
           onSendNextStep={async (id) => {
             await handleSendNextStep(id);
           }}
           onDeleteLead={handleDeleteLead}
+          onBulkDeleteLeads={handleBulkDeleteLeads}
           onRunFollowUpCron={() => handleRunFollowUpCron(false)}
           onSyncReplies={handleSyncReplies}
           onFollowUpHotOpeners={handleFollowUpHotOpeners}
           onRunFullAutopilot={handleRunFullAutopilot}
           onStopAutopilot={handleStopAutopilot}
           onOpenCsvImport={() => setCsvModalOpen(true)}
+          onOpenAddLead={() => setAddLeadModalOpen(true)}
           onUpdateLeadCrm={handleUpdateLeadCrm}
         />
       </main>
+
+      {/* Manual Single-Lead Creation Modal */}
+      <AddLeadModal
+        open={addLeadModalOpen}
+        defaultOfferType={defaultOfferType}
+        defaultCountry={defaultCountry}
+        onClose={() => setAddLeadModalOpen(false)}
+        onCreated={(lead) => {
+          upsertLeadInState(lead);
+          pushToast("success", `Added ${lead.businessName}`, "Ready for AI Build & Outreach.");
+        }}
+      />
+
+      {/* Preview-Before-Send Modal for Manual Cold Outreach */}
+      <EmailPreviewModal
+        lead={previewOutreachLead}
+        onClose={() => setPreviewOutreachLeadId(null)}
+        onConfirmSend={async (leadId, overrides) => {
+          const result = await handleSendOutreach(leadId, overrides);
+          if (!result.lead) {
+            throw new Error("Could not deliver outreach email. Check the notification for details.");
+          }
+        }}
+      />
 
       {/* Bulk CSV / Apollo / Sales Navigator Importer Modal */}
       <CsvImportModal
         open={csvModalOpen}
         onClose={() => setCsvModalOpen(false)}
         onImported={(importedLeads, summary) => {
-          for (const l of importedLeads) {
-            upsertLeadInState(l);
-          }
+          upsertManyLeadsInState(importedLeads);
           pushToast(
             "success",
             `Imported ${summary.importedCount} CSV Lead${summary.importedCount === 1 ? "" : "s"}`,
             summary.duplicatesSkipped > 0
               ? `Skipped ${summary.duplicatesSkipped} duplicate(s). Ready for Autopilot!`
-              : "Ready for AI Build, Deploy & Primary-Inbox Outreach!"
+              : "Ready for AI Build, Live Demo & Primary-Inbox Outreach!"
           );
         }}
       />
@@ -1254,15 +1479,14 @@ export function DashboardClient() {
         calendarBookingLink={calendarBookingLink}
         busyLabel={inspectedLead ? busyLeadIds[inspectedLead.id] : undefined}
         onClose={() => setInspectedLeadId(null)}
+        onHydrateLeadHtml={handleHydrateLeadHtml}
         onBuildLead={async (id) => {
           await handleBuildLead(id);
         }}
         onDeployLead={async (id) => {
           await handleDeployLead(id);
         }}
-        onSendOutreach={async (id) => {
-          await handleSendOutreach(id);
-        }}
+        onSendOutreach={handleOpenManualOutreachPreview}
         onSendNextStep={async (id) => {
           await handleSendNextStep(id);
         }}
@@ -1271,10 +1495,11 @@ export function DashboardClient() {
         onUpdateEmail={handleUpdateEmail}
         onUpdateLeadPitch={handleUpdateLeadPitch}
         onUpdateLeadCrm={handleUpdateLeadCrm}
+        onUpdateLeadDetails={handleUpdateLeadDetails}
       />
 
       {/* Toast Stack */}
-      <div className="fixed bottom-4 right-4 z-50 flex w-full max-w-sm flex-col gap-2">
+      <div className="fixed bottom-4 left-4 right-4 z-50 flex flex-col gap-2 sm:left-auto sm:w-full sm:max-w-sm">
         {toasts.map((toast) => (
           <div
             key={toast.id}

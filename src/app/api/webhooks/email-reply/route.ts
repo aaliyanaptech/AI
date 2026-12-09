@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { ConfigurationError, generateSalesAgentReply } from "@/lib/ai-builder";
 import { sendHotLeadAlertEmail } from "@/lib/alerts";
-import { getLeadContactName } from "@/lib/contact-name";
+import { getLeadContactMetaById } from "@/lib/contact-name";
 import { sendTransactionalEmail } from "@/lib/email-sender";
+import { getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
 import { normalizeOfferTrack, resolveLeadCountry } from "@/lib/offer-country";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
 
     if (!lead && senderEmail) {
       lead = await prisma.lead.findFirst({
-        where: { extractedEmail: senderEmail },
+        where: { extractedEmail: { equals: senderEmail, mode: "insensitive" } },
         include: { emails: { orderBy: { createdAt: "asc" } } },
         orderBy: { updatedAt: "desc" },
       });
@@ -109,13 +110,59 @@ export async function POST(req: NextRequest) {
       where: { id: lead.id },
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });
-    const serializedBeforeReply = serializeLead(refreshed);
+    const serializedBeforeReply = serializeLead(refreshed, { includeHtml: false });
     emitRealtimeEvent({ type: "lead:updated", lead: serializedBeforeReply });
 
     const demoUrl = refreshed.demoUrl || "";
+    const isExplicitOptOut =
+      /\b(unsubscribe|remove me|take me off|stop emailing|do not contact|opt out|no thanks|not interested)\b/i.test(
+        `${inboundSubject} ${inboundText}`
+      );
 
     // 2. Live Autonomous AI Sales Agent
-    const contactName = await getLeadContactName(refreshed.id).catch(() => null);
+    const [meta, tSummary] = await Promise.all([
+      getLeadContactMetaById(refreshed.id).catch(() => null),
+      getLeadTrackingSummary(refreshed.id).catch(() => null),
+    ]);
+    const contactName = meta?.contactName || null;
+
+    if (isExplicitOptOut) {
+      const unsubLead = await prisma.lead.update({
+        where: { id: lead.id },
+        data: {
+          replied: true,
+          emailStatus: "UNSUBSCRIBED",
+          unsubscribedAt: new Date(),
+          sequencePaused: true,
+          followUpDueAt: null,
+          draftReplySubject: null,
+          draftReplyBody: null,
+        },
+        include: { emails: { orderBy: { createdAt: "asc" } } },
+      });
+      const dto = serializeLead(unsubLead, { includeHtml: false });
+      dto.contactName = meta?.contactName ?? null;
+      dto.contactTitle = meta?.contactTitle ?? null;
+      dto.linkedinUrl = meta?.linkedinUrl ?? null;
+      dto.openCount = tSummary?.openCount ?? 0;
+      dto.clickCount = tSummary?.clickCount ?? 0;
+      emitRealtimeEvent({ type: "lead:updated", lead: dto });
+      emitRealtimeEvent({ type: "stage", stage: null });
+      emitActivityLog({
+        stage: 7,
+        level: "warning",
+        leadId: dto.id,
+        message: `${dto.businessName} opted out / not interested — sequence stopped & zero auto-pitch sent.`,
+      });
+      return NextResponse.json({
+        success: true,
+        intent: "NOT_INTERESTED",
+        meetingBooked: false,
+        autoReplied: false,
+        lead: dto,
+      });
+    }
+
     const agentOutput = await generateSalesAgentReply({
       lead: {
         businessName: refreshed.businessName,
@@ -145,7 +192,44 @@ export async function POST(req: NextRequest) {
       settings,
     });
 
-    // 3. Deliver live AI response email
+    if (agentOutput.intent === "NOT_INTERESTED") {
+      const unsubLead = await prisma.lead.update({
+        where: { id: lead.id },
+        data: {
+          replied: true,
+          emailStatus: "UNSUBSCRIBED",
+          unsubscribedAt: new Date(),
+          sequencePaused: true,
+          followUpDueAt: null,
+          draftReplySubject: null,
+          draftReplyBody: null,
+        },
+        include: { emails: { orderBy: { createdAt: "asc" } } },
+      });
+      const dto = serializeLead(unsubLead, { includeHtml: false });
+      dto.contactName = meta?.contactName ?? null;
+      dto.contactTitle = meta?.contactTitle ?? null;
+      dto.linkedinUrl = meta?.linkedinUrl ?? null;
+      dto.openCount = tSummary?.openCount ?? 0;
+      dto.clickCount = tSummary?.clickCount ?? 0;
+      emitRealtimeEvent({ type: "lead:updated", lead: dto });
+      emitRealtimeEvent({ type: "stage", stage: null });
+      emitActivityLog({
+        stage: 7,
+        level: "warning",
+        leadId: dto.id,
+        message: `${dto.businessName} replied NOT_INTERESTED — sequence stopped & zero follow-up pitch sent.`,
+      });
+      return NextResponse.json({
+        success: true,
+        intent: "NOT_INTERESTED",
+        meetingBooked: false,
+        autoReplied: false,
+        lead: dto,
+      });
+    }
+
+    // 3. Deliver live AI response email (only for genuinely interested/question/booking replies)
     const delivery = await sendTransactionalEmail({
       to: prospectEmail,
       subject: agentOutput.replySubject,
@@ -176,6 +260,7 @@ export async function POST(req: NextRequest) {
         replied: true,
         emailStatus: isMeetingBooked ? "MEETING_BOOKED" : "REPLIED",
         pipelineStage: isMeetingBooked ? 8 : Math.max(refreshed.pipelineStage, 7),
+        followUpDueAt: null,
         ...(isMeetingBooked
           ? {
               meetingBookedAt: new Date(),
@@ -187,7 +272,14 @@ export async function POST(req: NextRequest) {
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });
 
-    const dto = serializeLead(updated);
+    const dto = serializeLead(updated, { includeHtml: false });
+    dto.contactName = meta?.contactName ?? null;
+    dto.contactTitle = meta?.contactTitle ?? null;
+    dto.linkedinUrl = meta?.linkedinUrl ?? null;
+    dto.openCount = tSummary?.openCount ?? 0;
+    dto.lastOpenedAt = tSummary?.lastOpenedAt ?? null;
+    dto.clickCount = tSummary?.clickCount ?? 0;
+    dto.lastClickedAt = tSummary?.lastClickedAt ?? null;
     emitRealtimeEvent({ type: "lead:updated", lead: dto });
     emitRealtimeEvent({ type: "stage", stage: null });
     emitActivityLog({

@@ -40,14 +40,17 @@ export function PipelineStepper({
       case 3:
         return leads.filter((l) => Boolean(l.aiAudit)).length;
       case 4:
-        return leads.filter((l) => Boolean(l.generatedHtml)).length;
+        return leads.filter((l) => Boolean(l.hasGeneratedHtml || l.generatedHtml)).length;
       case 5:
         return leads.filter((l) => Boolean(l.demoUrl)).length;
       case 6:
         return leads.filter((l) => l.emailStatus !== "NOT_SENT").length;
       case 7:
         return leads.filter(
-          (l) => l.replied || l.emailStatus === "REPLIED" || l.emailStatus === "MEETING_BOOKED"
+          (l) =>
+            l.emailStatus !== "BOUNCED" &&
+            l.emailStatus !== "UNSUBSCRIBED" &&
+            (l.replied || l.emailStatus === "REPLIED" || l.emailStatus === "MEETING_BOOKED")
         ).length;
       case 8:
         return leads.filter(
@@ -99,7 +102,7 @@ export function PipelineStepper({
           <div className="pointer-events-none absolute left-8 right-8 top-5 h-[2px] bg-white/[0.07]" />
           <div
             className="pointer-events-none absolute left-8 top-5 h-[2px] bg-gradient-to-r from-[#10B981] via-[#F97316] to-[#FB923C] transition-all duration-500"
-            style={{ width: `calc(${progressPercent}% - 2rem)` }}
+            style={{ width: `calc((100% - 4rem) * ${progressPercent / 100})` }}
           />
 
           <div className="relative grid grid-cols-8 gap-2">
@@ -118,7 +121,7 @@ export function PipelineStepper({
                   title={`${item.stage}. ${item.label}: ${item.description}`}
                   className={`group flex flex-col items-center rounded-xl p-2 text-center transition ${
                     isSelected
-                      ? "bg-[#F97316]/12 ring-1 ring-[#F97316]/50"
+                      ? "bg-[#F97316]/15 ring-1 ring-[#F97316]/50"
                       : "hover:bg-white/[0.03]"
                   }`}
                 >
