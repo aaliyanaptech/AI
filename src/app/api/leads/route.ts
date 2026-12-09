@@ -101,9 +101,14 @@ export async function GET() {
         },
         orderBy: { createdAt: "desc" },
       }),
-      prisma.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM "Lead" WHERE "generatedHtml" IS NOT NULL AND "generatedHtml" <> ''
-      `.catch(() => []),
+      prisma.lead
+        .findMany({
+          where: {
+            AND: [{ generatedHtml: { not: null } }, { generatedHtml: { not: "" } }],
+          },
+          select: { id: true },
+        })
+        .catch(() => []),
       getEffectiveSettings(),
       getDefaultEmailAccount(),
       getLeadContactMetaMap().catch(() => new Map()),

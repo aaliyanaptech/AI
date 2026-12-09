@@ -25,18 +25,28 @@ export function serializeLead(
 ): LeadDTO {
   const emails = lead.emails ?? [];
   const outboundCount = emails.filter((e) => e.direction === "OUTBOUND").length;
+
+  // Self-heal status if outbound emails exist on a lead still marked NOT_SENT
+  const rawStatus = lead.emailStatus as EmailStatus;
+  const effectiveEmailStatus: EmailStatus =
+    rawStatus === "NOT_SENT" && outboundCount > 0
+      ? outboundCount >= 2
+        ? "FOLLOW_UP_SENT"
+        : "EMAILED"
+      : rawStatus;
+
   const effectiveSequenceStep =
-    lead.sequenceStep > 0
-      ? lead.sequenceStep
-      : lead.emailStatus === "NOT_SENT"
-        ? 0
-        : Math.min(4, Math.max(1, outboundCount || (lead.emailStatus === "FOLLOW_UP_SENT" ? 2 : 1)));
+    effectiveEmailStatus === "NOT_SENT"
+      ? 0
+      : lead.sequenceStep > 0
+        ? lead.sequenceStep
+        : Math.min(4, Math.max(1, outboundCount || (effectiveEmailStatus === "FOLLOW_UP_SENT" ? 2 : 1)));
 
   const includeHtml = options?.includeHtml !== false;
   const hasHtml =
     options?.hasGeneratedHtml !== undefined
-      ? options.hasGeneratedHtml
-      : Boolean(lead.generatedHtml && lead.generatedHtml.length > 0);
+      ? options.hasGeneratedHtml || Boolean(lead.demoUrl)
+      : Boolean((lead.generatedHtml && lead.generatedHtml.length > 0) || lead.demoUrl);
 
   return {
     id: lead.id,
@@ -65,7 +75,7 @@ export function serializeLead(
     demoUrl: lead.demoUrl,
     vercelDeploymentId: lead.vercelDeploymentId,
     vercelStatus: lead.vercelStatus,
-    emailStatus: lead.emailStatus as EmailStatus,
+    emailStatus: effectiveEmailStatus,
     replied: lead.replied,
     sequenceStep: effectiveSequenceStep,
     sequencePaused: Boolean(lead.sequencePaused),

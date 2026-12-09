@@ -228,34 +228,35 @@ export async function POST(req: NextRequest) {
     // Schedule Step 2/4 follow-up for Day 3 (72 hours)
     const followUpDueAt = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
 
-    await prisma.emailThread.create({
-      data: {
-        leadId: lead.id,
-        direction: "OUTBOUND",
-        messageType: "INITIAL_OUTREACH",
-        sender: delivery.sender,
-        recipient,
-        subject: draft.subject,
-        body: draft.body,
-        provider: delivery.provider,
-        externalMessageId: delivery.externalMessageId,
-      },
-    });
-
-    const updated = await prisma.lead.update({
-      where: { id: lead.id },
-      data: {
-        extractedEmail: recipient,
-        emailStatus: "EMAILED",
-        sequenceStep: 1,
-        ...(painPoints && !lead.websitePainPoints
-          ? { websitePainPoints: JSON.stringify(painPoints) }
-          : {}),
-        followUpDueAt,
-        pipelineStage: Math.max(lead.pipelineStage, 6),
-      },
-      include: { emails: { orderBy: { createdAt: "asc" } } },
-    });
+    const [, updated] = await prisma.$transaction([
+      prisma.emailThread.create({
+        data: {
+          leadId: lead.id,
+          direction: "OUTBOUND",
+          messageType: "INITIAL_OUTREACH",
+          sender: delivery.sender,
+          recipient,
+          subject: draft.subject,
+          body: draft.body,
+          provider: delivery.provider,
+          externalMessageId: delivery.externalMessageId,
+        },
+      }),
+      prisma.lead.update({
+        where: { id: lead.id },
+        data: {
+          extractedEmail: recipient,
+          emailStatus: "EMAILED",
+          sequenceStep: 1,
+          ...(painPoints && !lead.websitePainPoints
+            ? { websitePainPoints: JSON.stringify(painPoints) }
+            : {}),
+          followUpDueAt,
+          pipelineStage: Math.max(lead.pipelineStage, 6),
+        },
+        include: { emails: { orderBy: { createdAt: "asc" } } },
+      }),
+    ]);
 
     const tSummary = await getLeadTrackingSummary(lead.id).catch(() => null);
     const dto = serializeLead(updated, { includeHtml: false });

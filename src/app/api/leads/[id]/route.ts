@@ -124,6 +124,12 @@ export async function PATCH(
       statusSideEffects.unsubscribedAt = new Date();
       statusSideEffects.sequencePaused = true;
       statusSideEffects.followUpDueAt = null;
+    } else if (d.emailStatus === "NOT_SENT") {
+      statusSideEffects.sequenceStep = 0;
+      statusSideEffects.bouncedAt = null;
+      statusSideEffects.unsubscribedAt = null;
+      statusSideEffects.sequencePaused = false;
+      statusSideEffects.followUpDueAt = null;
     }
 
     const normalizedWeb =

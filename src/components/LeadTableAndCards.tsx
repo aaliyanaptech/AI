@@ -183,10 +183,16 @@ export function EmailStatusBadge({
           {pausedPill}
         </span>
       );
-    default:
+    case "NOT_SENT":
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] font-medium text-zinc-400">
           Not Sent
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+          {String(status || "Unknown").replace(/_/g, " ")}
         </span>
       );
   }
@@ -510,7 +516,7 @@ export function LeadTableAndCards({
 
   const renderNextActionButton = (lead: LeadDTO) => {
     const busyLabel = busyLeadIds[lead.id];
-    const isBuilt = Boolean(lead.hasGeneratedHtml || lead.generatedHtml);
+    const isBuilt = Boolean(lead.hasGeneratedHtml || lead.generatedHtml || lead.demoUrl);
 
     if (busyLabel) {
       return (
