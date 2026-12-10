@@ -131,13 +131,26 @@ async function runGeminiCascade(params: {
   prompt: string;
   jsonMode?: boolean;
   maxTokens?: number;
+  deadlineAt?: number;
+  perAttemptMs?: number;
+  maxModels?: number;
 }): Promise<{ text: string; modelUsed: string }> {
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
   let lastError: unknown = null;
+  const maxAttempts = params.maxModels
+    ? Math.min(GEMINI_MODEL_CASCADE.length, params.maxModels)
+    : GEMINI_MODEL_CASCADE.length;
 
-  for (let i = 0; i < GEMINI_MODEL_CASCADE.length; i++) {
+  for (let i = 0; i < maxAttempts; i++) {
     const model = GEMINI_MODEL_CASCADE[i];
+    const remaining = params.deadlineAt ? params.deadlineAt - Date.now() : 60_000;
+    if (remaining < 4500) {
+      break;
+    }
+    const timeoutMs = Math.min(params.perAttemptMs ?? 20_000, Math.max(4000, remaining - 500));
+
     try {
+      const useJsonMime = Boolean(params.jsonMode) && !model.startsWith("gemma");
       const interaction = await withAttemptTimeout(
         ai.interactions.create({
           model,
@@ -146,7 +159,7 @@ async function runGeminiCascade(params: {
           ...(params.maxTokens
             ? { generation_config: { max_output_tokens: params.maxTokens } }
             : {}),
-          ...(params.jsonMode
+          ...(useJsonMime
             ? {
                 response_format: {
                   type: "text" as const,
@@ -155,7 +168,7 @@ async function runGeminiCascade(params: {
               }
             : {}),
         }),
-        28000,
+        timeoutMs,
         `Gemini ${model}`
       );
       const text = interaction.output_text?.trim();
@@ -167,7 +180,10 @@ async function runGeminiCascade(params: {
       if (msg.includes("401") || msg.includes("403") || msg.toLowerCase().includes("api_key_invalid")) {
         throw err;
       }
-      const next = GEMINI_MODEL_CASCADE[i + 1];
+      if (params.deadlineAt && params.deadlineAt - Date.now() < 4500) {
+        break;
+      }
+      const next = i + 1 < maxAttempts ? GEMINI_MODEL_CASCADE[i + 1] : undefined;
       if (next) {
         emitActivityLog({
           stage: 3,
@@ -179,7 +195,7 @@ async function runGeminiCascade(params: {
   }
   throw lastError instanceof Error
     ? lastError
-    : new Error("All Gemini free-tier models reached their quota.");
+    : new Error("Gemini timed out or reached free-tier quota.");
 }
 
 async function runOpenAiCompatible(params: {
@@ -192,19 +208,32 @@ async function runOpenAiCompatible(params: {
   prompt: string;
   jsonMode?: boolean;
   maxTokens?: number;
+  deadlineAt?: number;
+  perAttemptMs?: number;
+  maxModels?: number;
 }): Promise<{ text: string; modelUsed: string }> {
-  const client = new OpenAI({
-    apiKey: params.apiKey || "ollama",
-    timeout: 28000,
-    maxRetries: 0,
-    ...(params.baseURL ? { baseURL: params.baseURL } : {}),
-    ...(params.extraHeaders ? { defaultHeaders: params.extraHeaders } : {}),
-  });
+  const maxAttempts = params.maxModels
+    ? Math.min(params.models.length, params.maxModels)
+    : params.models.length;
 
   let lastError: unknown = null;
 
-  for (let i = 0; i < params.models.length; i++) {
+  for (let i = 0; i < maxAttempts; i++) {
     const model = params.models[i];
+    const remaining = params.deadlineAt ? params.deadlineAt - Date.now() : 60_000;
+    if (remaining < 4500) {
+      break;
+    }
+    const timeoutMs = Math.min(params.perAttemptMs ?? 20_000, Math.max(4000, remaining - 500));
+
+    const client = new OpenAI({
+      apiKey: params.apiKey || "ollama",
+      timeout: timeoutMs,
+      maxRetries: 0,
+      ...(params.baseURL ? { baseURL: params.baseURL } : {}),
+      ...(params.extraHeaders ? { defaultHeaders: params.extraHeaders } : {}),
+    });
+
     try {
       const completion = await withAttemptTimeout(
         client.chat.completions.create({
@@ -217,7 +246,7 @@ async function runOpenAiCompatible(params: {
             { role: "user", content: params.prompt },
           ],
         }),
-        28000,
+        timeoutMs,
         `${params.providerLabel}:${model}`
       );
       const text = completion.choices[0]?.message?.content?.trim();
@@ -229,7 +258,10 @@ async function runOpenAiCompatible(params: {
       if (msg.includes("401") || msg.toLowerCase().includes("invalid api key")) {
         throw err;
       }
-      const next = params.models[i + 1];
+      if (params.deadlineAt && params.deadlineAt - Date.now() < 4500) {
+        break;
+      }
+      const next = i + 1 < maxAttempts ? params.models[i + 1] : undefined;
       if (next) {
         emitActivityLog({
           stage: 3,
@@ -249,11 +281,17 @@ async function runLiveTextGeneration(params: {
   settings: EffectiveSettings;
   jsonMode?: boolean;
   maxTokens?: number;
+  deadlineAt?: number;
+  perAttemptMs?: number;
+  maxModelsPerProvider?: number;
 }): Promise<{ text: string; modelUsed: string }> {
   const providers = buildProviderOrder(params.settings);
   let lastError: unknown = null;
 
   for (let i = 0; i < providers.length; i++) {
+    if (params.deadlineAt && params.deadlineAt - Date.now() < 4500) {
+      break;
+    }
     const slot = providers[i];
     try {
       if (slot === "groq") {
@@ -266,6 +304,9 @@ async function runLiveTextGeneration(params: {
           prompt: params.prompt,
           jsonMode: params.jsonMode,
           maxTokens: params.maxTokens,
+          deadlineAt: params.deadlineAt,
+          perAttemptMs: params.perAttemptMs,
+          maxModels: params.maxModelsPerProvider,
         });
       }
       if (slot === "gemini") {
@@ -274,6 +315,10 @@ async function runLiveTextGeneration(params: {
           systemInstruction: params.systemInstruction,
           prompt: params.prompt,
           jsonMode: params.jsonMode,
+          maxTokens: params.maxTokens,
+          deadlineAt: params.deadlineAt,
+          perAttemptMs: params.perAttemptMs,
+          maxModels: params.maxModelsPerProvider,
         });
       }
       if (slot === "openrouter") {
@@ -290,6 +335,9 @@ async function runLiveTextGeneration(params: {
           prompt: params.prompt,
           jsonMode: false, // Some free OpenRouter models reject response_format
           maxTokens: params.maxTokens,
+          deadlineAt: params.deadlineAt,
+          perAttemptMs: params.perAttemptMs,
+          maxModels: params.maxModelsPerProvider,
         });
       }
       if (slot === "ollama") {
@@ -304,6 +352,9 @@ async function runLiveTextGeneration(params: {
           prompt: params.prompt,
           jsonMode: false,
           maxTokens: params.maxTokens,
+          deadlineAt: params.deadlineAt,
+          perAttemptMs: params.perAttemptMs,
+          maxModels: params.maxModelsPerProvider,
         });
       }
       if (slot === "openai") {
@@ -315,6 +366,9 @@ async function runLiveTextGeneration(params: {
           prompt: params.prompt,
           jsonMode: params.jsonMode,
           maxTokens: params.maxTokens,
+          deadlineAt: params.deadlineAt,
+          perAttemptMs: params.perAttemptMs,
+          maxModels: params.maxModelsPerProvider,
         });
       }
     } catch (err) {
@@ -547,7 +601,10 @@ RULES:
       prompt,
       settings,
       jsonMode: true,
-      maxTokens: 1100,
+      maxTokens: 1000,
+      deadlineAt: Date.now() + 8500,
+      perAttemptMs: 8000,
+      maxModelsPerProvider: 1,
     });
     return parseJsonObjectLoose<AiCreativeOverride>(res.text);
   } catch {
@@ -559,6 +616,8 @@ export async function analyzeAndBuildWebsite(
   lead: LeadAiContext,
   settings: EffectiveSettings
 ): Promise<{ audit: AiWebsiteAudit; html: string; modelUsed: string }> {
+  // Reserve strict 48s budget inside Vercel's 60s maxDuration so timeouts return clean JSON errors instead of Vercel 504 "An error occurred..."
+  const buildDeadlineAt = Date.now() + 48_000;
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
   const is3dLuxury = settings.websiteDesignStyle !== "clean_editorial";
   const offerTrack = normalizeOfferTrack(lead.offerType);
@@ -676,7 +735,9 @@ OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
       prompt: softwarePrompt,
       settings,
       jsonMode: false,
-      maxTokens: 7800,
+      maxTokens: 6500,
+      deadlineAt: buildDeadlineAt,
+      perAttemptMs: 22_000,
     });
 
     const raw = res.text;
@@ -789,10 +850,10 @@ Do TWO tasks in ONE single response for this specific real local business:
 - Phone: ${lead.phone ?? "Available via instant inquiry form"} (tel link: ${telHref})
 - Email: ${lead.extractedEmail ?? "Available via instant inquiry form"}
 - Existing Website Context: ${isRedesign ? `Existing site (${lead.existingWebsite} | Title: ${lead.scrapedPageTitle ?? "N/A"} | Meta: ${lead.scrapedMetaDescription ?? "N/A"}) — Redesign into a flagship modern website tailored uniquely to ${lead.businessName}.` : "NO website yet — Design a flagship custom local business website from scratch."}
-- Real Website Audit Findings: ${painPointsBlock}
+- Real Website Audit Findings: ${painPointsBlock.slice(0, 700)}
 - Verified Rating: ${ratingLine}
-- Scraped Reviews: ${JSON.stringify(lead.reviewsSummary)}
-- Business Description: ${lead.businessDescription ?? "N/A"}
+- Scraped Reviews: ${JSON.stringify((lead.reviewsSummary ?? []).slice(0, 3))}
+- Business Description: ${(lead.businessDescription ?? "N/A").slice(0, 500)}
 
 CREATIVE DIRECTOR BRIEF FOR ${lead.businessName.toUpperCase()} (STRICTLY EXECUTE THIS EXACT EXPERIENCE):
 - Default Visual Mode: ${profile.defaultTheme.toUpperCase()} MODE FIRST (automatically powered by CSS variables --lf-bg, --lf-bg-elevated, --lf-surface, --lf-border, --lf-text, --lf-muted, --lf-accent, --lf-accent-2 + live Light/Dark navbar toggle!).
@@ -846,7 +907,9 @@ PAGE SECTIONS TO CRAFT CLEANLY:
     prompt: combinedPrompt,
     settings,
     jsonMode: false,
-    maxTokens: 7600,
+    maxTokens: 6500,
+    deadlineAt: buildDeadlineAt,
+    perAttemptMs: 22_000,
   });
 
   const raw = res.text;

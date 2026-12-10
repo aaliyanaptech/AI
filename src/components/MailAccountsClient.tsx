@@ -31,6 +31,7 @@ import {
   type MailProviderId,
 } from "@/lib/mail-providers";
 import type { OAuthProviderKey } from "@/lib/oauth-mail";
+import { readApiJson } from "@/lib/safe-fetch";
 import { buildPlainTextSignature } from "@/lib/signature";
 import type { IntegrationStatusSummary } from "@/lib/types";
 import { Navbar } from "./Navbar";
@@ -232,7 +233,7 @@ export function MailAccountsClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ emailOrDomain }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         report?: typeof dnsReport;
         error?: string;
       };
@@ -252,7 +253,7 @@ export function MailAccountsClient() {
     try {
       const res = await fetch("/api/mail-accounts", { cache: "no-store" });
       if (!res.ok) throw new Error("Failed to load connected mailboxes");
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         accounts: ClientMailAccount[];
         oauthConfigs: OAuthConfigDTO[];
         integrations: IntegrationStatusSummary;
@@ -376,7 +377,7 @@ export function MailAccountsClient() {
           clientSecret: oauthClientSecret.trim(),
         }),
       });
-      const data = (await res.json()) as { configs?: OAuthConfigDTO[]; error?: string };
+      const data = (await readApiJson(res)) as { configs?: OAuthConfigDTO[]; error?: string };
       if (!res.ok) throw new Error(data.error || "Could not save OAuth credentials");
       if (data.configs) setOauthConfigs(data.configs);
 
@@ -569,7 +570,7 @@ export function MailAccountsClient() {
           rotationEnabled: form.rotationEnabled,
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         account?: ClientMailAccount;
         accounts?: ClientMailAccount[];
         integrations?: IntegrationStatusSummary;
@@ -590,7 +591,7 @@ export function MailAccountsClient() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ mode: "verify", accountId: data.account.id }),
             });
-            const verifyData = (await verifyRes.json()) as { message?: string; error?: string };
+            const verifyData = (await readApiJson(verifyRes)) as { message?: string; error?: string };
             await loadAccounts();
             if (verifyRes.ok) {
               setBanner({
@@ -661,7 +662,7 @@ export function MailAccountsClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { message?: string; error?: string };
+      const data = (await readApiJson(res)) as { message?: string; error?: string };
       if (!res.ok) throw new Error(data.error || "Verification failed");
       await loadAccounts();
       setBanner({
@@ -688,7 +689,7 @@ export function MailAccountsClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ setDefault: true }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         accounts?: ClientMailAccount[];
         integrations?: IntegrationStatusSummary;
         error?: string;
@@ -718,7 +719,7 @@ export function MailAccountsClient() {
     setBanner(null);
     try {
       const res = await fetch(`/api/mail-accounts/${id}`, { method: "DELETE" });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         accounts?: ClientMailAccount[];
         integrations?: IntegrationStatusSummary;
         error?: string;

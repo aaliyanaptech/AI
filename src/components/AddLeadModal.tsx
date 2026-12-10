@@ -8,6 +8,7 @@ import {
   type OfferTrack,
   type TargetCountryCode,
 } from "@/lib/offer-country";
+import { readApiJson } from "@/lib/safe-fetch";
 import type { LeadDTO } from "@/lib/types";
 
 interface AddLeadModalProps {
@@ -85,7 +86,7 @@ export function AddLeadModal({
           privateNotes: privateNotes.trim(),
         }),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      const data = (await readApiJson(res)) as { lead?: LeadDTO; error?: string };
       if (!res.ok || !data.lead) {
         throw new Error(data.error || "Could not add lead");
       }

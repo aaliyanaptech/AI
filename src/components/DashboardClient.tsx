@@ -22,6 +22,7 @@ import {
   type OfferTrack,
   type TargetCountryCode,
 } from "@/lib/offer-country";
+import { readApiJson } from "@/lib/safe-fetch";
 import type {
   ActivityLogItem,
   DealStageOverride,
@@ -212,7 +213,7 @@ export function DashboardClient() {
       try {
         const res = await fetch("/api/leads", { cache: "no-store" });
         if (!res.ok) throw new Error("Failed to load pipeline leads");
-        const data = (await res.json()) as {
+        const data = (await readApiJson(res)) as {
           leads: LeadDTO[];
           integrations: IntegrationStatusSummary;
           agencyName: string;
@@ -393,7 +394,7 @@ export function DashboardClient() {
       try {
         const res = await fetch(`/api/leads/${leadId}`, { cache: "no-store" });
         if (!res.ok) return;
-        const data = (await res.json()) as { lead?: LeadDTO };
+        const data = (await readApiJson(res)) as { lead?: LeadDTO };
         if (data.lead) {
           upsertLeadInState(data.lead);
         }
@@ -412,7 +413,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leadId }),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; modelUsed?: string; error?: string };
+      const data = (await readApiJson(res)) as { lead?: LeadDTO; modelUsed?: string; error?: string };
       if (!res.ok || !data.lead) {
         throw new Error(data.error || "Website generation failed");
       }
@@ -439,7 +440,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leadId }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         lead?: LeadDTO;
         demoUrl?: string;
         fallbackNote?: string;
@@ -487,7 +488,7 @@ export function DashboardClient() {
           ...(options?.bodyOverride ? { bodyOverride: options.bodyOverride } : {}),
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         lead?: LeadDTO;
         provider?: string;
         deferred?: boolean;
@@ -679,7 +680,7 @@ export function DashboardClient() {
           targetCountry: params.targetCountry,
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         leads?: LeadDTO[];
         provider?: string;
         warning?: string | null;
@@ -775,7 +776,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ extractedEmail: email }),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      const data = (await readApiJson(res)) as { lead?: LeadDTO; error?: string };
       if (!res.ok || !data.lead) throw new Error(data.error || "Could not update email");
       upsertLeadInState(data.lead);
       pushToast(
@@ -794,7 +795,7 @@ export function DashboardClient() {
       setIsRunningCron(true);
       try {
         const res = await fetch("/api/outreach/sweep", { method: "POST" });
-        const data = (await res.json()) as {
+        const data = (await readApiJson(res)) as {
           processedCount?: number;
           repliesSynced?: number;
           deferredOffHours?: number;
@@ -842,7 +843,7 @@ export function DashboardClient() {
     setIsSyncingReplies(true);
     try {
       const res = await fetch("/api/mail-accounts/sync-replies", { method: "POST" });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         checkedAccounts?: number;
         newReplies?: number;
         warnings?: string[];
@@ -878,7 +879,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leadId }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         lead?: LeadDTO;
         step?: number;
         provider?: string;
@@ -995,7 +996,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leadId, subject, body, markMeetingBooked }),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; provider?: string; error?: string };
+      const data = (await readApiJson(res)) as { lead?: LeadDTO; provider?: string; error?: string };
       if (!res.ok || !data.lead) {
         throw new Error(data.error || "Failed to send email");
       }
@@ -1023,7 +1024,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leadId, regenerate }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         lead?: LeadDTO;
         proposalUrl?: string;
         error?: string;
@@ -1059,7 +1060,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      const data = (await readApiJson(res)) as { lead?: LeadDTO; error?: string };
       if (!res.ok || !data.lead) throw new Error(data.error || "Failed to update lead pitch");
       upsertLeadInState(data.lead);
       pushToast(
@@ -1086,7 +1087,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      const data = (await readApiJson(res)) as { lead?: LeadDTO; error?: string };
       if (!res.ok || !data.lead) throw new Error(data.error || "Failed to save CRM details");
       upsertLeadInState(data.lead);
       const currency = resolveLeadCountry(data.lead.targetCountry, data.lead.city).currencySymbol;
@@ -1111,7 +1112,7 @@ export function DashboardClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(updates),
       });
-      const data = (await res.json()) as { lead?: LeadDTO; error?: string };
+      const data = (await readApiJson(res)) as { lead?: LeadDTO; error?: string };
       if (!res.ok || !data.lead) throw new Error(data.error || "Failed to update lead");
       upsertLeadInState(data.lead);
       if (updates.sequencePaused !== undefined) {

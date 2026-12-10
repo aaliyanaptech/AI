@@ -21,11 +21,23 @@ import {
   enhanceDemoHtmlWith3DEngine,
   resolveNicheDesignProfile,
 } from "../src/lib/demo-3d-engine";
+import { readApiJson } from "../src/lib/safe-fetch";
 
 let passed = 0;
 function test(name: string, fn: () => void) {
   try {
     fn();
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } catch (err) {
+    console.error(`  FAIL  ${name}`);
+    throw err;
+  }
+}
+
+async function testAsync(name: string, fn: () => Promise<void>) {
+  try {
+    await fn();
     passed++;
     console.log(`  PASS  ${name}`);
   } catch (err) {
@@ -218,4 +230,29 @@ test("classifyEmailInboxType and buildShortLinkedInDm stay accurate and <= 200 c
   assert.ok(dm.length <= 200, `LinkedIn DM exceeded 200 chars (${dm.length})`);
 });
 
-console.log(`\nAll ${passed} verification tests passed!\n`);
+async function runAsyncTests() {
+  await testAsync("readApiJson parses valid JSON and translates Vercel non-JSON error pages cleanly", async () => {
+    const okRes = new Response(JSON.stringify({ success: true, count: 3 }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+    const parsedOk = await readApiJson<{ success: boolean; count: number }>(okRes);
+    assert.equal(parsedOk.success, true);
+    assert.equal(parsedOk.count, 3);
+
+    const vercel500Res = new Response("An error occurred with this application.", { status: 500 });
+    await assert.rejects(
+      () => readApiJson(vercel500Res),
+      /non-JSON response \(HTTP 500\).*An error occurred/
+    );
+
+    const timeout504Res = new Response("An error occurred while processing: FUNCTION_INVOCATION_TIMEOUT", {
+      status: 504,
+    });
+    await assert.rejects(() => readApiJson(timeout504Res), /timed out on Vercel \(HTTP 504\)/);
+  });
+
+  console.log(`\nAll ${passed} verification tests passed!\n`);
+}
+
+void runAsyncTests();

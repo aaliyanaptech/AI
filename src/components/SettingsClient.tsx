@@ -23,6 +23,7 @@ import {
   Trash2,
   RefreshCw,
 } from "lucide-react";
+import { readApiJson } from "@/lib/safe-fetch";
 import type { IntegrationStatusSummary, SettingsPayload } from "@/lib/types";
 import { Navbar } from "./Navbar";
 
@@ -143,7 +144,7 @@ export function SettingsClient() {
       try {
         const res = await fetch("/api/settings", { cache: "no-store" });
         if (!res.ok) throw new Error("Failed to load settings");
-        const data = (await res.json()) as {
+        const data = (await readApiJson(res)) as {
           settings: SettingsPayload;
           integrations: IntegrationStatusSummary;
         };
@@ -174,7 +175,7 @@ export function SettingsClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(form),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         settings?: SettingsPayload;
         integrations?: IntegrationStatusSummary;
         envSynced?: boolean;
@@ -210,7 +211,7 @@ export function SettingsClient() {
     setVercelCleanupNote(null);
     try {
       const res = await fetch("/api/deploy/vercel/cleanup", { cache: "no-store" });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         totalProjects?: number;
         demoProjectsCount?: number;
         protectedProjectsCount?: number;
@@ -256,7 +257,7 @@ export function SettingsClient() {
           migrateLeadUrls: true,
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         deletedCount?: number;
         failedCount?: number;
         remainingDemoProjects?: number;

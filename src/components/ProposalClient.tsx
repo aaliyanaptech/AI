@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { readApiJson } from "@/lib/safe-fetch";
 import {
   CheckCircle2,
   ExternalLink,
@@ -82,7 +83,7 @@ export function ProposalClient({
           source: "proposal",
         }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await readApiJson(res)) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Could not submit selection");
 
       setConfirmedPkgName(`${selectedPkg.name} (${selectedPkg.price})`);

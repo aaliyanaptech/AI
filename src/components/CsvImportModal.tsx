@@ -8,6 +8,7 @@ import {
   type OfferTrack,
   type TargetCountryCode,
 } from "@/lib/offer-country";
+import { readApiJson } from "@/lib/safe-fetch";
 import type { LeadDTO } from "@/lib/types";
 
 interface CsvImportModalProps {
@@ -166,7 +167,7 @@ export function CsvImportModal({ open, onClose, onImported }: CsvImportModalProp
           scanWebsites,
         }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         leads?: LeadDTO[];
         importedCount?: number;
         duplicatesSkipped?: number;

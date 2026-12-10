@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { X, Send, Loader2, ShieldCheck, Mail, RefreshCw } from "lucide-react";
+import { readApiJson } from "@/lib/safe-fetch";
 import type { LeadDTO } from "@/lib/types";
 
 interface EmailPreviewModalProps {
@@ -35,7 +36,7 @@ export function EmailPreviewModal({ lead, onClose, onConfirmSend }: EmailPreview
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ leadId: targetLead.id }),
       });
-      const data = (await res.json()) as {
+      const data = (await readApiJson(res)) as {
         to?: string;
         subject?: string;
         body?: string;
