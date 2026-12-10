@@ -59,15 +59,21 @@ export interface LeadAiContext {
   targetCountry?: TargetCountryCode;
 }
 
-// High-quota Free-Tier Gemini models first (so 20/day gemini-4-hydrogen cap doesn't block free users!)
+// High-quota Free-Tier & ultra-low-latency Gemini models first
 const GEMINI_MODEL_CASCADE = [
   "gemini-3.5-flash-lite",
+  "gemini-3.6-flash",
   "gemini-3.1-flash-lite",
-  "gemma-4-31b-it",
-  "gemma-4-26b-a4b-it",
-  "gemini-4-hydrogen",
   "gemini-4-argon",
+  "gemma-4-31b-it",
+  "gemini-4-hydrogen",
 ] as const;
+
+export function getFastThinkingLevelForModel(model: string): "minimal" | "low" | undefined {
+  if (model.startsWith("gemma")) return undefined;
+  if (model.startsWith("gemini-4")) return "low";
+  return "minimal";
+}
 
 // Groq 100% Free Tier models (up to 14,400 requests/day!)
 const GROQ_MODEL_CASCADE = [
@@ -151,13 +157,21 @@ async function runGeminiCascade(params: {
 
     try {
       const useJsonMime = Boolean(params.jsonMode) && !model.startsWith("gemma");
+      const thinkingLevel = getFastThinkingLevelForModel(model);
+      const generationConfig: {
+        max_output_tokens?: number;
+        thinking_level?: "minimal" | "low";
+      } = {};
+      if (params.maxTokens) generationConfig.max_output_tokens = params.maxTokens;
+      if (thinkingLevel) generationConfig.thinking_level = thinkingLevel;
+
       const interaction = await withAttemptTimeout(
         ai.interactions.create({
           model,
           system_instruction: params.systemInstruction,
           input: params.prompt,
-          ...(params.maxTokens
-            ? { generation_config: { max_output_tokens: params.maxTokens } }
+          ...(Object.keys(generationConfig).length > 0
+            ? { generation_config: generationConfig }
             : {}),
           ...(useJsonMime
             ? {
@@ -601,9 +615,9 @@ RULES:
       prompt,
       settings,
       jsonMode: true,
-      maxTokens: 1000,
-      deadlineAt: Date.now() + 8500,
-      perAttemptMs: 8000,
+      maxTokens: 900,
+      deadlineAt: Date.now() + 5500,
+      perAttemptMs: 5000,
       maxModelsPerProvider: 1,
     });
     return parseJsonObjectLoose<AiCreativeOverride>(res.text);
@@ -616,8 +630,8 @@ export async function analyzeAndBuildWebsite(
   lead: LeadAiContext,
   settings: EffectiveSettings
 ): Promise<{ audit: AiWebsiteAudit; html: string; modelUsed: string }> {
-  // Reserve strict 48s budget inside Vercel's 60s maxDuration so timeouts return clean JSON errors instead of Vercel 504 "An error occurred..."
-  const buildDeadlineAt = Date.now() + 48_000;
+  // Reserve strict 50s budget inside Vercel's 60s maxDuration so timeouts return clean JSON errors instead of Vercel 504 "An error occurred..."
+  const buildDeadlineAt = Date.now() + 50_000;
   const isRedesign = lead.websiteStatus === "NEEDS_REDESIGN";
   const is3dLuxury = settings.websiteDesignStyle !== "clean_editorial";
   const offerTrack = normalizeOfferTrack(lead.offerType);
@@ -735,9 +749,9 @@ OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
       prompt: softwarePrompt,
       settings,
       jsonMode: false,
-      maxTokens: 6500,
+      maxTokens: 5200,
       deadlineAt: buildDeadlineAt,
-      perAttemptMs: 22_000,
+      perAttemptMs: 32_000,
     });
 
     const raw = res.text;
@@ -849,7 +863,7 @@ Do TWO tasks in ONE single response for this specific real local business:
 - Street Address: ${lead.address ?? lead.city}
 - Phone: ${lead.phone ?? "Available via instant inquiry form"} (tel link: ${telHref})
 - Email: ${lead.extractedEmail ?? "Available via instant inquiry form"}
-- Existing Website Context: ${isRedesign ? `Existing site (${lead.existingWebsite} | Title: ${lead.scrapedPageTitle ?? "N/A"} | Meta: ${lead.scrapedMetaDescription ?? "N/A"}) — Redesign into a flagship modern website tailored uniquely to ${lead.businessName}.` : "NO website yet — Design a flagship custom local business website from scratch."}
+- Existing Website Context: ${isRedesign ? `Existing site (${lead.existingWebsite} | Title: ${(lead.scrapedPageTitle ?? "N/A").slice(0, 140)} | Meta: ${(lead.scrapedMetaDescription ?? "N/A").slice(0, 260)}) — Redesign into a flagship modern website tailored uniquely to ${lead.businessName}.` : "NO website yet — Design a flagship custom local business website from scratch."}
 - Real Website Audit Findings: ${painPointsBlock.slice(0, 700)}
 - Verified Rating: ${ratingLine}
 - Scraped Reviews: ${JSON.stringify((lead.reviewsSummary ?? []).slice(0, 3))}
@@ -907,9 +921,9 @@ PAGE SECTIONS TO CRAFT CLEANLY:
     prompt: combinedPrompt,
     settings,
     jsonMode: false,
-    maxTokens: 6500,
+    maxTokens: 5000,
     deadlineAt: buildDeadlineAt,
-    perAttemptMs: 22_000,
+    perAttemptMs: 32_000,
   });
 
   const raw = res.text;

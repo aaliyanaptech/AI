@@ -21,6 +21,7 @@ import {
   enhanceDemoHtmlWith3DEngine,
   resolveNicheDesignProfile,
 } from "../src/lib/demo-3d-engine";
+import { getFastThinkingLevelForModel } from "../src/lib/ai-builder";
 import { readApiJson } from "../src/lib/safe-fetch";
 
 let passed = 0;
@@ -228,6 +229,15 @@ test("classifyEmailInboxType and buildShortLinkedInDm stay accurate and <= 200 c
     maxChars: 200,
   });
   assert.ok(dm.length <= 200, `LinkedIn DM exceeded 200 chars (${dm.length})`);
+});
+
+test("getFastThinkingLevelForModel uses minimal for Flash 3.x, low for Gemini 4, undefined for Gemma", () => {
+  assert.equal(getFastThinkingLevelForModel("gemini-3.5-flash-lite"), "minimal");
+  assert.equal(getFastThinkingLevelForModel("gemini-3.6-flash"), "minimal");
+  assert.equal(getFastThinkingLevelForModel("gemini-3.1-flash-lite"), "minimal");
+  assert.equal(getFastThinkingLevelForModel("gemini-4-argon"), "low");
+  assert.equal(getFastThinkingLevelForModel("gemini-4-hydrogen"), "low");
+  assert.equal(getFastThinkingLevelForModel("gemma-4-31b-it"), undefined);
 });
 
 async function runAsyncTests() {
