@@ -149,6 +149,8 @@ test("enhanceDemoHtmlWith3DEngine injects localized currency symbol for UK/UAE d
   });
   assert.ok(out.includes("\\u00a3") || out.includes("£"), "must inject £ symbol");
   assert.ok(!out.includes('prefix:"$ "'), "must not hardcode $ on UK demos");
+  assert.ok(out.includes(".lf-gradient-text .lf-kw-in"), "must preserve gradient fill on kinetic spans");
+  assert.ok(out.includes("[data-lf-apply-estimate]"), "must enforce wrap/nowrap on estimate CTA");
 });
 
 // 6. Primary-Inbox Pure Plain-Text Cold Mode

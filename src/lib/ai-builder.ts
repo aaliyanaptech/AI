@@ -906,14 +906,14 @@ OUTPUT FORMAT (STRICT — EXACT DELIMITERS, ZERO MARKDOWN CODE FENCES):
 </html>
 <<<HTML_END>>>
 
-PAGE SECTIONS TO CRAFT CLEANLY:
-1. **Minimal Sticky Navbar**: Crisp monogram + ${lead.businessName}, 3-4 clean nav links, Light/Dark toggle button (data-lf-theme-toggle), direct Call link (${telHref}), and Primary CTA (.lf-btn-primary).
-2. **Signature Animated Hero (<section id="lf-3d-hero" ...>)**: Execute the Chosen Animation Engine Blueprint above accurately! Include clear Call + Quote CTAs and authentic local proof (ONLY real rating/review counts if > 0; never invent fake reviews).
-3. **Interactive Feature / Story / Comparison Section**: Execute the signature interactive showcase for this chosen animation engine (Sticky Scroll Chapters for scroll_story, Draggable Before/After Slider for spotlight_architect, Sliding-Pill Motion Bento Tabs for motion_bento, or Craft Process Tabs for morph_stage / ambient_silk).
-4. **Tailored Services Showcase**: 4 genuinely distinct services specific to ${lead.businessName} (${lead.category} in ${lead.city}) with crisp inline SVG icons and direct #contact anchor links.
-5. **Working Interactive Widget — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} (Use ${country.currencySymbol} pricing! If morph_stage already has the live hero customizer, keep a compact quick-quote jump card syncing cleanly with #contact textarea via data-lf-apply-estimate!)
+PAGE SECTIONS TO CRAFT CLEANLY (use exact anchor IDs so every navbar link scrolls smoothly):
+1. **Minimal Sticky Navbar**: Crisp monogram + ${lead.businessName}, 3-4 clean nav links strictly matching section IDs below (e.g. href="#services", href="#quote", href="#why-us", href="#contact"), Light/Dark toggle button (data-lf-theme-toggle), direct Call link (${telHref}), and Primary CTA (.lf-btn-primary href="#contact").
+2. **Signature Animated Hero (<section id="lf-3d-hero" ...>)**: Execute the Chosen Animation Engine Blueprint above accurately! Include clear Call + Quote CTAs and authentic local proof (ONLY real rating/review counts if > 0; never invent fake reviews). Do NOT hide key below-the-fold sections behind complex nested overflow clipping.
+3. **Interactive Feature / Story / Comparison Section (id="why-us")**: Execute the signature interactive showcase for this chosen animation engine (Sticky Scroll Chapters for scroll_story with all 3 complete <div data-lf-story-visual="0/1/2"> SVG cards filled, Draggable Before/After Slider for spotlight_architect, Sliding-Pill Motion Bento Tabs for motion_bento, or Craft Process Tabs for morph_stage / ambient_silk).
+4. **Tailored Services Showcase (id="services")**: 4 genuinely distinct services specific to ${lead.businessName} (${lead.category} in ${lead.city}) with crisp inline SVG icons and direct #contact anchor links.
+5. **Working Interactive Widget (id="quote") — ${profile.interactiveWidgetTitle}**: ${profile.interactiveWidgetSpec} (Use ${country.currencySymbol} pricing! If morph_stage already has the live hero customizer, keep a compact quick-quote jump card with id="quote" syncing cleanly with #contact textarea via data-lf-apply-estimate!)
 6. **Verified Local Reviews / Local Trust Standards**: Showcase real scraped reviews if provided; otherwise a sharp 3-pillar local quality & turnaround guarantee specific to ${lead.city} (zero fabricated ratings!).
-7. **High-Converting Split Contact / Booking Section (#contact) + Clean Footer**: Address (${lead.address ?? lead.city}), direct phone (${lead.phone ?? "Request callback"}), interactive quote form with vanilla JS submit confirmation showing a clean booking reference ID, and minimal footer crediting ${settings.agencyName}. Do NOT add any bottom fixed floating banner (handled externally).`;
+7. **High-Converting Split Contact / Booking Section (id="contact") + Clean Footer**: Address (${lead.address ?? lead.city}), direct phone (${lead.phone ?? "Request callback"}), interactive quote form with vanilla JS submit confirmation showing a clean booking reference ID, and minimal footer crediting ${settings.agencyName}. Do NOT add any bottom fixed floating banner (handled externally).`;
 
   const res = await runLiveTextGeneration({
     systemInstruction:

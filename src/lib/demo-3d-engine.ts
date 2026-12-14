@@ -156,18 +156,18 @@ export const ANIMATION_ENGINE_META: Record<AnimationEngineId, AnimationEngineMet
       "Multi-product, visual, retail, bakery/cafe, embroidery/apparel, auto detailing, salon/spa, or package-based local businesses.",
     usesWebGL: false,
     promptBlueprint: `HERO MUST IMPLEMENT OUR INTERACTIVE MORPHING STAGE (FROTH-STYLE):
-- Wrap the Hero in <section id="lf-3d-hero" data-lf-morph-stage class="relative min-h-[92vh] pt-24 pb-24 flex flex-col justify-center overflow-hidden transition-colors duration-700">.
+- Wrap the Hero in <section id="lf-3d-hero" data-lf-morph-stage class="relative min-h-[88vh] pt-24 pb-20 flex flex-col justify-center overflow-hidden transition-colors duration-700">.
 - Inside it include:
   1) A giant subtle watermark word behind everything: <div data-lf-morph-watermark aria-hidden="true" class="pointer-events-none select-none absolute inset-0 flex items-center justify-center lf-font-display text-[17vw] font-black uppercase tracking-tighter opacity-[0.08] transition-all duration-700">WORD</div>
   2) A 12-col responsive grid (relative z-10 max-w-7xl mx-auto px-6 grid lg:grid-cols-12 gap-8 items-center):
      - Left (lg:col-span-4): Active category eyebrow pill (<span data-lf-morph-badge>), bold headline (<h1 data-lf-morph-title class="lf-font-display text-4xl sm:text-5xl font-bold leading-[1.06]">), crisp description (<p data-lf-morph-desc>), and prominent rolling animated price (<div data-lf-morph-price class="text-4xl font-extrabold tracking-tight">$...</div> + <span data-lf-morph-unit>).
-     - Center (lg:col-span-4): Spring-animated floating 3D showcase card (<div data-lf-morph-center class="lf-glass-card rounded-3xl p-6 relative" data-tilt>) featuring a rich bespoke inline SVG emblem/visual representing this business's craft, two orbiting floating highlight pills (<span data-lf-orbit data-lf-morph-h1> and <span data-lf-orbit data-lf-morph-h2>), and turnaround pill (<span data-lf-morph-turnaround>).
-     - Right (lg:col-span-4): Live interactive "Customize Your Order / Project" glass panel (.lf-glass-card rounded-3xl p-5) with:
-       * Tier toggle buttons (3 buttons with data-lf-morph-tier="1" / "1.25" / "1.55" like Standard / Premium / Signature)
+     - Center (lg:col-span-4): Spring-animated showcase card (<div data-lf-morph-center class="lf-glass-card rounded-3xl p-6 flex flex-col items-center justify-between gap-5 min-h-[300px]" data-tilt>) with a bold multi-element inline SVG visual (at least 110x110px with accent fills), a clean two-pill feature row BELOW the SVG (<span data-lf-morph-h1> and <span data-lf-morph-h2>), and turnaround pill (<span data-lf-morph-turnaround>). Keep pills neatly inside flex rows (never overlapping text).
+     - Right (lg:col-span-4): Live interactive "Project Configurator" panel (.lf-glass-card rounded-3xl p-5 flex flex-col gap-4) with:
+       * Tier toggle buttons (3 buttons with data-lf-morph-tier="1" / "1.25" / "1.55")
        * Quantity/Scope range input (<input type="range" data-lf-morph-qty min="1" max="100" value="25" /> + <span data-lf-morph-qty-label>)
        * Rush Priority checkbox/toggle (<input type="checkbox" data-lf-morph-rush />)
-       * Live calculated total (<div id="lf-estimate-summary" data-lf-morph-total>...)
-       * Prominent CTA button (<button type="button" data-lf-apply-estimate class="lf-btn-primary w-full ...">Lock In This Estimate</button>)
+       * Live calculated total stacked neatly ABOVE the button (<div id="lf-estimate-summary" data-lf-morph-total class="text-base font-bold">...</div>)
+       * Full-width CTA button on its own row (<button type="button" data-lf-apply-estimate class="lf-btn-primary w-full rounded-xl py-3 px-4 font-bold text-center whitespace-nowrap">Lock In Estimate</button>) — NEVER squeeze this button inline next to a wide total string!
   3) Bottom interactive switcher bar: Prev arrow (<button data-lf-morph-prev>), 4 circular color-ringed switcher pills (<button data-lf-morph-dot="0..3"> with short label), and Next arrow (<button data-lf-morph-next>).
 - Our runtime automatically handles ALL color morphing, watermark sliding, spring centerpiece transitions, rolling price animations, customizer math, keyboard arrows, touch swipe, and pre-filling #contact textarea!`,
   },
@@ -2324,6 +2324,19 @@ export function enhanceDemoHtmlWith3DEngine(params: {
     will-change: left;
   }
 
+  /* Anchor scroll margin & floating Claim Bar clearance */
+  html { scroll-behavior: smooth; }
+  body { padding-bottom: 88px; }
+  section[id], article[id], div[id] { scroll-margin-top: 88px; }
+
+  /* Kinetic words inside .lf-gradient-text must carry the gradient fill on each word span */
+  .lf-gradient-text .lf-kw-in {
+    background: linear-gradient(120deg, var(--lf-accent), var(--lf-accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent !important;
+  }
+
   /* Magnetic & Primary Buttons */
   .lf-btn-primary {
     background: linear-gradient(135deg, var(--lf-accent), var(--lf-accent-2));
@@ -2334,14 +2347,21 @@ export function enhanceDemoHtmlWith3DEngine(params: {
   .lf-btn-primary:hover {
     filter: brightness(1.06);
   }
+  [data-lf-apply-estimate] {
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
 
-  /* Snappy scroll reveals */
+  /* Snappy scroll reveals (never hide children inside dynamic tabs or sticky story panels) */
   html.lf-anim-ready [data-reveal] {
     opacity: 0;
-    transform: translateY(18px);
-    transition: opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1), transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+    transform: translateY(14px);
+    transition: opacity 0.42s cubic-bezier(0.22, 1, 0.36, 1), transform 0.44s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  html.lf-anim-ready [data-reveal].lf-revealed {
+  html.lf-anim-ready [data-reveal].lf-revealed,
+  html.lf-anim-ready [data-lf-panel] [data-reveal],
+  html.lf-anim-ready [data-lf-story-visual] [data-reveal],
+  html.lf-anim-ready [data-lf-story-container] [data-reveal] {
     opacity: 1 !important;
     transform: translateY(0) !important;
   }
@@ -2519,30 +2539,43 @@ export function enhanceDemoHtmlWith3DEngine(params: {
   window.addEventListener("scroll", onScrollUpdate, { passive: true });
   onScrollUpdate();
 
-  /* 3. Snappy Scroll Reveals */
+  /* 3. Bulletproof Scroll Reveals (works across async Tailwind CDN layout & nested scroll hosts) */
   var revealEls = Array.prototype.slice.call(document.querySelectorAll("[data-reveal]"));
-  if (revealEls.length && !prefersReduced && "IntersectionObserver" in window) {
-    root.classList.add("lf-anim-ready");
-    var revealObs = new IntersectionObserver(function(entries){
-      entries.forEach(function(entry){
-        if (entry.isIntersecting) {
-          entry.target.classList.add("lf-revealed");
-          revealObs.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.01, rootMargin: "140px 0px 140px 0px" });
-    revealEls.forEach(function(el){
-      if (el.getBoundingClientRect().top < window.innerHeight + 120) el.classList.add("lf-revealed");
-      else revealObs.observe(el);
-    });
-    window.addEventListener("scroll", function(){
-      var cut = window.innerHeight + 100;
-      for (var i = 0; i < revealEls.length; i++) {
-        if (!revealEls[i].classList.contains("lf-revealed") && revealEls[i].getBoundingClientRect().top < cut) {
-          revealEls[i].classList.add("lf-revealed");
-        }
+  function revealVisibleNow() {
+    var cut = (window.innerHeight || 900) + 280;
+    for (var i = 0; i < revealEls.length; i++) {
+      var el = revealEls[i];
+      if (!el.classList.contains("lf-revealed")) {
+        var top = el.getBoundingClientRect().top;
+        if (top <= cut) el.classList.add("lf-revealed");
       }
-    }, { passive: true });
+    }
+  }
+  if (revealEls.length && !prefersReduced) {
+    root.classList.add("lf-anim-ready");
+    if ("IntersectionObserver" in window) {
+      var revealObs = new IntersectionObserver(function(entries){
+        entries.forEach(function(entry){
+          if (entry.isIntersecting) {
+            entry.target.classList.add("lf-revealed");
+            revealObs.unobserve(entry.target);
+          }
+        });
+      }, { threshold: 0, rootMargin: "280px 0px 280px 0px" });
+      revealEls.forEach(function(el){ revealObs.observe(el); });
+    }
+    revealVisibleNow();
+    window.addEventListener("scroll", revealVisibleNow, { passive: true });
+    document.addEventListener("scroll", revealVisibleNow, { capture: true, passive: true });
+    window.addEventListener("resize", revealVisibleNow, { passive: true });
+    window.addEventListener("load", revealVisibleNow);
+    setTimeout(revealVisibleNow, 250);
+    setTimeout(revealVisibleNow, 900);
+    setTimeout(function(){
+      for (var i = 0; i < revealEls.length; i++) {
+        revealEls[i].classList.add("lf-revealed");
+      }
+    }, 2600);
   }
 
   /* 4. Animated Metric Counters ([data-counter]) */
@@ -2752,17 +2785,24 @@ export function enhanceDemoHtmlWith3DEngine(params: {
     if (!steps.length) return;
     function setActiveChapter(idx) {
       steps.forEach(function(s, i){ s.classList.toggle("lf-story-active", i === idx); });
-      visuals.forEach(function(v, i){
-        if (i === idx) {
-          v.style.display = "";
-          v.style.opacity = "1";
-          v.style.transform = "scale(1)";
-        } else {
-          v.style.display = "none";
-          v.style.opacity = "0";
-          v.style.transform = "scale(0.97)";
+      if (visuals.length > 0) {
+        var targetVisIdx = Math.min(idx, visuals.length - 1);
+        // Never leave a blank card if a visual element is empty
+        if (!visuals[targetVisIdx] || !visuals[targetVisIdx].innerHTML.trim()) {
+          targetVisIdx = 0;
         }
-      });
+        visuals.forEach(function(v, i){
+          if (i === targetVisIdx) {
+            v.style.display = "";
+            v.style.opacity = "1";
+            v.style.transform = "scale(1)";
+          } else {
+            v.style.display = "none";
+            v.style.opacity = "0";
+            v.style.transform = "scale(0.97)";
+          }
+        });
+      }
       if (prog) {
         prog.style.width = (((idx + 1) / steps.length) * 100).toFixed(0) + "%";
         prog.style.background = "linear-gradient(90deg, var(--lf-accent), var(--lf-accent-2))";
@@ -3059,6 +3099,41 @@ export function enhanceDemoHtmlWith3DEngine(params: {
       try { textarea.focus({ preventScroll: true }); } catch(err) {}
       setTimeout(function(){ textarea.classList.remove("lf-field-highlight"); }, 2200);
     }, 60);
+  });
+
+  /* 12b. Smart Anchor Navigation & Button Wrap Guard (fixes missing #id links & crushed estimate CTAs) */
+  document.querySelectorAll("[data-lf-apply-estimate]").forEach(function(btn){
+    var row = btn.parentElement;
+    if (row && getComputedStyle(row).display === "flex") {
+      row.style.flexWrap = "wrap";
+      row.style.gap = "0.75rem";
+    }
+  });
+  document.addEventListener("click", function(e){
+    var link = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!link) return;
+    var hash = link.getAttribute("href") || "";
+    if (hash.length <= 1) return;
+    var targetId = hash.slice(1);
+    var target = document.getElementById(targetId);
+    if (!target) {
+      var low = targetId.toLowerCase();
+      var sections = Array.prototype.slice.call(document.querySelectorAll("section, article, footer"));
+      if (low.includes("contact") || low.includes("start") || low.includes("inquir")) {
+        target = document.querySelector("form") || sections[sections.length - 1] || null;
+      } else if (low.includes("quote") || low.includes("estimate") || low.includes("price")) {
+        target = document.getElementById("lf-estimate-summary") || document.getElementById("lf-3d-hero") || sections[0] || null;
+      } else if (low.includes("service") || low.includes("capabilit")) {
+        target = sections.find(function(s){ return /service|capabilit|offer/i.test(s.textContent || ""); }) || sections[2] || sections[1] || null;
+      } else if (low.includes("why") || low.includes("process") || low.includes("story") || low.includes("about")) {
+        target = document.querySelector("[data-lf-story-container]") || sections[1] || null;
+      }
+    }
+    if (target) {
+      e.preventDefault();
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      for (var i = 0; i < revealEls.length; i++) revealEls[i].classList.add("lf-revealed");
+    }
   });
 
   /* 13. Subtle WebGL Ambient Backdrop (ONLY for engines that use WebGL: motion_bento, spotlight_architect, ambient_silk) */
