@@ -46,6 +46,7 @@ import {
   OFFER_PROFILES,
   resolveLeadCountry,
 } from "@/lib/offer-country";
+import { buildWhatsAppPitchUrl } from "@/lib/lead-quality";
 import { getLeadLocalTimeInfo } from "@/lib/timezone";
 import type { DealStageOverride, EmailStatus, LeadDTO } from "@/lib/types";
 import { CampaignAnalyticsPanel, exportLeadsToCsv } from "./CampaignAnalyticsPanel";
@@ -53,7 +54,7 @@ import { DealPipelineBoard } from "./DealPipelineBoard";
 
 const PAGE_SIZE = 50;
 
-type SortMode = "newest" | "engaged" | "rating" | "deal_value" | "prime_time";
+type SortMode = "newest" | "gold_score" | "engaged" | "rating" | "deal_value" | "prime_time";
 
 function withPreviewParam(url: string): string {
   try {
@@ -350,6 +351,7 @@ export function LeadTableAndCards({
     let booked = 0;
     let bouncedUnsub = 0;
     let pendingAuto = 0;
+    let goldLeads = 0;
 
     for (const l of leads) {
       const isBuilt = Boolean(l.hasGeneratedHtml || l.generatedHtml);
@@ -362,6 +364,7 @@ export function LeadTableAndCards({
       if (isRepliedLead(l)) replied++;
       if (l.emailStatus === "MEETING_BOOKED") booked++;
       if (l.emailStatus === "BOUNCED" || l.emailStatus === "UNSUBSCRIBED") bouncedUnsub++;
+      if ((l.leadScore ?? 0) >= 75) goldLeads++;
       if (
         Boolean(l.extractedEmail) &&
         !l.sequencePaused &&
@@ -384,6 +387,7 @@ export function LeadTableAndCards({
       booked,
       bouncedUnsub,
       pendingAuto,
+      goldLeads,
     };
   }, [leads]);
 
@@ -407,6 +411,7 @@ export function LeadTableAndCards({
           return false;
       }
 
+      if (statusFilter === "GOLD_LEADS" && (lead.leadScore ?? 0) < 75) return false;
       if (statusFilter === "NO_WEBSITE" && lead.websiteStatus !== "NO_WEBSITE") return false;
       if (statusFilter === "NEEDS_REDESIGN" && lead.websiteStatus !== "NEEDS_REDESIGN") return false;
       if (statusFilter === "DEMO_LIVE" && !lead.demoUrl) return false;
@@ -436,7 +441,9 @@ export function LeadTableAndCards({
   const sortedLeads = useMemo(() => {
     if (sortMode === "newest") return filteredLeads;
     const copy = [...filteredLeads];
-    if (sortMode === "rating") {
+    if (sortMode === "gold_score") {
+      copy.sort((a, b) => (b.leadScore ?? 0) - (a.leadScore ?? 0));
+    } else if (sortMode === "rating") {
       copy.sort((a, b) => b.rating - a.rating || b.reviewCount - a.reviewCount);
     } else if (sortMode === "engaged") {
       const score = (l: LeadDTO) =>
@@ -757,6 +764,7 @@ export function LeadTableAndCards({
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { id: "ALL", label: `All (${leads.length})` },
+              { id: "GOLD_LEADS", label: `★ Gold 75+ (${counts.goldLeads})` },
               { id: "NO_WEBSITE", label: `No Website (${counts.noWebsite})` },
               { id: "NEEDS_REDESIGN", label: `Needs Redesign (${counts.needsRedesign})` },
               { id: "DEMO_LIVE", label: `${demoFilterLabel} (${counts.demoLive})` },
@@ -805,6 +813,7 @@ export function LeadTableAndCards({
                 className="h-9 rounded-xl border border-white/[0.08] bg-[#0B0B0F] pl-8 pr-3 text-xs font-medium text-zinc-200 focus:border-[#F97316] focus:outline-none"
               >
                 <option value="newest">Sort: Newest</option>
+                <option value="gold_score">Sort: Gold Score (Best First)</option>
                 <option value="engaged">Sort: Most Engaged</option>
                 <option value="prime_time">Sort: Prime Hours First</option>
                 <option value="rating">Sort: Highest Rating</option>
@@ -1021,7 +1030,86 @@ export function LeadTableAndCards({
                                 : ""}
                             </span>
                           )}
+                          {(lead.leadScore ?? 0) > 0 && (
+                            <span
+                              title="Gold Lead Quality Score (0–100) based on email quality, MX health, phone, website need & reviews"
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                                (lead.leadScore ?? 0) >= 75
+                                  ? "border-amber-400/45 bg-amber-500/15 text-amber-300"
+                                  : (lead.leadScore ?? 0) >= 55
+                                    ? "border-sky-400/30 bg-sky-500/10 text-sky-300"
+                                    : "border-white/10 bg-white/[0.04] text-zinc-400"
+                              }`}
+                            >
+                              {(lead.leadScore ?? 0) >= 75 ? "★ " : ""}
+                              {lead.leadScore} Score
+                            </span>
+                          )}
+                          {lead.demoQa && (
+                            <span
+                              title={
+                                lead.demoQa.warnings.length > 0
+                                  ? `QA Warnings: ${lead.demoQa.warnings.join(" | ")}`
+                                  : "Passed Automated Visual & DOM QA"
+                              }
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                                lead.demoQa.passed
+                                  ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-300"
+                                  : "border-rose-400/40 bg-rose-500/15 text-rose-300"
+                              }`}
+                            >
+                              QA {lead.demoQa.score}
+                            </span>
+                          )}
                         </div>
+                        {(lead.phone || lead.facebookUrl || lead.instagramUrl) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {(() => {
+                              const waUrl = buildWhatsAppPitchUrl({
+                                phone: lead.phone,
+                                businessName: lead.businessName,
+                                contactName: lead.contactName,
+                                city: lead.city,
+                                demoUrl: lead.demoUrl,
+                                targetCountry: lead.targetCountry,
+                              });
+                              if (!waUrl) return null;
+                              return (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={`1-Click WhatsApp pitch to ${lead.phone}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                                >
+                                  <span>WA Pitch</span>
+                                </a>
+                              );
+                            })()}
+                            {lead.facebookUrl && (
+                              <a
+                                href={lead.facebookUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open business Facebook page"
+                                className="inline-flex items-center rounded-md border border-blue-500/35 bg-blue-500/12 px-1.5 py-0.5 text-[10px] font-bold text-blue-300 hover:bg-blue-500/25"
+                              >
+                                FB
+                              </a>
+                            )}
+                            {lead.instagramUrl && (
+                              <a
+                                href={lead.instagramUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open business Instagram profile"
+                                className="inline-flex items-center rounded-md border border-pink-500/35 bg-pink-500/12 px-1.5 py-0.5 text-[10px] font-bold text-pink-300 hover:bg-pink-500/25"
+                              >
+                                IG
+                              </a>
+                            )}
+                          </div>
+                        )}
                         {(lead.contactName || lead.linkedinUrl) && (
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             {lead.linkedinUrl ? (
@@ -1148,6 +1236,15 @@ export function LeadTableAndCards({
                               }
                               return null;
                             })()}
+                            {lead.mxValid === false && (
+                              <span
+                                title="Domain has no live MX mail server — sending here would hard-bounce"
+                                className="inline-flex items-center gap-1 rounded-full border border-red-500/45 bg-red-500/15 px-1.5 py-0.5 text-[9px] font-bold text-red-300"
+                              >
+                                <AlertTriangle className="h-2.5 w-2.5" />
+                                <span>Bad MX</span>
+                              </span>
+                            )}
                             {lead.emailSource && (
                               <span className="text-[10px] text-zinc-500">
                                 via {lead.emailSource.replace(/_/g, " ")}
@@ -1349,7 +1446,86 @@ export function LeadTableAndCards({
                                 : ""}
                             </span>
                           )}
+                          {(lead.leadScore ?? 0) > 0 && (
+                            <span
+                              title="Gold Lead Quality Score (0–100) based on email quality, MX health, phone, website need & reviews"
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                                (lead.leadScore ?? 0) >= 75
+                                  ? "border-amber-400/45 bg-amber-500/15 text-amber-300"
+                                  : (lead.leadScore ?? 0) >= 55
+                                    ? "border-sky-400/30 bg-sky-500/10 text-sky-300"
+                                    : "border-white/10 bg-white/[0.04] text-zinc-400"
+                              }`}
+                            >
+                              {(lead.leadScore ?? 0) >= 75 ? "★ " : ""}
+                              {lead.leadScore} Score
+                            </span>
+                          )}
+                          {lead.demoQa && (
+                            <span
+                              title={
+                                lead.demoQa.warnings.length > 0
+                                  ? `QA Warnings: ${lead.demoQa.warnings.join(" | ")}`
+                                  : "Passed Automated Visual & DOM QA"
+                              }
+                              className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                                lead.demoQa.passed
+                                  ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-300"
+                                  : "border-rose-400/40 bg-rose-500/15 text-rose-300"
+                              }`}
+                            >
+                              QA {lead.demoQa.score}
+                            </span>
+                          )}
                         </div>
+                        {(lead.phone || lead.facebookUrl || lead.instagramUrl) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {(() => {
+                              const waUrl = buildWhatsAppPitchUrl({
+                                phone: lead.phone,
+                                businessName: lead.businessName,
+                                contactName: lead.contactName,
+                                city: lead.city,
+                                demoUrl: lead.demoUrl,
+                                targetCountry: lead.targetCountry,
+                              });
+                              if (!waUrl) return null;
+                              return (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={`1-Click WhatsApp pitch to ${lead.phone}`}
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                                >
+                                  <span>WA Pitch</span>
+                                </a>
+                              );
+                            })()}
+                            {lead.facebookUrl && (
+                              <a
+                                href={lead.facebookUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open business Facebook page"
+                                className="inline-flex items-center rounded-md border border-blue-500/35 bg-blue-500/12 px-1.5 py-0.5 text-[10px] font-bold text-blue-300 hover:bg-blue-500/25"
+                              >
+                                FB
+                              </a>
+                            )}
+                            {lead.instagramUrl && (
+                              <a
+                                href={lead.instagramUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title="Open business Instagram profile"
+                                className="inline-flex items-center rounded-md border border-pink-500/35 bg-pink-500/12 px-1.5 py-0.5 text-[10px] font-bold text-pink-300 hover:bg-pink-500/25"
+                              >
+                                IG
+                              </a>
+                            )}
+                          </div>
+                        )}
                         {(lead.contactName || lead.linkedinUrl) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             {lead.linkedinUrl ? (

@@ -115,6 +115,9 @@ export async function getEffectiveSettings(): Promise<EffectiveSettings> {
     enableEmailAlerts: extra?.enableEmailAlerts ?? true,
     demoHostingMode,
     demoCustomBaseUrl,
+    sheetsWebhookUrl: (extra?.sheetsWebhookUrl ?? "").trim(),
+    enableDemoAiImages: extra?.enableDemoAiImages ?? true,
+    enableDemoVoiceAgent: extra?.enableDemoVoiceAgent ?? true,
     vercelToken: pick(rowExists, row?.vercelToken, "VERCEL_TOKEN"),
     vercelProjectId: safeVercelProjectId,
     smtpHost: pick(rowExists, row?.smtpHost, "SMTP_HOST"),
@@ -229,6 +232,9 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       /\/+$/,
       ""
     ),
+    sheetsWebhookUrl: clean(payload.sheetsWebhookUrl, current.sheetsWebhookUrl),
+    enableDemoAiImages: payload.enableDemoAiImages ?? current.enableDemoAiImages,
+    enableDemoVoiceAgent: payload.enableDemoVoiceAgent ?? current.enableDemoVoiceAgent,
     vercelToken: clean(payload.vercelToken, current.vercelToken),
     vercelProjectId: clean(payload.vercelProjectId, current.vercelProjectId),
     smtpHost: clean(payload.smtpHost, current.smtpHost),
@@ -326,6 +332,9 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       agencyCaseStudies: next.agencyCaseStudies,
       demoHostingMode: next.demoHostingMode,
       demoCustomBaseUrl: next.demoCustomBaseUrl,
+      sheetsWebhookUrl: next.sheetsWebhookUrl,
+      enableDemoAiImages: next.enableDemoAiImages,
+      enableDemoVoiceAgent: next.enableDemoVoiceAgent,
     },
     update: {
       groqApiKey: next.groqApiKey,
@@ -348,6 +357,9 @@ export async function saveSettingsToDbAndEnv(payload: Partial<SettingsPayload>):
       agencyCaseStudies: next.agencyCaseStudies,
       demoHostingMode: next.demoHostingMode,
       demoCustomBaseUrl: next.demoCustomBaseUrl,
+      sheetsWebhookUrl: next.sheetsWebhookUrl,
+      enableDemoAiImages: next.enableDemoAiImages,
+      enableDemoVoiceAgent: next.enableDemoVoiceAgent,
     },
   });
 

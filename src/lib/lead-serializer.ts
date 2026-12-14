@@ -1,9 +1,11 @@
 import type { EmailThread, Lead } from "@prisma/client";
+import { computeGoldLeadScore } from "./lead-quality";
 import { normalizeOfferTrack, resolveLeadCountry } from "./offer-country";
 import {
   safeJsonParse,
   type AiWebsiteAudit,
   type DealStageOverride,
+  type DemoQaReport,
   type EmailDirection,
   type EmailMessageType,
   type EmailStatus,
@@ -14,14 +16,24 @@ import {
   type WebsiteStatus,
 } from "./types";
 
-type LeadWithEmails = Omit<Lead, "generatedHtml"> & {
+type LeadWithEmails = Omit<
+  Lead,
+  "generatedHtml" | "heroImageBase64" | "pitchAudioBase64"
+> & {
   generatedHtml?: string | null;
+  heroImageBase64?: string | null;
+  pitchAudioBase64?: string | null;
   emails?: EmailThread[];
 };
 
 export function serializeLead(
   lead: LeadWithEmails,
-  options?: { includeHtml?: boolean; hasGeneratedHtml?: boolean }
+  options?: {
+    includeHtml?: boolean;
+    hasGeneratedHtml?: boolean;
+    hasHeroImage?: boolean;
+    hasPitchAudio?: boolean;
+  }
 ): LeadDTO {
   const emails = lead.emails ?? [];
   const outboundCount = emails.filter((e) => e.direction === "OUTBOUND").length;
@@ -47,6 +59,35 @@ export function serializeLead(
     options?.hasGeneratedHtml !== undefined
       ? options.hasGeneratedHtml || Boolean(lead.demoUrl)
       : Boolean((lead.generatedHtml && lead.generatedHtml.length > 0) || lead.demoUrl);
+  const hasHeroImage =
+    options?.hasHeroImage !== undefined
+      ? options.hasHeroImage
+      : Boolean(lead.heroImageBase64 && lead.heroImageBase64.length > 0);
+  const hasPitchAudio =
+    options?.hasPitchAudio !== undefined
+      ? options.hasPitchAudio
+      : Boolean(lead.pitchAudioBase64 && lead.pitchAudioBase64.length > 0);
+
+  const painPoints = safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null);
+  const websiteStatus = (lead.websiteStatus === "NEEDS_REDESIGN"
+    ? "NEEDS_REDESIGN"
+    : "NO_WEBSITE") as WebsiteStatus;
+  const computedScore =
+    typeof lead.leadScore === "number" && lead.leadScore > 0
+      ? lead.leadScore
+      : computeGoldLeadScore({
+          businessName: lead.businessName,
+          extractedEmail: lead.extractedEmail,
+          mxValid: lead.mxValid ?? null,
+          phone: lead.phone,
+          existingWebsite: lead.existingWebsite,
+          websiteStatus,
+          rating: lead.rating,
+          reviewCount: lead.reviewCount,
+          websitePainPoints: painPoints,
+          facebookUrl: lead.facebookUrl ?? null,
+          instagramUrl: lead.instagramUrl ?? null,
+        });
 
   return {
     id: lead.id,
@@ -65,9 +106,7 @@ export function serializeLead(
     businessDescription: lead.businessDescription,
     scrapedPageTitle: lead.scrapedPageTitle,
     scrapedMetaDescription: lead.scrapedMetaDescription,
-    websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
-      ? "NEEDS_REDESIGN"
-      : "NO_WEBSITE") as WebsiteStatus,
+    websiteStatus,
     pipelineStage: lead.pipelineStage,
     aiAudit: safeJsonParse<AiWebsiteAudit | null>(lead.aiAuditSummary, null),
     generatedHtml: includeHtml ? (lead.generatedHtml ?? null) : null,
@@ -81,7 +120,7 @@ export function serializeLead(
     sequencePaused: Boolean(lead.sequencePaused),
     bouncedAt: lead.bouncedAt ? lead.bouncedAt.toISOString() : null,
     unsubscribedAt: lead.unsubscribedAt ? lead.unsubscribedAt.toISOString() : null,
-    websitePainPoints: safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null),
+    websitePainPoints: painPoints,
     draftReplySubject: lead.draftReplySubject ?? null,
     draftReplyBody: lead.draftReplyBody ?? null,
     proposal: safeJsonParse<LeadProposal | null>(lead.proposalJson, null),
@@ -99,6 +138,14 @@ export function serializeLead(
       : "") as DealStageOverride,
     privateNotes: lead.privateNotes ?? null,
     sourceProvider: lead.sourceProvider,
+    leadScore: computedScore,
+    mxValid: typeof lead.mxValid === "boolean" ? lead.mxValid : null,
+    facebookUrl: lead.facebookUrl ?? null,
+    instagramUrl: lead.instagramUrl ?? null,
+    demoQa: safeJsonParse<DemoQaReport | null>(lead.demoQaJson, null),
+    hasHeroImage,
+    hasPitchAudio,
+    pitchScript: lead.pitchScript ?? null,
     createdAt: lead.createdAt.toISOString(),
     updatedAt: lead.updatedAt.toISOString(),
     emails: (lead.emails ?? []).map((e) => ({

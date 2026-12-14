@@ -2,6 +2,7 @@ import tls from "node:tls";
 import { generateSalesAgentReply } from "./ai-builder";
 import { sendHotLeadAlertEmail } from "./alerts";
 import { getLeadContactMetaById } from "./contact-name";
+import { recordMailboxBounce } from "./deliverability";
 import { getLeadTrackingSummary } from "./email-tracking";
 import { resolveImapHostForReplySync } from "./imap-sent-sync";
 import { serializeLead } from "./lead-serializer";
@@ -10,6 +11,7 @@ import { listEmailAccounts } from "./mail-accounts";
 import { prisma } from "./prisma";
 import { emitActivityLog, emitRealtimeEvent } from "./realtime";
 import { getEffectiveSettings, type EffectiveSettings } from "./settings";
+import { syncLeadToSheetsWebhook } from "./sheets-sync";
 import {
   safeJsonParse,
   type EmailThreadDTO,
@@ -483,6 +485,11 @@ export async function syncAllImapReplies(
           sentToday: 0,
           sentTodayDate: "",
           rotationEnabled: true,
+          warmupEnabled: false,
+          warmupStartedAt: null,
+          totalSentAllTime: 0,
+          totalBounced: 0,
+          autoPausedReason: null,
           lastVerifiedAt: null,
           lastError: null,
           createdAt: new Date().toISOString(),
@@ -646,6 +653,11 @@ export async function syncAllImapReplies(
             bouncedLead.bouncedAt = updatedBounced.bouncedAt;
             bouncedLead.emailStatus = "BOUNCED";
             bouncesDetected++;
+            const breaker = await recordMailboxBounce(acc.id).catch(() => ({
+              paused: false,
+              bounceRatePct: 0,
+              reason: undefined,
+            }));
             const dto = serializeLead(updatedBounced, { includeHtml: false });
             updatedLeads.push(dto);
             emitRealtimeEvent({ type: "lead:updated", lead: dto });
@@ -653,7 +665,7 @@ export async function syncAllImapReplies(
               stage: 8,
               level: "warning",
               leadId: dto.id,
-              message: `Hard Bounce detected for ${dto.businessName} (${bouncedAddr}) — follow-up sequence stopped to protect domain reputation.`,
+              message: `Hard Bounce detected for ${dto.businessName} (${bouncedAddr}) — follow-up sequence stopped.${breaker.paused && breaker.reason ? ` ⚠️ Mailbox ${acc.email} AUTO-PAUSED: ${breaker.reason}` : ""}`,
             });
           }
           continue;
@@ -891,6 +903,13 @@ export async function syncAllImapReplies(
             detail: `From: ${senderEmail}\nSubject: ${parsedMsg.subject}\n\n${parsedMsg.body.slice(0, 600)}`,
             settings,
           }).catch(() => {});
+          if (settings.sheetsWebhookUrl) {
+            await syncLeadToSheetsWebhook({
+              webhookUrl: settings.sheetsWebhookUrl,
+              event: "CLIENT_REPLIED",
+              lead: dto,
+            });
+          }
         }
       }
 

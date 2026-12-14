@@ -23,6 +23,19 @@ import {
 } from "../src/lib/demo-3d-engine";
 import { getFastThinkingLevelForModel } from "../src/lib/ai-builder";
 import { readApiJson } from "../src/lib/safe-fetch";
+import {
+  buildObjectionPlaybook,
+  buildWhatsAppPitchUrl,
+  cleanScrapedBusinessName,
+  computeGoldLeadScore,
+  isRoleOrTitleOnlyName,
+} from "../src/lib/lead-quality";
+import { runDemoHtmlQa } from "../src/lib/demo-qa";
+import { extractSocialLinksFromHtml } from "../src/lib/scraper";
+import {
+  getEffectiveDailyLimit,
+  shouldTriggerBounceCircuitBreaker,
+} from "../src/lib/deliverability";
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -240,6 +253,113 @@ test("getFastThinkingLevelForModel uses minimal for Flash 3.x, low for Gemini 4,
   assert.equal(getFastThinkingLevelForModel("gemini-4-argon"), "low");
   assert.equal(getFastThinkingLevelForModel("gemini-4-hydrogen"), "low");
   assert.equal(getFastThinkingLevelForModel("gemma-4-31b-it"), undefined);
+});
+
+test("Smart Lead Cleaner rejects role-only titles & recovers real company name from domain", () => {
+  assert.equal(isRoleOrTitleOnlyName("Managing Partner and Founder"), true);
+  assert.equal(isRoleOrTitleOnlyName("Founder & CEO"), true);
+  assert.equal(isRoleOrTitleOnlyName("Summit Roofing LLC"), false);
+
+  const cleaned = cleanScrapedBusinessName({
+    rawName: "Managing Partner and Founder",
+    existingWebsite: "https://massinvestordatabase.com",
+    extractedEmail: "info@massinvestor.com",
+    fallbackCategory: "Printing Shop",
+  });
+  assert.equal(cleaned, "Massinvestordatabase");
+});
+
+test("Gold Lead Scorer rewards owner-direct valid-MX leads and penalizes dead MX", () => {
+  const gold = computeGoldLeadScore({
+    businessName: "Summit Roofing LLC",
+    extractedEmail: "david@summitroofing.com",
+    mxValid: true,
+    phone: "(512) 555-0192",
+    existingWebsite: null,
+    websiteStatus: "NO_WEBSITE",
+    rating: 4.9,
+    reviewCount: 42,
+    facebookUrl: "https://facebook.com/summitroofing",
+    contactName: "David Miller",
+  });
+  const dead = computeGoldLeadScore({
+    businessName: "Managing Partner and Founder",
+    extractedEmail: "info@dead-domain.com",
+    mxValid: false,
+    phone: null,
+    existingWebsite: "https://dead-domain.com",
+    websiteStatus: "NEEDS_REDESIGN",
+    rating: 0,
+    reviewCount: 0,
+  });
+  assert.ok(gold >= 80, `Expected Gold score >= 80, got ${gold}`);
+  assert.ok(dead <= 40, `Expected dead MX lead score <= 40, got ${dead}`);
+});
+
+test("WhatsApp pitch builder & Objection Playbook generate clean personalized messages", () => {
+  const waUrl = buildWhatsAppPitchUrl({
+    phone: "(512) 555-0192",
+    businessName: "Summit Roofing",
+    contactName: "David Miller",
+    city: "Austin, TX",
+    demoUrl: "https://ai-bice-chi-26.vercel.app/demo/summit-roofing",
+    targetCountry: "us",
+  });
+  assert.ok(waUrl?.startsWith("https://wa.me/15125550192?text="), `Unexpected WA URL: ${waUrl}`);
+
+  const playbook = buildObjectionPlaybook({
+    businessName: "Summit Roofing",
+    contactName: "David",
+    city: "Austin, TX",
+    demoUrl: "https://ai-bice-chi-26.vercel.app/demo/summit-roofing",
+    agencyName: "LeadForge Digital",
+  });
+  assert.equal(playbook.length, 5);
+  assert.ok(playbook[0].subject.includes("Summit Roofing"));
+  assert.ok(playbook[0].body.includes("Hi David,"));
+  assert.ok(playbook[1].body.includes("Summit Roofing"));
+});
+
+test("extractSocialLinksFromHtml extracts clean FB/IG URLs and ignores sharer/reel links", () => {
+  const html = `
+    <a href="https://www.facebook.com/sharer/sharer.php?u=test">Share</a>
+    <a href="https://www.facebook.com/summitroofingtx/">Facebook</a>
+    <a href="https://www.instagram.com/reel/abc123/">Reel</a>
+    <a href="https://www.instagram.com/summitroofingtx/">Instagram</a>
+  `;
+  const socials = extractSocialLinksFromHtml(html);
+  assert.equal(socials.facebookUrl, "https://www.facebook.com/summitroofingtx/");
+  assert.equal(socials.instagramUrl, "https://www.instagram.com/summitroofingtx/");
+});
+
+test("runDemoHtmlQa passes complete responsive branded demos and catches broken placeholders", () => {
+  const goodHtml = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><h1>Summit Roofing Austin</h1><section id="contact"><form><input type="text"></form></section><p>${"Trusted local roofing contractor in Austin TX. ".repeat(110)}</p></body></html>`;
+  const passRes = runDemoHtmlQa({ html: goodHtml, businessName: "Summit Roofing" });
+  assert.equal(passRes.passed, true);
+  assert.equal(passRes.score, 100);
+
+  const badHtml = `<!DOCTYPE html><html><body><p>Lorem ipsum {{COMPANY}}</p><img src="https://broken-stock.example/pic.jpg"/></body></html>`;
+  const failRes = runDemoHtmlQa({ html: badHtml, businessName: "Summit Roofing" });
+  assert.equal(failRes.passed, false);
+  assert.ok(failRes.warnings.length >= 3);
+});
+
+test("Auto Mailbox Warmup Ramp-Up & Bounce Circuit-Breaker enforce safe thresholds", () => {
+  const day0 = Date.UTC(2026, 0, 1);
+  const acc = {
+    dailyLimit: 50,
+    warmupEnabled: true,
+    warmupStartedAt: new Date(day0).toISOString(),
+    createdAt: new Date(day0).toISOString(),
+  };
+  assert.equal(getEffectiveDailyLimit(acc, day0 + 2 * 86400_000).effectiveLimit, 8);
+  assert.equal(getEffectiveDailyLimit(acc, day0 + 9 * 86400_000).effectiveLimit, 18);
+  assert.equal(getEffectiveDailyLimit(acc, day0 + 16 * 86400_000).effectiveLimit, 28);
+  assert.equal(getEffectiveDailyLimit(acc, day0 + 25 * 86400_000).effectiveLimit, 50);
+
+  assert.equal(shouldTriggerBounceCircuitBreaker(5, 1).trigger, false); // < 10 sends
+  assert.equal(shouldTriggerBounceCircuitBreaker(40, 1).trigger, false); // 2.5% <= 3%
+  assert.equal(shouldTriggerBounceCircuitBreaker(20, 1).trigger, true); // 5.0% > 3%
 });
 
 async function runAsyncTests() {

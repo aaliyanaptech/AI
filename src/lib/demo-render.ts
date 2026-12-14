@@ -48,6 +48,7 @@ export async function renderDemoHtmlResponse(
       bookingLink: settings.calendarBookingLink,
       appOrigin: resolvePublicOrigin(req),
       offerType: lead.offerType,
+      enableVoiceAgent: settings.enableDemoVoiceAgent,
     });
 
     const bypassCache =

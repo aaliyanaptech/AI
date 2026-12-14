@@ -1,4 +1,5 @@
 import { ConfigurationError } from "./ai-builder";
+import { cleanScrapedBusinessName, isRoleOrTitleOnlyName } from "./lead-quality";
 import { emitActivityLog } from "./realtime";
 import {
   enrichFromWebsiteUrl,
@@ -150,6 +151,7 @@ function cleanCompanyCandidate(raw: string): string {
     .trim();
   if (cleaned.length < 2 || cleaned.length > 85) return "";
   if (INVALID_COMPANY_NAMES.has(cleaned.toLowerCase())) return "";
+  if (isRoleOrTitleOnlyName(cleaned)) return "";
   if (/^https?:\/\//i.test(cleaned)) return "";
   return cleaned;
 }
@@ -432,10 +434,18 @@ export async function scrapeViaLinkedInSerper(params: {
         continue;
       }
 
+      const cleanedName = cleanScrapedBusinessName({
+        rawName: parsed.companyName,
+        existingWebsite,
+        extractedEmail,
+        scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+        fallbackCategory: params.category,
+      });
+
       const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
       const candidate: ScrapedBusinessCandidate = {
-        slug: slugifyBusiness(parsed.companyName, params.city),
-        businessName: parsed.companyName,
+        slug: slugifyBusiness(cleanedName, params.city),
+        businessName: cleanedName,
         category: params.category,
         city: params.city,
         address: webLookup.address ?? params.city,
@@ -449,6 +459,8 @@ export async function scrapeViaLinkedInSerper(params: {
         contactName: parsed.contactName,
         contactTitle: parsed.contactTitle,
         linkedinUrl: parsed.linkedinUrl,
+        facebookUrl: siteData?.facebookUrl ?? null,
+        instagramUrl: siteData?.instagramUrl ?? null,
         businessDescription:
           siteData?.businessDescription ??
           `${parsed.contactName} (${parsed.contactTitle}) — ${parsed.snippet}`.slice(0, 360),

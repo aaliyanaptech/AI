@@ -3,7 +3,9 @@ import {
   deleteEmailAccount,
   getDefaultEmailAccount,
   listEmailAccounts,
+  resumeAutoPausedMailbox,
   setDefaultEmailAccount,
+  setMailboxWarmup,
   type EmailAccountRecord,
 } from "@/lib/mail-accounts";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
@@ -28,12 +30,34 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const body = (await req.json()) as { setDefault?: boolean };
-    if (!body?.setDefault) {
+    const body = (await req.json()) as {
+      setDefault?: boolean;
+      resumeCircuitBreaker?: boolean;
+      warmupEnabled?: boolean;
+    };
+
+    let updated: EmailAccountRecord | null = null;
+    let activityMsg = "";
+
+    if (body?.resumeCircuitBreaker) {
+      updated = await resumeAutoPausedMailbox(id);
+      activityMsg = updated
+        ? `Resumed mailbox ${updated.email} after clearing Bounce Circuit-Breaker pause.`
+        : "";
+    } else if (typeof body?.warmupEnabled === "boolean") {
+      updated = await setMailboxWarmup(id, body.warmupEnabled);
+      activityMsg = updated
+        ? `${body.warmupEnabled ? "Enabled" : "Disabled"} 4-week Auto Warmup Ramp-Up on ${updated.email}.`
+        : "";
+    } else if (body?.setDefault) {
+      updated = await setDefaultEmailAccount(id);
+      activityMsg = updated
+        ? `Switched active outreach mailbox to ${updated.email} (${updated.provider}).`
+        : "";
+    } else {
       return NextResponse.json({ error: "Unsupported patch action" }, { status: 400 });
     }
 
-    const updated = await setDefaultEmailAccount(id);
     if (!updated) {
       return NextResponse.json({ error: "Mailbox not found" }, { status: 404 });
     }
@@ -46,11 +70,13 @@ export async function PATCH(
     const integrations = getIntegrationStatus(settings, activeMailbox);
 
     emitRealtimeEvent({ type: "settings:updated", integrations });
-    emitActivityLog({
-      stage: null,
-      level: "info",
-      message: `Switched active outreach mailbox to ${updated.email} (${updated.provider}).`,
-    });
+    if (activityMsg) {
+      emitActivityLog({
+        stage: null,
+        level: "info",
+        message: activityMsg,
+      });
+    }
 
     return NextResponse.json({
       success: true,

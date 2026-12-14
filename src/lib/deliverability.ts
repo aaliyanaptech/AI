@@ -125,8 +125,48 @@ export interface MailboxSelectionResult {
 }
 
 /**
- * Selects the optimal sending mailbox respecting daily warm-up caps and
- * optional multi-mailbox round-robin rotation.
+ * Computes safe daily sending cap under optional automatic 4-week domain warm-up ramp-up:
+ * Week 1 (days 0–6): 8/day -> Week 2 (days 7–13): 18/day -> Week 3 (days 14–20): 28/day -> Week 4+: full dailyLimit.
+ */
+export function getEffectiveDailyLimit(
+  account: Pick<
+    EmailAccountRecord,
+    "dailyLimit" | "warmupEnabled" | "warmupStartedAt" | "createdAt"
+  >,
+  nowMs = Date.now()
+): { effectiveLimit: number; warmupWeek: number | null } {
+  const configured = Math.max(1, account.dailyLimit || 40);
+  if (!account.warmupEnabled) {
+    return { effectiveLimit: configured, warmupWeek: null };
+  }
+  const anchorIso = account.warmupStartedAt || account.createdAt;
+  const anchorMs = anchorIso ? new Date(anchorIso).getTime() : nowMs;
+  const daysElapsed = Math.max(0, Math.floor((nowMs - anchorMs) / (24 * 60 * 60 * 1000)));
+  if (daysElapsed < 7) return { effectiveLimit: Math.min(configured, 8), warmupWeek: 1 };
+  if (daysElapsed < 14) return { effectiveLimit: Math.min(configured, 18), warmupWeek: 2 };
+  if (daysElapsed < 21) return { effectiveLimit: Math.min(configured, 28), warmupWeek: 3 };
+  return { effectiveLimit: configured, warmupWeek: 4 };
+}
+
+/**
+ * Evaluates whether a mailbox has exceeded the 3% hard-bounce safety threshold (after >= 10 sends).
+ */
+export function shouldTriggerBounceCircuitBreaker(
+  totalSentAllTime: number,
+  totalBounced: number
+): { trigger: boolean; bounceRatePct: number } {
+  if (totalSentAllTime <= 0) return { trigger: false, bounceRatePct: 0 };
+  const rate = (totalBounced / totalSentAllTime) * 100;
+  const rounded = Number(rate.toFixed(1));
+  return {
+    trigger: totalSentAllTime >= 10 && totalBounced / totalSentAllTime > 0.03,
+    bounceRatePct: rounded,
+  };
+}
+
+/**
+ * Selects the optimal sending mailbox respecting daily warm-up caps, bounce circuit-breaker pauses,
+ * and optional multi-mailbox round-robin rotation.
  */
 export async function selectMailboxForSend(options: {
   enableRotation: boolean;
@@ -139,37 +179,59 @@ export async function selectMailboxForSend(options: {
   }
 
   const today = getTodayUtcKey();
-  const withTodayCount = accounts.map((acc) => ({
-    ...acc,
-    sentToday: acc.sentTodayDate === today ? acc.sentToday : 0,
-    dailyLimit: Math.max(1, acc.dailyLimit || 40),
-  }));
+  const withTodayCount = accounts.map((acc) => {
+    const { effectiveLimit, warmupWeek } = getEffectiveDailyLimit(acc);
+    return {
+      ...acc,
+      sentToday: acc.sentTodayDate === today ? acc.sentToday : 0,
+      effectiveDailyLimit: effectiveLimit,
+      warmupWeek,
+    };
+  });
 
   if (options.preferredAccountId) {
     const chosen = withTodayCount.find((a) => a.id === options.preferredAccountId) ?? null;
     if (chosen) {
-      if (!options.ignoreDailyLimit && chosen.sentToday >= chosen.dailyLimit) {
+      if (chosen.autoPausedReason) {
         return {
           account: null,
           allLimitReached: true,
-          limitMessage: `Mailbox "${chosen.email}" reached its daily safe limit (${chosen.sentToday}/${chosen.dailyLimit} sent today). Increase Daily Limit in /mail or enable Multi-Mailbox Rotation in /settings.`,
+          limitMessage: `Mailbox "${chosen.email}" is auto-paused: ${chosen.autoPausedReason}. Review & resume it in /mail.`,
+        };
+      }
+      if (!options.ignoreDailyLimit && chosen.sentToday >= chosen.effectiveDailyLimit) {
+        const warmupNote = chosen.warmupWeek && chosen.warmupWeek < 4 ? ` (Warmup Week ${chosen.warmupWeek})` : "";
+        return {
+          account: null,
+          allLimitReached: true,
+          limitMessage: `Mailbox "${chosen.email}" reached its daily safe limit (${chosen.sentToday}/${chosen.effectiveDailyLimit}${warmupNote} sent today). Increase Daily Limit in /mail or enable Multi-Mailbox Rotation in /settings.`,
         };
       }
       return { account: chosen, allLimitReached: false };
     }
   }
 
+  // Filter out bounce-paused mailboxes first
+  const healthyAccounts = withTodayCount.filter((a) => !a.autoPausedReason);
+  if (healthyAccounts.length === 0) {
+    return {
+      account: null,
+      allLimitReached: true,
+      limitMessage: `All connected mailboxes are paused by the Bounce Circuit-Breaker (>3% hard bounce rate). Clean bad leads & resume a mailbox in /mail.`,
+    };
+  }
+
   // Rotation mode: pick the lowest-sent-today eligible mailbox under daily cap
-  if (options.enableRotation && withTodayCount.length > 1) {
-    const pool = withTodayCount.filter((a) => a.rotationEnabled !== false);
-    const candidates = pool.length > 0 ? pool : withTodayCount;
+  if (options.enableRotation && healthyAccounts.length > 1) {
+    const pool = healthyAccounts.filter((a) => a.rotationEnabled !== false);
+    const candidates = pool.length > 0 ? pool : healthyAccounts;
     const underCap = options.ignoreDailyLimit
       ? candidates
-      : candidates.filter((a) => a.sentToday < a.dailyLimit);
+      : candidates.filter((a) => a.sentToday < a.effectiveDailyLimit);
 
     if (underCap.length === 0) {
       const totalSent = candidates.reduce((s, a) => s + a.sentToday, 0);
-      const totalCap = candidates.reduce((s, a) => s + a.dailyLimit, 0);
+      const totalCap = candidates.reduce((s, a) => s + a.effectiveDailyLimit, 0);
       return {
         account: null,
         allLimitReached: true,
@@ -177,7 +239,7 @@ export async function selectMailboxForSend(options: {
       };
     }
 
-    // Prefer verified mailboxes, then lowest sentToday (true round-robin balance)
+    // Prefer lowest sentToday (true round-robin balance), then verified, then default
     underCap.sort((a, b) => {
       if (a.sentToday !== b.sentToday) return a.sentToday - b.sentToday;
       if (a.isVerified !== b.isVerified) return a.isVerified ? -1 : 1;
@@ -187,17 +249,18 @@ export async function selectMailboxForSend(options: {
     return { account: underCap[0], allLimitReached: false };
   }
 
-  // Single-mailbox mode: use active default mailbox
+  // Single-mailbox mode: use active default healthy mailbox
   const defaultAcc =
-    withTodayCount.find((a) => a.isDefault) ??
-    withTodayCount.find((a) => a.isVerified) ??
-    withTodayCount[0];
+    healthyAccounts.find((a) => a.isDefault) ??
+    healthyAccounts.find((a) => a.isVerified) ??
+    healthyAccounts[0];
 
-  if (!options.ignoreDailyLimit && defaultAcc.sentToday >= defaultAcc.dailyLimit) {
+  if (!options.ignoreDailyLimit && defaultAcc.sentToday >= defaultAcc.effectiveDailyLimit) {
+    const warmupNote = defaultAcc.warmupWeek && defaultAcc.warmupWeek < 4 ? ` (Warmup Week ${defaultAcc.warmupWeek})` : "";
     return {
       account: null,
       allLimitReached: true,
-      limitMessage: `Active mailbox "${defaultAcc.email}" reached today's safe sending cap (${defaultAcc.sentToday}/${defaultAcc.dailyLimit} sent today). Raise Daily Limit in /mail or add another mailbox with Rotation ON in /settings.`,
+      limitMessage: `Active mailbox "${defaultAcc.email}" reached today's safe sending cap (${defaultAcc.sentToday}/${defaultAcc.effectiveDailyLimit}${warmupNote} sent today). Raise Daily Limit in /mail or add another mailbox with Rotation ON in /settings.`,
     };
   }
 
@@ -209,14 +272,54 @@ export async function recordMailboxSend(accountId: string): Promise<void> {
   // Atomic increment when sentTodayDate is already today; atomic reset to 1 on a new UTC day
   const updatedToday = await prisma.emailAccount.updateMany({
     where: { id: accountId, sentTodayDate: today },
-    data: { sentToday: { increment: 1 } },
+    data: {
+      sentToday: { increment: 1 },
+      totalSentAllTime: { increment: 1 },
+    },
   });
   if (updatedToday.count === 0) {
     await prisma.emailAccount.updateMany({
       where: { id: accountId },
-      data: { sentToday: 1, sentTodayDate: today },
+      data: {
+        sentToday: 1,
+        sentTodayDate: today,
+        totalSentAllTime: { increment: 1 },
+      },
     });
   }
+}
+
+export async function recordMailboxBounce(accountId: string): Promise<{
+  paused: boolean;
+  bounceRatePct: number;
+  reason?: string;
+}> {
+  const updated = await prisma.emailAccount
+    .update({
+      where: { id: accountId },
+      data: { totalBounced: { increment: 1 } },
+      select: { id: true, email: true, totalSentAllTime: true, totalBounced: true, autoPausedReason: true },
+    })
+    .catch(() => null);
+
+  if (!updated) return { paused: false, bounceRatePct: 0 };
+
+  const evalResult = shouldTriggerBounceCircuitBreaker(
+    updated.totalSentAllTime,
+    updated.totalBounced
+  );
+  if (evalResult.trigger && !updated.autoPausedReason) {
+    const reason = `Bounce circuit-breaker triggered (${updated.totalBounced}/${updated.totalSentAllTime} = ${evalResult.bounceRatePct}% > 3% safe limit)`;
+    await prisma.emailAccount
+      .update({
+        where: { id: updated.id },
+        data: { autoPausedReason: reason },
+      })
+      .catch(() => {});
+    return { paused: true, bounceRatePct: evalResult.bounceRatePct, reason };
+  }
+
+  return { paused: Boolean(updated.autoPausedReason), bounceRatePct: evalResult.bounceRatePct };
 }
 
 export interface DnsCheckItem {

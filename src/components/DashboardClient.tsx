@@ -1131,6 +1131,43 @@ export function DashboardClient() {
     }
   };
 
+  const handleGeneratePitch = async (
+    leadId: string,
+    regenerate = false
+  ): Promise<{ pitchUrl: string; lead: LeadDTO } | null> => {
+    setLeadBusy(leadId, "Creating 25s Pitch...");
+    try {
+      const res = await fetch("/api/leads/pitch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId, regenerate }),
+      });
+      const data = (await readApiJson(res)) as {
+        pitchUrl?: string;
+        hasAudio?: boolean;
+        lead?: LeadDTO;
+        error?: string;
+      };
+      if (!res.ok || !data.lead) {
+        throw new Error(data.error || "Could not generate 25s AI pitch");
+      }
+      upsertLeadInState(data.lead);
+      pushToast(
+        "success",
+        "25s AI Walkthrough Ready",
+        data.hasAudio
+          ? `Studio AI voice pitch ready for ${data.lead.businessName}.`
+          : `Interactive voice walkthrough ready for ${data.lead.businessName}.`
+      );
+      return { pitchUrl: data.pitchUrl || `/pitch/${data.lead.slug}`, lead: data.lead };
+    } catch (err) {
+      pushToast("error", "Pitch Generation Failed", err instanceof Error ? err.message : "Error");
+      return null;
+    } finally {
+      setLeadBusy(leadId, null);
+    }
+  };
+
   const handleDeleteLead = async (leadId: string) => {
     try {
       const res = await fetch(`/api/leads/${leadId}`, { method: "DELETE" });
@@ -1477,6 +1514,7 @@ export function DashboardClient() {
       <LeadInspectorDrawer
         lead={inspectedLead}
         initialTab={inspectorTab}
+        agencyName={agencyName}
         calendarBookingLink={calendarBookingLink}
         busyLabel={inspectedLead ? busyLeadIds[inspectedLead.id] : undefined}
         onClose={() => setInspectedLeadId(null)}
@@ -1493,6 +1531,7 @@ export function DashboardClient() {
         }}
         onSendDraftReply={handleSendDraftReply}
         onGenerateProposal={handleGenerateProposal}
+        onGeneratePitch={handleGeneratePitch}
         onUpdateEmail={handleUpdateEmail}
         onUpdateLeadPitch={handleUpdateLeadPitch}
         onUpdateLeadCrm={handleUpdateLeadCrm}

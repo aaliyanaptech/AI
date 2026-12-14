@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { saveLeadContactMeta } from "@/lib/contact-name";
 import { LeadDuplicateAnalyzer } from "@/lib/dedup";
+import { verifyEmailMxDeliverability } from "@/lib/deliverability";
+import { cleanScrapedBusinessName, computeGoldLeadScore } from "@/lib/lead-quality";
 import { serializeLead } from "@/lib/lead-serializer";
 import { normalizeCountryCode, normalizeOfferTrack } from "@/lib/offer-country";
 import { prisma } from "@/lib/prisma";
@@ -130,20 +132,49 @@ export async function POST(req: NextRequest) {
             }
           }
 
+          const cleanedName = cleanScrapedBusinessName({
+            rawName: row.businessName,
+            existingWebsite: website,
+            extractedEmail: email,
+            scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+            fallbackCategory: category,
+          });
+
           const painPoints =
             siteData?.websitePainPoints ??
             buildNoWebsitePainPointAudit({
-              businessName: row.businessName,
+              businessName: cleanedName,
               city,
               rating: 0,
               reviewCount: 0,
               websiteStatus,
             });
 
+          let mxValid: boolean | null = null;
+          if (email) {
+            const mx = await verifyEmailMxDeliverability(email).catch(() => null);
+            if (mx) mxValid = mx.valid;
+          }
+          const contactName = row.contactName || siteData?.contactName || null;
+          const leadScore = computeGoldLeadScore({
+            businessName: cleanedName,
+            extractedEmail: email,
+            mxValid,
+            phone: row.phone || null,
+            existingWebsite: website,
+            websiteStatus,
+            rating: 0,
+            reviewCount: 0,
+            websitePainPoints: painPoints,
+            facebookUrl: siteData?.facebookUrl ?? null,
+            instagramUrl: siteData?.instagramUrl ?? null,
+            contactName,
+          });
+
           const created = await prisma.lead.create({
             data: {
-              slug: buildUniqueSlug(row.businessName, city),
-              businessName: row.businessName,
+              slug: buildUniqueSlug(cleanedName, city),
+              businessName: cleanedName,
               category,
               city,
               address: row.address || null,
@@ -165,11 +196,14 @@ export async function POST(req: NextRequest) {
               pipelineStage: 2,
               emailStatus: "NOT_SENT",
               sourceProvider: "csv_import",
+              leadScore,
+              mxValid,
+              facebookUrl: siteData?.facebookUrl ?? null,
+              instagramUrl: siteData?.instagramUrl ?? null,
             },
             include: { emails: { orderBy: { createdAt: "asc" } } },
           });
 
-          const contactName = row.contactName || siteData?.contactName || null;
           if (contactName || row.contactTitle || row.linkedinUrl) {
             await saveLeadContactMeta({
               leadId: created.id,

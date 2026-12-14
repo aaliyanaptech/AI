@@ -36,7 +36,13 @@ import {
   PlayCircle,
   Pencil,
   Ban,
+  Mic,
+  Play,
+  Columns2,
+  ShieldCheck,
+  MessageCircle,
 } from "lucide-react";
+import { buildObjectionPlaybook, buildWhatsAppPitchUrl } from "@/lib/lead-quality";
 import {
   classifyEmailInboxType,
   COUNTRY_PROFILES,
@@ -78,6 +84,7 @@ export interface LeadDetailUpdates {
 interface LeadInspectorDrawerProps {
   lead: LeadDTO | null;
   initialTab?: "overview" | "website" | "thread";
+  agencyName?: string;
   calendarBookingLink: string;
   busyLabel?: string;
   onClose: () => void;
@@ -96,6 +103,10 @@ interface LeadInspectorDrawerProps {
     leadId: string,
     regenerate?: boolean
   ) => Promise<{ proposalUrl: string; lead: LeadDTO } | null>;
+  onGeneratePitch?: (
+    leadId: string,
+    regenerate?: boolean
+  ) => Promise<{ pitchUrl: string; lead: LeadDTO } | null>;
   onUpdateEmail: (leadId: string, email: string) => Promise<void>;
   onUpdateLeadPitch?: (
     leadId: string,
@@ -115,6 +126,7 @@ interface LeadInspectorDrawerProps {
 export function LeadInspectorDrawer({
   lead,
   initialTab = "overview",
+  agencyName = "LeadForge Digital",
   calendarBookingLink,
   busyLabel,
   onClose,
@@ -125,6 +137,7 @@ export function LeadInspectorDrawer({
   onSendNextStep,
   onSendDraftReply,
   onGenerateProposal,
+  onGeneratePitch,
   onUpdateEmail,
   onUpdateLeadPitch,
   onUpdateLeadCrm,
@@ -510,6 +523,82 @@ export function LeadInspectorDrawer({
                     <span>1-Click Proposal</span>
                   </button>
                 )}
+                {isBuilt && (
+                  <>
+                    <a
+                      href={`/compare/${encodeURIComponent(lead.slug)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open shareable Before vs After live audit comparison page"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/15 px-2.5 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                    >
+                      <Columns2 className="h-3.5 w-3.5" />
+                      <span>Before/After</span>
+                    </a>
+                    <a
+                      href={`/voice/${encodeURIComponent(lead.slug)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Launch 24/7 AI Voice Receptionist demo for this business"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-1.5 text-xs font-semibold text-fuchsia-200 hover:bg-fuchsia-500/25"
+                    >
+                      <Mic className="h-3.5 w-3.5" />
+                      <span>AI Receptionist</span>
+                    </a>
+                    {lead.pitchScript ? (
+                      <a
+                        href={`/pitch/${encodeURIComponent(lead.slug)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open 25-second personalized AI voice walkthrough page"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-orange-400/40 bg-orange-500/15 px-2.5 py-1.5 text-xs font-semibold text-orange-200 hover:bg-orange-500/25"
+                      >
+                        <Play className="h-3.5 w-3.5" />
+                        <span>25s Pitch</span>
+                      </a>
+                    ) : (
+                      onGeneratePitch && (
+                        <button
+                          type="button"
+                          onClick={() => void onGeneratePitch(lead.id, false)}
+                          title="Generate personalized 25-second AI voice walkthrough page"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-orange-400/35 bg-orange-500/12 px-2.5 py-1.5 text-xs font-semibold text-orange-200 hover:bg-orange-500/25"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          <span>Build 25s Pitch</span>
+                        </button>
+                      )
+                    )}
+                  </>
+                )}
+                {(() => {
+                  const waUrl = buildWhatsAppPitchUrl({
+                    phone: lead.phone,
+                    businessName: lead.businessName,
+                    contactName: lead.contactName,
+                    city: lead.city,
+                    demoUrl:
+                      lead.demoUrl ||
+                      (typeof window !== "undefined"
+                        ? `${window.location.origin}/demo/${encodeURIComponent(lead.slug)}`
+                        : null),
+                    agencyName,
+                    targetCountry: lead.targetCountry,
+                  });
+                  if (!waUrl) return null;
+                  return (
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open 1-Click WhatsApp pitch with prefilled message"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>WhatsApp</span>
+                    </a>
+                  );
+                })()}
                 {onUpdateLeadDetails && isSequenceActive && (
                   <button
                     type="button"
@@ -773,6 +862,66 @@ export function LeadInspectorDrawer({
                           <span className="text-[#FB923C]">No existing website detected</span>
                         )}
                       </div>
+                      {(lead.facebookUrl || lead.instagramUrl || (lead.leadScore ?? 0) > 0) && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {(lead.leadScore ?? 0) > 0 && (
+                            <span className="rounded-md border border-amber-400/35 bg-amber-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                              ★ Gold Score: {lead.leadScore}/100
+                            </span>
+                          )}
+                          {lead.mxValid === false && (
+                            <span className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-red-300">
+                              Bad MX Domain
+                            </span>
+                          )}
+                          {lead.facebookUrl && (
+                            <a
+                              href={lead.facebookUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-md border border-blue-500/35 bg-blue-500/12 px-2 py-0.5 text-[10px] font-semibold text-blue-300 hover:bg-blue-500/25"
+                            >
+                              Facebook ↗
+                            </a>
+                          )}
+                          {lead.instagramUrl && (
+                            <a
+                              href={lead.instagramUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-md border border-pink-500/35 bg-pink-500/12 px-2 py-0.5 text-[10px] font-semibold text-pink-300 hover:bg-pink-500/25"
+                            >
+                              Instagram ↗
+                            </a>
+                          )}
+                        </div>
+                      )}
+                      {lead.demoQa && (
+                        <div
+                          className={`mt-2 rounded-xl border p-2.5 text-[11px] ${
+                            lead.demoQa.passed
+                              ? "border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200"
+                              : "border-rose-500/35 bg-rose-500/[0.08] text-rose-200"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between font-semibold">
+                            <span className="inline-flex items-center gap-1">
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              Automated Demo QA
+                            </span>
+                            <span className="font-mono">
+                              {lead.demoQa.score}/100 · {lead.demoQa.passed ? "PASS" : "CHECK"}
+                            </span>
+                          </div>
+                          {lead.demoQa.warnings.length > 0 && (
+                            <ul className="mt-1 space-y-0.5 text-[10px] text-rose-200/90">
+                              {lead.demoQa.warnings.slice(0, 3).map((w, idx) => (
+                                <li key={idx}>• {w}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                     </>
                   )}
 
@@ -1390,6 +1539,49 @@ export function LeadInspectorDrawer({
                         Follow-ups Auto-Stopped
                       </span>
                     )}
+                  </div>
+
+                  {/* 1-Click Objection Reply Playbook */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-2.5">
+                    <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+                      1-Click Objection Reply Playbook (Fills Draft Instantly)
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {buildObjectionPlaybook({
+                        businessName: lead.businessName,
+                        contactName: lead.contactName,
+                        city: lead.city,
+                        demoUrl: lead.demoUrl,
+                        compareUrl:
+                          typeof window !== "undefined"
+                            ? `${window.location.origin}/compare/${encodeURIComponent(lead.slug)}`
+                            : `/compare/${encodeURIComponent(lead.slug)}`,
+                        pitchUrl:
+                          typeof window !== "undefined"
+                            ? `${window.location.origin}/pitch/${encodeURIComponent(lead.slug)}`
+                            : `/pitch/${encodeURIComponent(lead.slug)}`,
+                        proposalUrl:
+                          typeof window !== "undefined"
+                            ? `${window.location.origin}/proposal/${encodeURIComponent(lead.slug)}`
+                            : `/proposal/${encodeURIComponent(lead.slug)}`,
+                        bookingLink: calendarBookingLink,
+                        agencyName,
+                        offerType: lead.offerType,
+                        targetCountry: lead.targetCountry,
+                      }).map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => {
+                            if (!draftSubject.trim()) setDraftSubject(tpl.subject);
+                            setDraftBody(tpl.body);
+                          }}
+                          className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:border-orange-400/45 hover:bg-orange-500/15 hover:text-white"
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <input
                     type="text"

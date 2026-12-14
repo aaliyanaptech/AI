@@ -7,6 +7,8 @@ import { serializeLead } from "@/lib/lead-serializer";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
+import { getEffectiveSettings } from "@/lib/settings";
+import { syncLeadToSheetsWebhook } from "@/lib/sheets-sync";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -116,12 +118,23 @@ export async function POST(req: NextRequest) {
         : `HOT CLAIM: ${dto.businessName} clicked "Claim This Website" on their live demo!`,
     });
 
+    const appOrigin = resolvePublicOrigin(req);
     await sendHotLeadAlertEmail({
       eventType: isProposal ? "PROPOSAL_ACCEPTED" : "DEMO_CLAIMED",
       lead: dto,
       detail: summaryText,
-      appOrigin: resolvePublicOrigin(req),
+      appOrigin,
     }).catch(() => {});
+
+    const settings = await getEffectiveSettings().catch(() => null);
+    if (settings?.sheetsWebhookUrl) {
+      await syncLeadToSheetsWebhook({
+        webhookUrl: settings.sheetsWebhookUrl,
+        event: "DEMO_CLAIMED",
+        lead: dto,
+        appOrigin,
+      });
+    }
 
     // Return ONLY safe public confirmation fields (never leak privateNotes, email threads, or extractedEmail over CORS *)
     return NextResponse.json(

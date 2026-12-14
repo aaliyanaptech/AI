@@ -7,8 +7,11 @@ import {
 } from "@/lib/contact-name";
 import { deleteEmailTrackingForLead, getLeadTrackingSummary } from "@/lib/email-tracking";
 import { serializeLead } from "@/lib/lead-serializer";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { prisma } from "@/lib/prisma";
 import { emitRealtimeEvent } from "@/lib/realtime";
+import { getEffectiveSettings } from "@/lib/settings";
+import { syncLeadToSheetsWebhook } from "@/lib/sheets-sync";
 
 const patchLeadSchema = z.object({
   businessName: z.string().trim().min(1).max(160).optional(),
@@ -194,6 +197,18 @@ export async function PATCH(
 
     const dto = await attachLeadEnrichment(id, serializeLead(updated, { includeHtml: false }));
     emitRealtimeEvent({ type: "lead:updated", lead: dto });
+
+    if (d.dealStage === "WON") {
+      const settings = await getEffectiveSettings().catch(() => null);
+      if (settings?.sheetsWebhookUrl) {
+        await syncLeadToSheetsWebhook({
+          webhookUrl: settings.sheetsWebhookUrl,
+          event: "DEAL_WON",
+          lead: dto,
+          appOrigin: resolvePublicOrigin(req),
+        });
+      }
+    }
 
     return NextResponse.json({ success: true, lead: dto });
   } catch (err) {

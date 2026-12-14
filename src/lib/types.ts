@@ -113,6 +113,23 @@ export interface EmailThreadDTO {
   createdAt: string;
 }
 
+export interface DemoQaReport {
+  passed: boolean;
+  score: number; // 0..100
+  checks: {
+    hasDoctypeAndHtml: boolean;
+    hasViewportMeta: boolean;
+    hasContactForm: boolean;
+    hasBusinessName: boolean;
+    hasBalancedTags: boolean;
+    hasNoPlaceholderText: boolean;
+    hasEnoughContent: boolean;
+    hasNoBrokenExternalImages: boolean;
+  };
+  warnings: string[];
+  checkedAt: string;
+}
+
 export interface LeadDTO {
   id: string;
   slug: string;
@@ -130,6 +147,14 @@ export interface LeadDTO {
   contactName?: string | null;
   contactTitle?: string | null;
   linkedinUrl?: string | null;
+  facebookUrl?: string | null;
+  instagramUrl?: string | null;
+  leadScore?: number;
+  mxValid?: boolean | null;
+  demoQa?: DemoQaReport | null;
+  hasHeroImage?: boolean;
+  hasPitchAudio?: boolean;
+  pitchScript?: string | null;
   openCount?: number;
   lastOpenedAt?: string | null;
   clickCount?: number;
@@ -263,6 +288,9 @@ export interface SettingsPayload {
   enableEmailAlerts: boolean;
   demoHostingMode: DemoHostingMode;
   demoCustomBaseUrl: string;
+  sheetsWebhookUrl: string;
+  enableDemoAiImages: boolean;
+  enableDemoVoiceAgent: boolean;
   vercelToken: string;
   vercelProjectId: string;
   smtpHost: string;

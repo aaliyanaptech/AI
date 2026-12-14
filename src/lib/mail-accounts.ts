@@ -39,6 +39,11 @@ export interface EmailAccountRecord {
   sentToday: number;
   sentTodayDate: string;
   rotationEnabled: boolean;
+  warmupEnabled: boolean;
+  warmupStartedAt: string | null;
+  totalSentAllTime: number;
+  totalBounced: number;
+  autoPausedReason: string | null;
   lastVerifiedAt: string | null;
   lastError: string | null;
   createdAt: string;
@@ -70,6 +75,7 @@ export interface UpsertEmailAccountInput {
   isDefault?: boolean;
   dailyLimit?: number;
   rotationEnabled?: boolean;
+  warmupEnabled?: boolean;
 }
 
 export async function ensureEmailAccountTable(): Promise<void> {
@@ -119,6 +125,11 @@ function mapModel(r: EmailAccount): EmailAccountRecord {
     sentToday: sentTodayEffective,
     sentTodayDate: r.sentTodayDate ?? "",
     rotationEnabled: r.rotationEnabled !== false,
+    warmupEnabled: Boolean(r.warmupEnabled),
+    warmupStartedAt: r.warmupStartedAt ? r.warmupStartedAt.toISOString() : null,
+    totalSentAllTime: Math.max(0, r.totalSentAllTime ?? 0),
+    totalBounced: Math.max(0, r.totalBounced ?? 0),
+    autoPausedReason: r.autoPausedReason ?? null,
     lastVerifiedAt: r.lastVerifiedAt ? r.lastVerifiedAt.toISOString() : null,
     lastError: r.lastError ?? null,
     createdAt: r.createdAt.toISOString(),
@@ -249,6 +260,14 @@ export async function upsertEmailAccount(
           ...(input.rotationEnabled !== undefined
             ? { rotationEnabled: Boolean(input.rotationEnabled) }
             : {}),
+          ...(input.warmupEnabled !== undefined
+            ? {
+                warmupEnabled: Boolean(input.warmupEnabled),
+                ...(input.warmupEnabled && !existing.warmupStartedAt
+                  ? { warmupStartedAt: new Date() }
+                  : {}),
+              }
+            : {}),
         },
       });
     });
@@ -292,6 +311,8 @@ export async function upsertEmailAccount(
         isVerified: false,
         dailyLimit: Math.max(1, Math.min(500, Math.round(input.dailyLimit ?? 40))),
         rotationEnabled: input.rotationEnabled !== false,
+        warmupEnabled: Boolean(input.warmupEnabled),
+        warmupStartedAt: input.warmupEnabled ? new Date() : null,
       },
     });
   });
@@ -435,6 +456,37 @@ export async function markEmailAccountVerification(params: {
         isVerified: params.verified,
         lastVerifiedAt: params.verified ? new Date() : null,
         lastError: params.error ?? null,
+      },
+    })
+    .catch(() => null);
+  return updatedRow ? mapModel(updatedRow) : null;
+}
+
+export async function resumeAutoPausedMailbox(id: string): Promise<EmailAccountRecord | null> {
+  const updatedRow = await prisma.emailAccount
+    .update({
+      where: { id },
+      data: {
+        autoPausedReason: null,
+        lastError: null,
+      },
+    })
+    .catch(() => null);
+  return updatedRow ? mapModel(updatedRow) : null;
+}
+
+export async function setMailboxWarmup(
+  id: string,
+  enabled: boolean
+): Promise<EmailAccountRecord | null> {
+  const existing = await getEmailAccountById(id);
+  if (!existing) return null;
+  const updatedRow = await prisma.emailAccount
+    .update({
+      where: { id },
+      data: {
+        warmupEnabled: enabled,
+        ...(enabled && !existing.warmupStartedAt ? { warmupStartedAt: new Date() } : {}),
       },
     })
     .catch(() => null);

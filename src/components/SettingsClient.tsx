@@ -24,6 +24,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { readApiJson } from "@/lib/safe-fetch";
+import { GOOGLE_APPS_SCRIPT_SNIPPET } from "@/lib/sheets-sync";
 import type { IntegrationStatusSummary, SettingsPayload } from "@/lib/types";
 import { Navbar } from "./Navbar";
 
@@ -53,6 +54,9 @@ const DEFAULT_SETTINGS: SettingsPayload = {
   enableEmailAlerts: true,
   demoHostingMode: "built_in",
   demoCustomBaseUrl: "",
+  sheetsWebhookUrl: "",
+  enableDemoAiImages: true,
+  enableDemoVoiceAgent: true,
   vercelToken: "",
   vercelProjectId: "",
   smtpHost: "",
@@ -138,6 +142,43 @@ export function SettingsClient() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [isTestingSheets, setIsTestingSheets] = useState(false);
+  const [isSyncingSheets, setIsSyncingSheets] = useState(false);
+  const [sheetsNote, setSheetsNote] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [showAppsScript, setShowAppsScript] = useState(false);
+
+  const handleSheetsSync = async (mode: "test" | "sync_all") => {
+    if (mode === "test") setIsTestingSheets(true);
+    else setIsSyncingSheets(true);
+    setSheetsNote(null);
+    try {
+      const res = await fetch("/api/integrations/sheets-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode,
+          webhookUrl: form.sheetsWebhookUrl.trim(),
+        }),
+      });
+      const data = (await readApiJson(res)) as { message?: string; error?: string };
+      if (!res.ok) throw new Error(data.error || "Sheets sync failed");
+      setSheetsNote({
+        type: "success",
+        text: data.message || "Synced successfully!",
+      });
+    } catch (err) {
+      setSheetsNote({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to call webhook",
+      });
+    } finally {
+      setIsTestingSheets(false);
+      setIsSyncingSheets(false);
+    }
+  };
 
   useEffect(() => {
     (async () => {
@@ -1186,6 +1227,154 @@ export function SettingsClient() {
                     Add 2–4 real wins or delivery stats here — AI automatically weaves the most relevant proof point into Step 3 follow-ups and custom `/proposal/[slug]` pages to build instant trust.
                   </p>
                 </div>
+              </div>
+            </section>
+
+            {/* 6. AI Demo Enhancements & Live Google Sheets / CRM Sync */}
+            <section className="rounded-2xl border border-white/[0.08] bg-[#14141B] p-5 shadow-card-subtle sm:p-6">
+              <div className="mb-4 flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-500/15 text-violet-300">
+                  <Webhook className="h-4 w-4" />
+                </span>
+                <div>
+                  <h2 className="text-sm font-bold text-white">
+                    6. AI Demo Upgrades &amp; Live Google Sheets / CRM Webhook Sync
+                  </h2>
+                  <p className="text-xs text-zinc-500">
+                    Control Gemini niche hero images, the 24/7 AI Voice Receptionist button inside
+                    client demos, and real-time Google Sheets / Make / Zapier CRM syncing.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={form.enableDemoAiImages}
+                    onChange={(e) => updateField("enableDemoAiImages", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-[#F97316]"
+                  />
+                  <div>
+                    <span className="font-semibold text-white">
+                      Custom Niche AI Hero Images (Gemini Image Gen)
+                    </span>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      Automatically generates a custom 16:9 editorial photograph for each business
+                      niche in parallel during AI Build (requires Gemini API key).
+                    </p>
+                  </div>
+                </label>
+
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-3.5 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={form.enableDemoVoiceAgent}
+                    onChange={(e) => updateField("enableDemoVoiceAgent", e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded accent-[#F97316]"
+                  />
+                  <div>
+                    <span className="font-semibold text-white">
+                      Live 24/7 AI Voice Receptionist inside Client Demos
+                    </span>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      Shows a &ldquo;🎙️ AI Receptionist&rdquo; button in every live demo bar so
+                      prospects can speak live with a custom AI receptionist trained on their business.
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              <div className="mt-4 rounded-xl border border-emerald-500/20 bg-[#0B0B0F] p-4">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-emerald-200">
+                    Google Sheets / CRM Live Webhook URL (Apps Script, Make.com, or Zapier)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowAppsScript((v) => !v)}
+                    className="text-[11px] font-semibold text-sky-400 hover:text-sky-300"
+                  >
+                    {showAppsScript ? "Hide Free Google Sheets Script" : "Show Free Google Sheets Script"}
+                  </button>
+                </div>
+                <input
+                  type="url"
+                  value={form.sheetsWebhookUrl}
+                  onChange={(e) => updateField("sheetsWebhookUrl", e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec  (or Make/Zapier webhook URL)"
+                  className="h-10 w-full rounded-xl border border-white/[0.09] bg-[#14141B] px-3.5 font-mono text-xs text-white placeholder-zinc-600 focus:border-[#10B981] focus:outline-none"
+                />
+                <p className="mt-1.5 text-[11px] text-zinc-400">
+                  Auto-syncs every Demo Claim, Inbound Reply, and Closed Won deal in real time, or
+                  push your entire pipeline to Google Sheets in 1 click below.
+                </p>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isTestingSheets || !form.sheetsWebhookUrl.trim()}
+                    onClick={() => void handleSheetsSync("test")}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:bg-white/[0.1] disabled:opacity-45"
+                  >
+                    {isTestingSheets ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                    <span>Test Webhook</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSyncingSheets || !form.sheetsWebhookUrl.trim()}
+                    onClick={() => void handleSheetsSync("sync_all")}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-45"
+                  >
+                    {isSyncingSheets ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                    <span>Sync All Leads to Sheet</span>
+                  </button>
+                </div>
+
+                {sheetsNote && (
+                  <div
+                    className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
+                      sheetsNote.type === "success"
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                        : "border-red-500/35 bg-red-500/10 text-red-200"
+                    }`}
+                  >
+                    {sheetsNote.text}
+                  </div>
+                )}
+
+                {showAppsScript && (
+                  <div className="mt-3 rounded-xl border border-white/10 bg-[#14141B] p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-zinc-300">
+                        Paste in Google Sheets → Extensions → Apps Script → Deploy as Web App (Anyone)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copySnippet("apps_script", GOOGLE_APPS_SCRIPT_SNIPPET)}
+                        className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.06] px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:bg-white/[0.12]"
+                      >
+                        {copiedKey === "apps_script" ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{copiedKey === "apps_script" ? "Copied" : "Copy Script"}</span>
+                      </button>
+                    </div>
+                    <pre className="max-h-44 overflow-auto rounded-lg bg-[#0B0B0F] p-2.5 font-mono text-[10px] text-zinc-300">
+                      {GOOGLE_APPS_SCRIPT_SNIPPET}
+                    </pre>
+                  </div>
+                )}
               </div>
             </section>
 

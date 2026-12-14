@@ -289,7 +289,7 @@ async function runOpenAiCompatible(params: {
   throw lastError instanceof Error ? lastError : new Error(`${params.providerLabel} request failed.`);
 }
 
-async function runLiveTextGeneration(params: {
+export async function runLiveTextGeneration(params: {
   systemInstruction: string;
   prompt: string;
   settings: EffectiveSettings;

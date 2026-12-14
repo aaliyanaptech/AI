@@ -3,6 +3,8 @@ import { z } from "zod";
 import { ConfigurationError } from "@/lib/ai-builder";
 import { saveLeadContactMeta } from "@/lib/contact-name";
 import { LeadDuplicateAnalyzer } from "@/lib/dedup";
+import { verifyEmailMxDeliverability } from "@/lib/deliverability";
+import { cleanScrapedBusinessName, computeGoldLeadScore } from "@/lib/lead-quality";
 import { serializeLead } from "@/lib/lead-serializer";
 import { scrapeViaLinkedInSerper } from "@/lib/linkedin-scraper";
 import { prisma } from "@/lib/prisma";
@@ -96,10 +98,46 @@ export async function POST(req: NextRequest) {
       dedupAnalyzer.remember(c);
 
       emitRealtimeEvent({ type: "stage", stage: 2, label: "Collect Data" });
+      const cleanedName = cleanScrapedBusinessName({
+        rawName: c.businessName,
+        existingWebsite: c.existingWebsite,
+        extractedEmail: c.extractedEmail,
+        scrapedPageTitle: c.scrapedPageTitle,
+        fallbackCategory: c.category,
+      });
+      const painPoints =
+        c.websitePainPoints ??
+        buildNoWebsitePainPointAudit({
+          businessName: cleanedName,
+          city: c.city,
+          rating: c.rating,
+          reviewCount: c.reviewCount,
+          websiteStatus: c.websiteStatus,
+        });
+      let mxValid: boolean | null = null;
+      if (c.extractedEmail) {
+        const mx = await verifyEmailMxDeliverability(c.extractedEmail).catch(() => null);
+        if (mx) mxValid = mx.valid;
+      }
+      const leadScore = computeGoldLeadScore({
+        businessName: cleanedName,
+        extractedEmail: c.extractedEmail,
+        mxValid,
+        phone: c.phone,
+        existingWebsite: c.existingWebsite,
+        websiteStatus: c.websiteStatus,
+        rating: c.rating,
+        reviewCount: c.reviewCount,
+        websitePainPoints: painPoints,
+        facebookUrl: c.facebookUrl ?? null,
+        instagramUrl: c.instagramUrl ?? null,
+        contactName: c.contactName ?? null,
+      });
+
       const created = await prisma.lead.create({
         data: {
           slug: c.slug,
-          businessName: c.businessName,
+          businessName: cleanedName,
           category: c.category,
           city: c.city,
           address: c.address,
@@ -113,22 +151,17 @@ export async function POST(req: NextRequest) {
           businessDescription: c.businessDescription,
           scrapedPageTitle: c.scrapedPageTitle,
           scrapedMetaDescription: c.scrapedMetaDescription,
-          websitePainPoints: JSON.stringify(
-            c.websitePainPoints ??
-              buildNoWebsitePainPointAudit({
-                businessName: c.businessName,
-                city: c.city,
-                rating: c.rating,
-                reviewCount: c.reviewCount,
-                websiteStatus: c.websiteStatus,
-              })
-          ),
+          websitePainPoints: JSON.stringify(painPoints),
           websiteStatus: c.websiteStatus,
           offerType,
           targetCountry,
           pipelineStage: 2,
           emailStatus: "NOT_SENT",
           sourceProvider: c.sourceProvider,
+          leadScore,
+          mxValid,
+          facebookUrl: c.facebookUrl ?? null,
+          instagramUrl: c.instagramUrl ?? null,
         },
         include: { emails: { orderBy: { createdAt: "asc" } } },
       });

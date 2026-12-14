@@ -64,6 +64,11 @@ interface ClientMailAccount {
   dailyLimit: number;
   sentToday: number;
   rotationEnabled: boolean;
+  warmupEnabled?: boolean;
+  warmupStartedAt?: string | null;
+  totalSentAllTime?: number;
+  totalBounced?: number;
+  autoPausedReason?: string | null;
   lastVerifiedAt: string | null;
   lastError: string | null;
 }
@@ -702,6 +707,60 @@ export function MailAccountsClient() {
       setBanner({
         type: "error",
         text: err instanceof Error ? err.message : "Failed to switch mailbox",
+      });
+    }
+  };
+
+  const handleToggleWarmup = async (id: string, nextEnabled: boolean) => {
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/mail-accounts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ warmupEnabled: nextEnabled }),
+      });
+      const data = (await readApiJson(res)) as {
+        accounts?: ClientMailAccount[];
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Could not toggle auto warmup");
+      if (data.accounts) setAccounts(data.accounts);
+      setBanner({
+        type: "success",
+        text: nextEnabled
+          ? "4-Week Auto Warmup Ramp-Up enabled (Week 1: 8/day → Week 2: 18/day → Week 3: 28/day → Full)."
+          : "Auto Warmup Ramp-Up disabled — using full daily limit.",
+      });
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to toggle warmup",
+      });
+    }
+  };
+
+  const handleResumeCircuitBreaker = async (id: string) => {
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/mail-accounts/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resumeCircuitBreaker: true }),
+      });
+      const data = (await readApiJson(res)) as {
+        accounts?: ClientMailAccount[];
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Could not resume mailbox");
+      if (data.accounts) setAccounts(data.accounts);
+      setBanner({
+        type: "success",
+        text: "Bounce Circuit-Breaker cleared — mailbox resumed for sending.",
+      });
+    } catch (err) {
+      setBanner({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to resume mailbox",
       });
     }
   };
@@ -1515,7 +1574,38 @@ export function MailAccountsClient() {
                             Rotation ON
                           </span>
                         )}
+                        {acc.warmupEnabled && (
+                          <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+                            4-Wk Warmup ON
+                          </span>
+                        )}
+                        {(acc.totalSentAllTime ?? 0) > 0 && (
+                          <span
+                            className={`rounded-md border px-2 py-0.5 ${
+                              (acc.totalBounced ?? 0) / Math.max(1, acc.totalSentAllTime ?? 1) > 0.03
+                                ? "border-red-500/40 bg-red-500/15 text-red-300"
+                                : "border-white/10 bg-white/[0.03] text-zinc-400"
+                            }`}
+                          >
+                            {acc.totalBounced ?? 0}/{acc.totalSentAllTime ?? 0} bounced
+                          </span>
+                        )}
                       </div>
+                      {acc.autoPausedReason && (
+                        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-500/40 bg-red-500/12 px-2.5 py-2 text-[11px] text-red-200">
+                          <span>
+                            <strong className="font-bold text-red-300">Auto-Paused:</strong>{" "}
+                            {acc.autoPausedReason}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleResumeCircuitBreaker(acc.id)}
+                            className="rounded-md bg-red-500 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-red-400"
+                          >
+                            Resume Mailbox
+                          </button>
+                        </div>
+                      )}
                       {acc.lastError && !acc.isVerified && (
                         <p className="mt-1.5 text-[11px] leading-snug text-red-400">
                           {acc.lastError}
@@ -1533,6 +1623,18 @@ export function MailAccountsClient() {
                           Set Active
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleWarmup(acc.id, !acc.warmupEnabled)}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                          acc.warmupEnabled
+                            ? "border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                            : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]"
+                        }`}
+                        title="Week 1: 8/day → Week 2: 18/day → Week 3: 28/day → Full limit"
+                      >
+                        <span>{acc.warmupEnabled ? "Warmup: ON" : "Auto Warmup"}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => loadAccountIntoForm(acc, "signature")}

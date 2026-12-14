@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { analyzeAndBuildWebsite, ConfigurationError } from "@/lib/ai-builder";
 import { getLeadContactMetaById } from "@/lib/contact-name";
+import { runDemoHtmlQa } from "@/lib/demo-qa";
 import { getLeadTrackingSummary } from "@/lib/email-tracking";
+import { generateNicheHeroImage, injectHeroImageIntoDemoHtml } from "@/lib/gemini-media";
 import { serializeLead } from "@/lib/lead-serializer";
+import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { normalizeOfferTrack, resolveLeadCountry } from "@/lib/offer-country";
 import { prisma } from "@/lib/prisma";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
@@ -45,6 +48,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Lead not found" }, { status: 404 });
     }
 
+    const publicOrigin = resolvePublicOrigin(req).replace(/\/$/, "");
     const updatedLeads = [];
 
     for (const lead of leads) {
@@ -58,30 +62,66 @@ export async function POST(req: NextRequest) {
 
       const reviews = safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []);
       const painPoints = safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null);
-      const { audit, html, modelUsed } = await analyzeAndBuildWebsite(
-        {
+      const offerTrack = normalizeOfferTrack(lead.offerType);
+      const shouldGenImage = Boolean(settings.enableDemoAiImages && settings.geminiApiKey.trim());
+
+      // Generate bespoke niche AI hero image IN PARALLEL with HTML build so it adds 0s latency
+      const [buildResult, heroImgSettled] = await Promise.all([
+        analyzeAndBuildWebsite(
+          {
+            businessName: lead.businessName,
+            category: lead.category,
+            city: lead.city,
+            address: lead.address,
+            phone: lead.phone,
+            rating: lead.rating,
+            reviewCount: lead.reviewCount,
+            reviewsSummary: reviews,
+            existingWebsite: lead.existingWebsite,
+            extractedEmail: lead.extractedEmail,
+            businessDescription: lead.businessDescription,
+            scrapedPageTitle: lead.scrapedPageTitle,
+            scrapedMetaDescription: lead.scrapedMetaDescription,
+            websitePainPoints: painPoints,
+            websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
+              ? "NEEDS_REDESIGN"
+              : "NO_WEBSITE") as WebsiteStatus,
+            offerType: offerTrack,
+            targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
+          },
+          settings
+        ),
+        shouldGenImage
+          ? generateNicheHeroImage({
+              businessName: lead.businessName,
+              category: lead.category,
+              city: lead.city,
+              offerType: offerTrack,
+              geminiApiKey: settings.geminiApiKey,
+              timeoutMs: 12_500,
+            }).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      const { audit, modelUsed } = buildResult;
+      let finalHtml = buildResult.html;
+      let heroImageBase64: string | null = null;
+      if (heroImgSettled?.base64) {
+        heroImageBase64 = heroImgSettled.base64;
+        const imageUrl = `${publicOrigin}/api/demo-image/${encodeURIComponent(lead.slug)}`;
+        finalHtml = injectHeroImageIntoDemoHtml({
+          html: finalHtml,
+          imageUrl,
           businessName: lead.businessName,
           category: lead.category,
-          city: lead.city,
-          address: lead.address,
-          phone: lead.phone,
-          rating: lead.rating,
-          reviewCount: lead.reviewCount,
-          reviewsSummary: reviews,
-          existingWebsite: lead.existingWebsite,
-          extractedEmail: lead.extractedEmail,
-          businessDescription: lead.businessDescription,
-          scrapedPageTitle: lead.scrapedPageTitle,
-          scrapedMetaDescription: lead.scrapedMetaDescription,
-          websitePainPoints: painPoints,
-          websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
-            ? "NEEDS_REDESIGN"
-            : "NO_WEBSITE") as WebsiteStatus,
-          offerType: normalizeOfferTrack(lead.offerType),
-          targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
-        },
-        settings
-      );
+        });
+      }
+
+      // Automated Structural & Visual QA check before demo goes out
+      const qaReport = runDemoHtmlQa({
+        html: finalHtml,
+        businessName: lead.businessName,
+      });
 
       emitRealtimeEvent({ type: "stage", stage: 4, label: "Build Website" });
 
@@ -89,7 +129,9 @@ export async function POST(req: NextRequest) {
         where: { id: lead.id },
         data: {
           aiAuditSummary: JSON.stringify(audit),
-          generatedHtml: html,
+          generatedHtml: finalHtml,
+          demoQaJson: JSON.stringify(qaReport),
+          ...(heroImageBase64 ? { heroImageBase64 } : {}),
           proposalJson: null, // Invalidate stale proposal so next view reflects fresh audit & offer track
           pipelineStage: Math.max(lead.pipelineStage, 4),
         },
@@ -100,7 +142,11 @@ export async function POST(req: NextRequest) {
         getLeadContactMetaById(lead.id).catch(() => null),
         getLeadTrackingSummary(lead.id).catch(() => null),
       ]);
-      const dto = serializeLead(updated, { includeHtml: true });
+      const dto = serializeLead(updated, {
+        includeHtml: true,
+        hasHeroImage: Boolean(heroImageBase64 || updated.heroImageBase64),
+        hasPitchAudio: Boolean(updated.pitchAudioBase64),
+      });
       if (meta) {
         dto.contactName = meta.contactName || null;
         dto.contactTitle = meta.contactTitle || null;
@@ -114,9 +160,9 @@ export async function POST(req: NextRequest) {
       emitRealtimeEvent({ type: "lead:updated", lead: { ...dto, generatedHtml: null } });
       emitActivityLog({
         stage: 4,
-        level: "success",
+        level: qaReport.passed ? "success" : "warning",
         leadId: dto.id,
-        message: `Built AI website for ${dto.businessName} using ${modelUsed} (Audit score ${audit.opportunityScore}/100).`,
+        message: `Built AI demo for ${dto.businessName} via ${modelUsed} · QA ${qaReport.score}/100 (${qaReport.passed ? "PASS" : "CHECK WARNINGS"})${heroImageBase64 ? " · +Custom AI Hero Image" : ""}.`,
       });
 
       updatedLeads.push({ lead: dto, modelUsed });

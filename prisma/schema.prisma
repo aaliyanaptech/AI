@@ -51,6 +51,14 @@ model Lead {
   dealValue              Int           @default(0)
   dealStage              String        @default("") // "" (auto) | PROPOSAL_SENT | WON | LOST
   privateNotes           String?
+  leadScore              Int           @default(0) // 0..100 Gold-Lead Quality Score
+  mxValid                Boolean?      // null=unchecked, true=valid MX/A, false=dead/typo domain
+  facebookUrl            String?
+  instagramUrl           String?
+  demoQaJson             String?       // JSON DemoQaReport from automated visual/structural QA check
+  heroImageBase64        String?       // Compact 512px JPEG base64 from Gemini Image API (omitted from list queries)
+  pitchScript            String?       // Personalized 25-second walkthrough script
+  pitchAudioBase64       String?       // Gemini TTS WAV base64 (omitted from list queries)
   sourceProvider         String        @default("openstreetmap") // google_places | serpapi | openstreetmap
   createdAt              DateTime      @default(now())
   updatedAt              DateTime      @updatedAt
@@ -136,6 +144,11 @@ model EmailAccount {
   sentToday           Int       @default(0)
   sentTodayDate       String    @default("")
   rotationEnabled     Boolean   @default(true)
+  warmupEnabled       Boolean   @default(false)
+  warmupStartedAt     DateTime?
+  totalSentAllTime    Int       @default(0)
+  totalBounced        Int       @default(0)
+  autoPausedReason    String?
   lastVerifiedAt      DateTime?
   lastError           String?
   createdAt           DateTime  @default(now())
@@ -171,6 +184,9 @@ model ExtraAiConfig {
   agencyCaseStudies         String   @default("")
   demoHostingMode           String   @default("built_in") // built_in | vercel_api
   demoCustomBaseUrl         String   @default("")
+  sheetsWebhookUrl          String   @default("")
+  enableDemoAiImages        Boolean  @default(true)
+  enableDemoVoiceAgent      Boolean  @default(true)
   updatedAt                 DateTime @updatedAt
 }
 

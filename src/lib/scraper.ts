@@ -44,6 +44,8 @@ export interface ScrapedBusinessCandidate {
   contactName: string | null;
   contactTitle?: string | null;
   linkedinUrl?: string | null;
+  facebookUrl?: string | null;
+  instagramUrl?: string | null;
   businessDescription: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
@@ -56,10 +58,50 @@ export interface WebsiteEnrichment {
   extractedEmail: string | null;
   emailSource: string | null;
   contactName: string | null;
+  facebookUrl: string | null;
+  instagramUrl: string | null;
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
   businessDescription: string | null;
   websitePainPoints: WebsitePainPointAudit | null;
+}
+
+export function extractSocialLinksFromHtml(html: string): {
+  facebookUrl: string | null;
+  instagramUrl: string | null;
+} {
+  let facebookUrl: string | null = null;
+  let instagramUrl: string | null = null;
+
+  const fbMatches = html.match(/https?:\/\/(?:www\.|m\.)?(?:facebook|fb)\.com\/[a-zA-Z0-9._\-/%?=&]+/gi) ?? [];
+  for (const raw of fbMatches) {
+    const clean = raw.replace(/['")>\].,;]+$/g, "");
+    const lower = clean.toLowerCase();
+    if (
+      /\/(sharer|share\.php|dialog|plugins|tr\b|watch|events|hashtag|login|privacy|policies|help|ads|business\/help|pg\/?$)/i.test(
+        lower
+      )
+    ) {
+      continue;
+    }
+    if (/facebook\.com\/?$/i.test(lower)) continue;
+    facebookUrl = clean.split("?")[0].slice(0, 240);
+    break;
+  }
+
+  const igMatches = html.match(/https?:\/\/(?:www\.)?instagram\.com\/[a-zA-Z0-9._\-/]+/gi) ?? [];
+  for (const raw of igMatches) {
+    const clean = raw.replace(/['")>\].,;]+$/g, "");
+    const lower = clean.toLowerCase();
+    if (/\/(p|reel|reels|stories|explore|accounts|about|legal|developer|tv)\//i.test(lower)) {
+      continue;
+    }
+    if (/instagram\.com\/?$/i.test(lower)) continue;
+    instagramUrl = clean.split("?")[0].slice(0, 240);
+    break;
+  }
+
+  return { facebookUrl, instagramUrl };
 }
 
 const IGNORED_EMAIL_PATTERNS = [
@@ -208,6 +250,8 @@ export async function enrichFromWebsiteUrl(
     extractedEmail: null,
     emailSource: null,
     contactName: null,
+    facebookUrl: null,
+    instagramUrl: null,
     scrapedPageTitle: null,
     scrapedMetaDescription: null,
     businessDescription: null,
@@ -241,6 +285,9 @@ export async function enrichFromWebsiteUrl(
     const meta = extractMetadataFromHtml(html);
     let { email, source } = extractEmailsFromHtml(html);
     let contactName = extractPersonNameFromHtml(html);
+    const socials = extractSocialLinksFromHtml(html);
+    let facebookUrl = socials.facebookUrl;
+    let instagramUrl = socials.instagramUrl;
     const websitePainPoints = analyzeHtmlPainPoints({
       url: finalUrl,
       html,
@@ -280,6 +327,11 @@ export async function enrichFromWebsiteUrl(
           if (!contactName) {
             contactName = extractPersonNameFromHtml(subHtml);
           }
+          if (!facebookUrl || !instagramUrl) {
+            const subSocials = extractSocialLinksFromHtml(subHtml);
+            if (!facebookUrl && subSocials.facebookUrl) facebookUrl = subSocials.facebookUrl;
+            if (!instagramUrl && subSocials.instagramUrl) instagramUrl = subSocials.instagramUrl;
+          }
         }
       } catch {
         // Try next path
@@ -290,6 +342,8 @@ export async function enrichFromWebsiteUrl(
       extractedEmail: email,
       emailSource: source,
       contactName,
+      facebookUrl,
+      instagramUrl,
       scrapedPageTitle: meta.title,
       scrapedMetaDescription: meta.metaDescription,
       businessDescription: meta.snippet,
@@ -427,6 +481,8 @@ async function scrapeViaGooglePlacesLegacy(
       extractedEmail: siteData?.extractedEmail ?? null,
       emailSource: siteData?.emailSource ?? null,
       contactName: siteData?.contactName ?? null,
+      facebookUrl: siteData?.facebookUrl ?? null,
+      instagramUrl: siteData?.instagramUrl ?? null,
       businessDescription: siteData?.businessDescription ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
@@ -598,6 +654,8 @@ async function scrapeViaGooglePlaces(
       extractedEmail: siteData?.extractedEmail ?? null,
       emailSource: siteData?.emailSource ?? null,
       contactName: siteData?.contactName ?? null,
+      facebookUrl: siteData?.facebookUrl ?? null,
+      instagramUrl: siteData?.instagramUrl ?? null,
       businessDescription: siteData?.businessDescription ?? p.editorialSummary?.text ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
@@ -723,6 +781,8 @@ async function scrapeViaSerpApi(
       extractedEmail: siteData?.extractedEmail ?? null,
       emailSource: siteData?.emailSource ?? null,
       contactName: siteData?.contactName ?? null,
+      facebookUrl: siteData?.facebookUrl ?? null,
+      instagramUrl: siteData?.instagramUrl ?? null,
       businessDescription: siteData?.businessDescription ?? item.description ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
@@ -1100,6 +1160,8 @@ async function scrapeViaOpenStreetMap(
       extractedEmail,
       emailSource,
       contactName: siteData?.contactName ?? null,
+      facebookUrl: siteData?.facebookUrl ?? null,
+      instagramUrl: siteData?.instagramUrl ?? null,
       businessDescription: siteData?.businessDescription ?? tags.description ?? null,
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
@@ -1252,6 +1314,8 @@ async function scrapeViaSerper(
         extractedEmail: siteData?.extractedEmail ?? null,
         emailSource: siteData?.emailSource ?? null,
         contactName: siteData?.contactName ?? null,
+      facebookUrl: siteData?.facebookUrl ?? null,
+      instagramUrl: siteData?.instagramUrl ?? null,
         businessDescription: siteData?.businessDescription ?? p.description ?? p.category ?? null,
         scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
         scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,

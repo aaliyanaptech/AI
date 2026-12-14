@@ -37,8 +37,18 @@ export function injectClaimBannerIntoHtml(params: {
   bookingLink?: string | null;
   appOrigin: string;
   offerType?: string | null;
+  enableVoiceAgent?: boolean;
 }): string {
-  const { html, slug, businessName, agencyName, bookingLink, appOrigin, offerType } = params;
+  const {
+    html,
+    slug,
+    businessName,
+    agencyName,
+    bookingLink,
+    appOrigin,
+    offerType,
+    enableVoiceAgent = true,
+  } = params;
   if (!html || html.includes('id="leadforge-claim-bar"')) {
     return html;
   }
@@ -48,6 +58,7 @@ export function injectClaimBannerIntoHtml(params: {
   const claimEndpoint = `${originClean}/api/demo-claim`;
   const visitEndpoint = `${originClean}/api/demo-visit`;
   const proposalPageUrl = `${originClean}/proposal/${encodeURIComponent(slug)}`;
+  const voicePageUrl = `${originClean}/voice/${encodeURIComponent(slug)}`;
   const validBooking = safeHref(bookingLink);
 
   const escBusiness = escapeHtml(businessName);
@@ -95,6 +106,8 @@ export function injectClaimBannerIntoHtml(params: {
   #leadforge-claim-bar .lf-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   #leadforge-claim-bar .lf-btn-primary{background:linear-gradient(135deg,#f97316,#ea580c);color:#fff;border:0;border-radius:10px;padding:9px 15px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 4px 16px rgba(249,115,22,0.35)}
   #leadforge-claim-bar .lf-btn-secondary{background:rgba(16,185,129,0.14);color:#34d399;border:1px solid rgba(16,185,129,0.4);border-radius:10px;padding:8px 13px;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap}
+  #leadforge-claim-bar .lf-btn-voice{background:rgba(139,92,246,0.18);color:#c4b5fd;border:1px solid rgba(139,92,246,0.45);border-radius:10px;padding:8px 12px;font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap}
+  #leadforge-claim-bar .lf-btn-voice:hover{background:rgba(139,92,246,0.3);color:#fff}
   #leadforge-claim-bar .lf-close{background:transparent;border:0;color:#71717a;font-size:18px;line-height:1;cursor:pointer;padding:4px 6px}
   #leadforge-claim-bar .lf-close:hover{color:#fff}
   #leadforge-claim-modal{display:none;position:fixed;inset:0;z-index:1000000;background:rgba(0,0,0,0.72);backdrop-filter:blur(6px);align-items:center;justify-content:center;padding:16px;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif}
@@ -114,6 +127,7 @@ export function injectClaimBannerIntoHtml(params: {
     <span class="lf-sub">${escSubCopy}</span>
   </div>
   <div class="lf-actions">
+    ${enableVoiceAgent ? `<a href="${escapeHtml(voicePageUrl)}" target="_blank" rel="noopener noreferrer" class="lf-btn-voice">🎙️ AI Receptionist</a>` : ""}
     <button type="button" class="lf-btn-primary" id="lf-open-claim">${escCtaLabel}</button>
     ${validBooking ? `<a href="${escapeHtml(validBooking)}" target="_blank" rel="noopener noreferrer" class="lf-btn-secondary">Book 10-Min Call</a>` : `<a href="${escapeHtml(proposalPageUrl)}" target="_blank" rel="noopener noreferrer" class="lf-btn-secondary">View Packages</a>`}
     <button type="button" class="lf-close" id="lf-close-bar" aria-label="Dismiss preview bar">&times;</button>

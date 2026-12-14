@@ -6,7 +6,9 @@ import {
   getLeadContactMetaMap,
   saveLeadContactMeta,
 } from "@/lib/contact-name";
+import { verifyEmailMxDeliverability } from "@/lib/deliverability";
 import { deleteEmailTrackingForLead, getLeadTrackingSummaryMap } from "@/lib/email-tracking";
+import { cleanScrapedBusinessName, computeGoldLeadScore } from "@/lib/lead-quality";
 import { serializeLead } from "@/lib/lead-serializer";
 import { getDefaultEmailAccount } from "@/lib/mail-accounts";
 import { normalizeCountryCode, normalizeOfferTrack } from "@/lib/offer-country";
@@ -47,8 +49,8 @@ function buildSlug(name: string, city: string): string {
 
 export async function GET() {
   try {
-    // Omit generatedHtml (~60-80 KB/lead) from list queries so /api/leads NEVER hits Vercel's 4.5 MB limit!
-    const [leads, builtIds, settings, activeMailbox, contactMetaMap, trackingMap] = await Promise.all([
+    // Omit generatedHtml, heroImageBase64, pitchAudioBase64 from list queries so /api/leads NEVER hits Vercel's 4.5 MB limit!
+    const [leads, builtIds, heroImageIds, pitchAudioIds, settings, activeMailbox, contactMetaMap, trackingMap] = await Promise.all([
       prisma.lead.findMany({
         select: {
           id: true,
@@ -93,6 +95,12 @@ export async function GET() {
           dealStage: true,
           privateNotes: true,
           sourceProvider: true,
+          leadScore: true,
+          mxValid: true,
+          facebookUrl: true,
+          instagramUrl: true,
+          demoQaJson: true,
+          pitchScript: true,
           createdAt: true,
           updatedAt: true,
           emails: {
@@ -109,6 +117,22 @@ export async function GET() {
           select: { id: true },
         })
         .catch(() => []),
+      prisma.lead
+        .findMany({
+          where: {
+            AND: [{ heroImageBase64: { not: null } }, { heroImageBase64: { not: "" } }],
+          },
+          select: { id: true },
+        })
+        .catch(() => []),
+      prisma.lead
+        .findMany({
+          where: {
+            AND: [{ pitchAudioBase64: { not: null } }, { pitchAudioBase64: { not: "" } }],
+          },
+          select: { id: true },
+        })
+        .catch(() => []),
       getEffectiveSettings(),
       getDefaultEmailAccount(),
       getLeadContactMetaMap().catch(() => new Map()),
@@ -116,11 +140,15 @@ export async function GET() {
     ]);
 
     const builtIdSet = new Set(builtIds.map((r) => r.id));
+    const heroImageIdSet = new Set(heroImageIds.map((r) => r.id));
+    const pitchAudioIdSet = new Set(pitchAudioIds.map((r) => r.id));
 
     const serialized = leads.map((lead) => {
       const dto = serializeLead(lead, {
         includeHtml: false,
         hasGeneratedHtml: builtIdSet.has(lead.id),
+        hasHeroImage: heroImageIdSet.has(lead.id),
+        hasPitchAudio: pitchAudioIdSet.has(lead.id),
       });
       const meta = contactMetaMap.get(lead.id);
       if (meta) {
@@ -192,19 +220,43 @@ export async function POST(req: NextRequest) {
       : null;
     const websiteStatus: WebsiteStatus = normalizedWeb ? "NEEDS_REDESIGN" : "NO_WEBSITE";
     const cleanEmail = d.extractedEmail?.trim().toLowerCase() || null;
+    const cleanedName = cleanScrapedBusinessName({
+      rawName: d.businessName,
+      existingWebsite: normalizedWeb,
+      extractedEmail: cleanEmail,
+      fallbackCategory: d.category,
+    });
 
     const painPoints = buildNoWebsitePainPointAudit({
-      businessName: d.businessName,
+      businessName: cleanedName,
       city: d.city,
       rating: 0,
       reviewCount: 0,
       websiteStatus,
     });
 
+    let mxValid: boolean | null = null;
+    if (cleanEmail) {
+      const mx = await verifyEmailMxDeliverability(cleanEmail).catch(() => null);
+      if (mx) mxValid = mx.valid;
+    }
+    const leadScore = computeGoldLeadScore({
+      businessName: cleanedName,
+      extractedEmail: cleanEmail,
+      mxValid,
+      phone: d.phone || null,
+      existingWebsite: normalizedWeb,
+      websiteStatus,
+      rating: 0,
+      reviewCount: 0,
+      websitePainPoints: painPoints,
+      contactName: d.contactName || null,
+    });
+
     const created = await prisma.lead.create({
       data: {
-        slug: buildSlug(d.businessName, d.city),
-        businessName: d.businessName,
+        slug: buildSlug(cleanedName, d.city),
+        businessName: cleanedName,
         category: d.category,
         city: d.city,
         phone: d.phone || null,
@@ -220,6 +272,8 @@ export async function POST(req: NextRequest) {
         pipelineStage: 2,
         emailStatus: "NOT_SENT",
         sourceProvider: "manual",
+        leadScore,
+        mxValid,
       },
       include: { emails: { orderBy: { createdAt: "asc" } } },
     });

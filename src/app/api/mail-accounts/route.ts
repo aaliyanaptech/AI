@@ -48,6 +48,7 @@ const accountSchema = z.object({
   isDefault: z.boolean().optional().default(false),
   dailyLimit: z.coerce.number().int().min(1).max(500).optional(),
   rotationEnabled: z.boolean().optional(),
+  warmupEnabled: z.boolean().optional(),
 });
 
 function sanitizeAccountForClient(acc: EmailAccountRecord) {

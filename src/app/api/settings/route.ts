@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getDefaultEmailAccount } from "@/lib/mail-accounts";
 import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
+import { isSafePublicHttpUrl } from "@/lib/security";
 import {
   getEffectiveSettings,
   getIntegrationStatus,
@@ -38,6 +39,9 @@ const settingsSchema = z.object({
   enableEmailAlerts: z.boolean().optional(),
   demoHostingMode: z.enum(["built_in", "vercel_api"]).optional(),
   demoCustomBaseUrl: z.string().max(300).optional(),
+  sheetsWebhookUrl: z.string().max(500).optional(),
+  enableDemoAiImages: z.boolean().optional(),
+  enableDemoVoiceAgent: z.boolean().optional(),
   vercelToken: z.string().optional(),
   vercelProjectId: z.string().optional(),
   smtpHost: z.string().optional(),
@@ -78,6 +82,14 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) {
       return NextResponse.json(
         { error: "Invalid settings payload", details: parsed.error.flatten() },
+        { status: 400 }
+      );
+    }
+
+    const rawWebhook = (parsed.data.sheetsWebhookUrl ?? "").trim();
+    if (rawWebhook && !isSafePublicHttpUrl(rawWebhook)) {
+      return NextResponse.json(
+        { error: "Google Sheets / CRM Webhook URL must be a valid public https:// URL." },
         { status: 400 }
       );
     }
