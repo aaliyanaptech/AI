@@ -759,8 +759,8 @@ export function LeadTableAndCards({
           </div>
         </div>
 
-        {/* Filter, Sort & Search Row */}
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        {/* Filter Pills Row + Search / Sort / View Controls Row */}
+        <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-1.5">
             {[
               { id: "ALL", label: `All (${leads.length})` },
@@ -792,8 +792,8 @@ export function LeadTableAndCards({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[180px] flex-1 sm:w-56 sm:flex-none">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-3">
+            <div className="relative min-w-[210px] flex-1 sm:max-w-sm">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
               <input
                 type="text"
@@ -804,66 +804,68 @@ export function LeadTableAndCards({
               />
             </div>
 
-            <div className="relative flex items-center">
-              <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-500" />
-              <select
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                aria-label="Sort leads"
-                className="h-9 rounded-xl border border-white/[0.08] bg-[#0B0B0F] pl-8 pr-3 text-xs font-medium text-zinc-200 focus:border-[#F97316] focus:outline-none"
-              >
-                <option value="newest">Sort: Newest</option>
-                <option value="gold_score">Sort: Gold Score (Best First)</option>
-                <option value="engaged">Sort: Most Engaged</option>
-                <option value="prime_time">Sort: Prime Hours First</option>
-                <option value="rating">Sort: Highest Rating</option>
-                <option value="deal_value">Sort: Deal Value</option>
-              </select>
-            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div className="relative flex items-center">
+                <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                <select
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  aria-label="Sort leads"
+                  className="h-9 rounded-xl border border-white/[0.08] bg-[#0B0B0F] pl-8 pr-3 text-xs font-medium text-zinc-200 focus:border-[#F97316] focus:outline-none"
+                >
+                  <option value="newest">Sort: Newest</option>
+                  <option value="gold_score">Sort: Gold Score (Best First)</option>
+                  <option value="engaged">Sort: Most Engaged</option>
+                  <option value="prime_time">Sort: Prime Hours First</option>
+                  <option value="rating">Sort: Highest Rating</option>
+                  <option value="deal_value">Sort: Deal Value</option>
+                </select>
+              </div>
 
-            <div className="flex rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-0.5">
-              <button
-                type="button"
-                onClick={() => setViewMode("table")}
-                aria-label="Table view"
-                title="Table view"
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
-                  viewMode === "table"
-                    ? "bg-white/[0.1] text-white"
-                    : "text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                <List className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Table</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("cards")}
-                aria-label="Card view"
-                title="Card view"
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
-                  viewMode === "cards"
-                    ? "bg-white/[0.1] text-white"
-                    : "text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Cards</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("pipeline")}
-                aria-label="Pipeline Kanban CRM view"
-                title="Visual Deal Pipeline Kanban CRM"
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
-                  viewMode === "pipeline"
-                    ? "bg-[#F97316]/20 text-[#FB923C] ring-1 ring-[#F97316]/40"
-                    : "text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                <Columns3 className="h-3.5 w-3.5" />
-                <span>Pipeline</span>
-              </button>
+              <div className="flex rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("table")}
+                  aria-label="Table view"
+                  title="Table view"
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    viewMode === "table"
+                      ? "bg-white/[0.1] text-white"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  <List className="h-3.5 w-3.5" />
+                  <span>Table</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("cards")}
+                  aria-label="Card view"
+                  title="Card view"
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    viewMode === "cards"
+                      ? "bg-white/[0.1] text-white"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>Cards</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("pipeline")}
+                  aria-label="Pipeline Kanban CRM view"
+                  title="Visual Deal Pipeline Kanban CRM"
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    viewMode === "pipeline"
+                      ? "bg-[#F97316]/20 text-[#FB923C] ring-1 ring-[#F97316]/40"
+                      : "text-zinc-500 hover:text-zinc-300"
+                  }`}
+                >
+                  <Columns3 className="h-3.5 w-3.5" />
+                  <span>Pipeline</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -937,10 +939,10 @@ export function LeadTableAndCards({
       {/* TABLE VIEW */}
       {!isLoading && pagedLeads.length > 0 && viewMode === "table" && (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1060px] text-left">
+          <table className="w-full min-w-[940px] text-left">
             <thead>
               <tr className="border-b border-white/[0.06] bg-[#101016] text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                <th className="w-10 pl-4 pr-1 py-3">
+                <th className="w-9 pl-3 pr-1 py-3">
                   <input
                     type="checkbox"
                     aria-label="Select all visible leads"
@@ -949,13 +951,13 @@ export function LeadTableAndCards({
                     className="h-3.5 w-3.5 rounded accent-[#F97316]"
                   />
                 </th>
-                <th className="px-4 py-3">Business &amp; Location</th>
-                <th className="px-4 py-3">Rating &amp; Reviews</th>
-                <th className="px-4 py-3">Extracted Email</th>
-                <th className="px-4 py-3">Website Status</th>
-                <th className="px-4 py-3">Generated Live Demo</th>
-                <th className="px-4 py-3">Email Status</th>
-                <th className="px-5 py-3 text-right">Pipeline Actions</th>
+                <th className="px-2.5 py-3">Business &amp; Location</th>
+                <th className="px-2.5 py-3">Rating</th>
+                <th className="px-2.5 py-3">Extracted Email</th>
+                <th className="px-2.5 py-3">Website</th>
+                <th className="px-2.5 py-3">Live Demo</th>
+                <th className="px-2.5 py-3">Email Status</th>
+                <th className="pl-2.5 pr-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06] text-sm">
@@ -972,7 +974,7 @@ export function LeadTableAndCards({
                       selectedIds.has(lead.id) ? "bg-[#F97316]/[0.04]" : ""
                     }`}
                   >
-                    <td className="w-10 pl-4 pr-1 py-4">
+                    <td className="w-9 pl-3 pr-1 py-4">
                       <input
                         type="checkbox"
                         aria-label={`Select ${lead.businessName}`}
@@ -983,7 +985,7 @@ export function LeadTableAndCards({
                     </td>
 
                     {/* Business */}
-                    <td className="px-4 py-4">
+                    <td className="max-w-[260px] px-2.5 py-4">
                       <div className="flex flex-col">
                         <button
                           type="button"
@@ -1171,7 +1173,7 @@ export function LeadTableAndCards({
                     </td>
 
                     {/* Rating & Reviews */}
-                    <td className="px-4 py-4">
+                    <td className="px-2.5 py-4">
                       {lead.rating > 0 ? (
                         <div className="flex items-center gap-1.5">
                           <Star className="h-3.5 w-3.5 fill-[#F97316] text-[#F97316]" />
@@ -1201,10 +1203,10 @@ export function LeadTableAndCards({
                     </td>
 
                     {/* Extracted Email */}
-                    <td className="px-4 py-4">
+                    <td className="px-2.5 py-4">
                       {lead.extractedEmail ? (
                         <div className="flex flex-col items-start gap-1">
-                          <span className="max-w-[200px] truncate font-mono text-xs text-zinc-200">
+                          <span className="max-w-[170px] truncate font-mono text-xs text-zinc-200">
                             {lead.extractedEmail}
                           </span>
                           <div className="flex flex-wrap items-center gap-1">
@@ -1265,12 +1267,12 @@ export function LeadTableAndCards({
                     </td>
 
                     {/* Website Status */}
-                    <td className="px-4 py-4">
+                    <td className="px-2.5 py-4">
                       <WebsiteStatusBadge status={lead.websiteStatus} />
                     </td>
 
                     {/* Generated Live Demo URL */}
-                    <td className="px-4 py-4">
+                    <td className="px-2.5 py-4">
                       {lead.demoUrl ? (
                         <div className="flex flex-col items-start gap-1">
                           <a
@@ -1278,12 +1280,12 @@ export function LeadTableAndCards({
                             target="_blank"
                             rel="noopener noreferrer"
                             title="Opens with ?preview=1 so your own view does not count as a client visit"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 text-xs font-semibold text-[#34D399] transition hover:bg-[#10B981]/20"
+                            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#10B981]/30 bg-[#10B981]/10 px-2.5 py-1 text-xs font-semibold text-[#34D399] transition hover:bg-[#10B981]/20"
                           >
                             <span>Open Live Site</span>
                             <ExternalLink className="h-3 w-3" />
                           </a>
-                          <span className="max-w-[180px] truncate font-mono text-[10px] text-zinc-500">
+                          <span className="max-w-[140px] truncate font-mono text-[10px] text-zinc-500">
                             {lead.demoUrl.replace(/^https?:\/\//, "")}
                           </span>
                         </div>
@@ -1302,7 +1304,7 @@ export function LeadTableAndCards({
                     </td>
 
                     {/* Email Status */}
-                    <td className="px-4 py-4">
+                    <td className="px-2.5 py-4">
                       <div className="flex flex-col items-start gap-1">
                         <div className="flex flex-wrap items-center gap-1">
                           <EmailStatusBadge
@@ -1366,7 +1368,7 @@ export function LeadTableAndCards({
                     </td>
 
                     {/* Actions */}
-                    <td className="px-5 py-4">
+                    <td className="pl-2.5 pr-4 py-4">
                       <div className="flex items-center justify-end gap-2">
                         {renderNextActionButton(lead)}
                         <button
