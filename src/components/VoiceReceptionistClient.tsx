@@ -94,13 +94,72 @@ export default function VoiceReceptionistClient({
   const [claimDone, setClaimDone] = useState(false);
   const [claiming, setClaiming] = useState(false);
 
-  const liveSessionRef = useRef<{ close?: () => void; sendRealtimeInput?: (p: unknown) => void } | null>(null);
+  const liveSessionRef = useRef<{
+    close?: () => void;
+    sendRealtimeInput?: (p: unknown) => void;
+    sendClientContent?: (p: unknown) => void;
+  } | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const playbackCtxRef = useRef<AudioContext | null>(null);
+  const playbackGainRef = useRef<GainNode | null>(null);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const nextPlayTimeRef = useRef<number>(0);
+  const voiceMutedRef = useRef<boolean>(false);
+  const liveStateRef = useRef<"idle" | "connecting" | "live" | "hybrid">("idle");
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    liveStateRef.current = liveState;
+  }, [liveState]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [messages.length, sendingChat]);
+
+  const flushLivePlayback = useCallback(() => {
+    activeSourcesRef.current.forEach((src) => {
+      try {
+        src.stop();
+        src.disconnect();
+      } catch {
+        // already ended
+      }
+    });
+    activeSourcesRef.current.clear();
+    if (playbackCtxRef.current) {
+      nextPlayTimeRef.current = playbackCtxRef.current.currentTime;
+    }
+  }, []);
+
+  const cancelBrowserSpeech = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const toggleVoiceMute = useCallback(() => {
+    setVoiceMuted((prev) => {
+      const next = !prev;
+      voiceMutedRef.current = next;
+      if (playbackGainRef.current) {
+        playbackGainRef.current.gain.value = next ? 0 : 1;
+      }
+      if (next) {
+        cancelBrowserSpeech();
+        flushLivePlayback();
+      }
+      return next;
+    });
+  }, [cancelBrowserSpeech, flushLivePlayback]);
 
   const stopLiveCall = useCallback(() => {
+    cancelBrowserSpeech();
+    flushLivePlayback();
     try {
       liveSessionRef.current?.close?.();
     } catch {
@@ -119,9 +178,10 @@ export default function VoiceReceptionistClient({
       playbackCtxRef.current.close().catch(() => {});
       playbackCtxRef.current = null;
     }
+    playbackGainRef.current = null;
     setLiveState("idle");
     setStatusNote("Call ended. Tap Start Live Voice Call anytime or chat below.");
-  }, []);
+  }, [cancelBrowserSpeech, flushLivePlayback]);
 
   useEffect(() => {
     return () => stopLiveCall();
@@ -129,7 +189,16 @@ export default function VoiceReceptionistClient({
 
   const speakBrowser = useCallback(
     (text: string) => {
-      if (voiceMuted || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      // Never play browser speechSynthesis while Gemini 3.8 Live call is active (prevents double-voice echo loop!)
+      if (
+        voiceMutedRef.current ||
+        liveStateRef.current === "live" ||
+        liveStateRef.current === "connecting" ||
+        typeof window === "undefined" ||
+        !("speechSynthesis" in window)
+      ) {
+        return;
+      }
       try {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(text);
@@ -140,10 +209,11 @@ export default function VoiceReceptionistClient({
         // ignore browser speech errors
       }
     },
-    [voiceMuted]
+    []
   );
 
   const startLiveVoiceCall = async () => {
+    cancelBrowserSpeech();
     if (liveState === "live" || liveState === "connecting") {
       stopLiveCall();
       return;
@@ -171,7 +241,13 @@ export default function VoiceReceptionistClient({
 
       if (data.mode === "gemini_live" && data.token) {
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
           micStreamRef.current = stream;
 
           const ai = new GoogleGenAI({
@@ -180,7 +256,11 @@ export default function VoiceReceptionistClient({
           });
 
           const playCtx = new AudioContext({ sampleRate: 24000 });
+          const gainNode = playCtx.createGain();
+          gainNode.gain.value = voiceMutedRef.current ? 0 : 1;
+          gainNode.connect(playCtx.destination);
           playbackCtxRef.current = playCtx;
+          playbackGainRef.current = gainNode;
           nextPlayTimeRef.current = playCtx.currentTime;
 
           const liveApi = (
@@ -189,6 +269,7 @@ export default function VoiceReceptionistClient({
                 connect: (opts: Record<string, unknown>) => Promise<{
                   close?: () => void;
                   sendRealtimeInput?: (p: unknown) => void;
+                  sendClientContent?: (p: unknown) => void;
                 }>;
               };
             }
@@ -203,6 +284,7 @@ export default function VoiceReceptionistClient({
             config: { responseModalities: ["AUDIO"] },
             callbacks: {
               onopen: () => {
+                cancelBrowserSpeech();
                 setLiveState("live");
                 setStatusNote(`Live with ${businessName} AI Receptionist (Gemini 3.8 Live) — speak naturally!`);
               },
@@ -215,18 +297,22 @@ export default function VoiceReceptionistClient({
                 };
               }) => {
                 if (msg.serverContent?.interrupted) {
-                  nextPlayTimeRef.current = playCtx.currentTime;
+                  flushLivePlayback();
                   return;
                 }
                 const parts = msg.serverContent?.modelTurn?.parts ?? [];
                 for (const part of parts) {
-                  if (part.inlineData?.data && !voiceMuted) {
+                  if (part.inlineData?.data && !voiceMutedRef.current) {
                     const samples = base64ToPcmFloat32(part.inlineData.data);
                     const audioBuf = playCtx.createBuffer(1, samples.length, 24000);
                     audioBuf.getChannelData(0).set(samples);
                     const src = playCtx.createBufferSource();
                     src.buffer = audioBuf;
-                    src.connect(playCtx.destination);
+                    src.connect(gainNode);
+                    activeSourcesRef.current.add(src);
+                    src.onended = () => {
+                      activeSourcesRef.current.delete(src);
+                    };
                     const startAt = Math.max(playCtx.currentTime, nextPlayTimeRef.current);
                     src.start(startAt);
                     nextPlayTimeRef.current = startAt + audioBuf.duration;
@@ -247,10 +333,13 @@ export default function VoiceReceptionistClient({
           liveSessionRef.current = session;
 
           // Capture 16kHz PCM audio frames from mic and stream to Gemini Live
+          // Route through a zero-gain node so raw mic audio never plays back into speakers!
           const captureCtx = new AudioContext({ sampleRate: 16000 });
           audioCtxRef.current = captureCtx;
           const source = captureCtx.createMediaStreamSource(stream);
           const processor = captureCtx.createScriptProcessor(4096, 1, 1);
+          const silentGain = captureCtx.createGain();
+          silentGain.gain.value = 0;
           processor.onaudioprocess = (ev) => {
             if (!liveSessionRef.current?.sendRealtimeInput) return;
             const pcm = ev.inputBuffer.getChannelData(0);
@@ -260,7 +349,8 @@ export default function VoiceReceptionistClient({
             });
           };
           source.connect(processor);
-          processor.connect(captureCtx.destination);
+          processor.connect(silentGain);
+          silentGain.connect(captureCtx.destination);
           return;
         } catch (liveErr) {
           stopLiveCall();
@@ -291,6 +381,23 @@ export default function VoiceReceptionistClient({
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setDraft("");
+
+    // If a Gemini 3.8 Live voice call is active, route typed/quick prompts directly into the live voice session
+    // (and NEVER trigger browser speechSynthesis) so only ONE natural voice speaks!
+    if (liveStateRef.current === "live" && liveSessionRef.current?.sendClientContent) {
+      cancelBrowserSpeech();
+      try {
+        liveSessionRef.current.sendClientContent({
+          turns: [{ role: "user", parts: [{ text: clean }] }],
+          turnComplete: true,
+        });
+        setStatusNote("Sent to live Gemini 3.8 voice receptionist — listen for response!");
+        return;
+      } catch {
+        // Fall through to text reply without browser TTS
+      }
+    }
+
     setSendingChat(true);
 
     try {
@@ -310,7 +417,10 @@ export default function VoiceReceptionistClient({
         ...prev,
         { id: `a_${Date.now()}`, role: "assistant", text: replyText },
       ]);
-      speakBrowser(replyText);
+      // Only speak via browser TTS when NOT in a live Gemini voice call
+      if (liveStateRef.current !== "live") {
+        speakBrowser(replyText);
+      }
     } catch {
       const fallback = `Happy to help at ${businessName}! Leave your name and phone number and our team will call you right back.`;
       setMessages((prev) => [...prev, { id: `a_${Date.now()}`, role: "assistant", text: fallback }]);
@@ -396,7 +506,7 @@ export default function VoiceReceptionistClient({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setVoiceMuted((m) => !m)}
+              onClick={toggleVoiceMute}
               className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/[0.08]"
             >
               {voiceMuted ? <VolumeX className="h-3.5 w-3.5 text-rose-400" /> : <Volume2 className="h-3.5 w-3.5 text-emerald-400" />}
@@ -503,6 +613,7 @@ export default function VoiceReceptionistClient({
                 AI Receptionist is responding...
               </div>
             )}
+            <div ref={chatEndRef} />
           </div>
 
           <form
