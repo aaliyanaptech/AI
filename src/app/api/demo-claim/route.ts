@@ -25,7 +25,10 @@ const claimSchema = z.object({
   phone: z.string().optional().default(""),
   note: z.string().optional().default(""),
   packageName: z.string().optional().default(""),
-  source: z.enum(["demo_bar", "proposal"]).optional().default("demo_bar"),
+  source: z
+    .enum(["demo_bar", "proposal", "voice_receptionist_demo"])
+    .optional()
+    .default("demo_bar"),
 });
 
 export async function OPTIONS() {
@@ -50,8 +53,13 @@ export async function POST(req: NextRequest) {
     }
 
     const isProposal = source === "proposal";
+    const isVoiceReceptionist = source === "voice_receptionist_demo";
     const summaryText = [
-      isProposal && packageName ? `Selected Package: ${packageName}` : "Clicked CLAIM THIS WEBSITE on Live Demo",
+      isProposal && packageName
+        ? `Selected Package: ${packageName}`
+        : isVoiceReceptionist
+          ? "Requested 24/7 AI Voice Receptionist Setup"
+          : "Clicked CLAIM THIS WEBSITE on Live Demo",
       contactName.trim() ? `Contact Name: ${contactName.trim()}` : null,
       phone.trim() ? `Phone / Email: ${phone.trim()}` : null,
       note.trim() ? `Notes: ${note.trim()}` : null,
@@ -65,12 +73,18 @@ export async function POST(req: NextRequest) {
         direction: "INBOUND",
         messageType: "CLIENT_REPLY",
         sender: phone.trim() || lead.extractedEmail || lead.businessName,
-        recipient: "demo-claim-widget",
+        recipient: isVoiceReceptionist ? "voice-receptionist-widget" : "demo-claim-widget",
         subject: isProposal
           ? `Proposal Package Selected: ${packageName || lead.businessName}`
-          : `Claim Website Request: ${lead.businessName}`,
-        body: summaryText || "Prospect clicked Claim This Website.",
-        provider: isProposal ? "proposal_page" : "demo_claim",
+          : isVoiceReceptionist
+            ? `AI Voice Receptionist Request: ${lead.businessName}`
+            : `Claim Website Request: ${lead.businessName}`,
+        body: summaryText || "Prospect submitted request on live demo.",
+        provider: isProposal
+          ? "proposal_page"
+          : isVoiceReceptionist
+            ? "voice_receptionist"
+            : "demo_claim",
         externalMessageId: `claim_${Date.now()}`,
         aiIntent: "BOOKING_CONFIRMED",
       },
@@ -115,12 +129,18 @@ export async function POST(req: NextRequest) {
       leadId: dto.id,
       message: isProposal
         ? `PROPOSAL SELECTED: ${dto.businessName} approved "${packageName || "Package"}"!`
-        : `HOT CLAIM: ${dto.businessName} clicked "Claim This Website" on their live demo!`,
+        : isVoiceReceptionist
+          ? `VOICE AI REQUEST: ${dto.businessName} requested 24/7 AI Voice Receptionist setup!`
+          : `HOT CLAIM: ${dto.businessName} clicked "Claim This Website" on their live demo!`,
     });
 
     const appOrigin = resolvePublicOrigin(req);
     await sendHotLeadAlertEmail({
-      eventType: isProposal ? "PROPOSAL_ACCEPTED" : "DEMO_CLAIMED",
+      eventType: isProposal
+        ? "PROPOSAL_ACCEPTED"
+        : isVoiceReceptionist
+          ? "VOICE_RECEPTIONIST_CLAIMED"
+          : "DEMO_CLAIMED",
       lead: dto,
       detail: summaryText,
       appOrigin,

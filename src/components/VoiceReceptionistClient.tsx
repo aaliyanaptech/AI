@@ -93,6 +93,7 @@ export default function VoiceReceptionistClient({
   const [claimContact, setClaimContact] = useState("");
   const [claimDone, setClaimDone] = useState(false);
   const [claiming, setClaiming] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
 
   const liveSessionRef = useRef<{
     close?: () => void;
@@ -462,8 +463,9 @@ export default function VoiceReceptionistClient({
     e.preventDefault();
     if (!claimName.trim() || !claimContact.trim()) return;
     setClaiming(true);
+    setClaimError(null);
     try {
-      await fetch("/api/demo-claim", {
+      const res = await fetch("/api/demo-claim", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -474,7 +476,13 @@ export default function VoiceReceptionistClient({
           source: "voice_receptionist_demo",
         }),
       });
+      const data = await readApiJson<{ success?: boolean; error?: string }>(res);
+      if (!res.ok || !data.success) {
+        throw new Error(data.error || `Could not submit request (HTTP ${res.status})`);
+      }
       setClaimDone(true);
+    } catch (err) {
+      setClaimError(err instanceof Error ? err.message : "Could not submit request. Please try again.");
     } finally {
       setClaiming(false);
     }
@@ -734,6 +742,11 @@ export default function VoiceReceptionistClient({
                   placeholder="Best Phone or Email"
                   className="w-full rounded-xl border border-white/10 bg-[#0B0B0F] px-3.5 py-2.5 text-sm text-white"
                 />
+                {claimError && (
+                  <p className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                    {claimError}
+                  </p>
+                )}
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"

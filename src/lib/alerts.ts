@@ -5,6 +5,7 @@ import { getEffectiveSettings, type EffectiveSettings } from "./settings";
 
 export type HotLeadAlertType =
   | "DEMO_CLAIMED"
+  | "VOICE_RECEPTIONIST_CLAIMED"
   | "PROPOSAL_ACCEPTED"
   | "DEMO_CLICKED"
   | "HOT_OPENER"
@@ -58,6 +59,10 @@ export async function sendHotLeadAlertEmail(params: {
         subject = `HOT LEAD: ${lead.businessName} clicked CLAIM THIS WEBSITE`;
         headline = `${lead.businessName} just submitted the floating "Claim This Website" form on their live demo!`;
         break;
+      case "VOICE_RECEPTIONIST_CLAIMED":
+        subject = `HOT LEAD: ${lead.businessName} requested 24/7 AI Voice Receptionist`;
+        headline = `${lead.businessName} just submitted the "Claim This AI Receptionist" setup request on their live Voice AI demo!`;
+        break;
       case "PROPOSAL_ACCEPTED":
         subject = `DEAL READY: ${lead.businessName} approved a Proposal Package`;
         headline = `${lead.businessName} just selected a pricing package on their custom proposal page!`;
@@ -105,7 +110,13 @@ export async function sendHotLeadAlertEmail(params: {
     });
 
     return true;
-  } catch {
+  } catch (err) {
+    emitActivityLog({
+      stage: 7,
+      level: "warning",
+      leadId: params.lead.id,
+      message: `Hot lead alert email failed (${params.eventType}): ${err instanceof Error ? err.message : "check mailbox in /mail or Alert Email in /settings"}`,
+    });
     return false;
   }
 }
