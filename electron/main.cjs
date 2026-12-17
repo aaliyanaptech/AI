@@ -1,8 +1,9 @@
-const { app, BrowserWindow, shell, Menu } = require("electron");
+const { app, BrowserWindow, shell, Menu, ipcMain } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
+const { captureDemoScreenshots } = require("./offscreen-capture.cjs");
 
 const DEFAULT_PORT = 3000;
 let mainWindow = null;
@@ -330,7 +331,15 @@ if (!gotSingleInstanceLock) {
     }
   });
 
-  app.whenReady().then(createDesktopWindow);
+  app.whenReady().then(() => {
+    ipcMain.handle("leadforge:capture-demo-screenshots", async (_event, targetUrl) => {
+      return captureDemoScreenshots(targetUrl, [
+        `http://localhost:${activePort}`,
+        `http://127.0.0.1:${activePort}`,
+      ]);
+    });
+    void createDesktopWindow();
+  });
 
   app.on("window-all-closed", () => {
     stopBackendServer();

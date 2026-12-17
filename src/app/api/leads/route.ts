@@ -100,6 +100,7 @@ export async function GET() {
           facebookUrl: true,
           instagramUrl: true,
           demoQaJson: true,
+          brandDnaJson: true,
           pitchScript: true,
           createdAt: true,
           updatedAt: true,

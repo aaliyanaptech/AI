@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import OpenAI from "openai";
+import { buildBrandDnaPromptBlock } from "./brand-dna";
 import { resolveOutreachRecipient, sanitizeOutreachDraft } from "./contact-name";
 import {
   ANIMATION_ENGINE_META,
@@ -20,6 +21,7 @@ import { emitActivityLog } from "./realtime";
 import type { EffectiveSettings } from "./settings";
 import type {
   AiWebsiteAudit,
+  ClientBrandDna,
   EmailThreadDTO,
   LeadProposal,
   ReviewSnippet,
@@ -54,6 +56,7 @@ export interface LeadAiContext {
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
   websitePainPoints?: WebsitePainPointAudit | null;
+  brandDna?: ClientBrandDna | null;
   websiteStatus: WebsiteStatus;
   offerType?: OfferTrack;
   targetCountry?: TargetCountryCode;
@@ -864,6 +867,8 @@ Do TWO tasks in ONE single response for this specific real local business:
 - Phone: ${lead.phone ?? "Available via instant inquiry form"} (tel link: ${telHref})
 - Email: ${lead.extractedEmail ?? "Available via instant inquiry form"}
 - Existing Website Context: ${isRedesign ? `Existing site (${lead.existingWebsite} | Title: ${(lead.scrapedPageTitle ?? "N/A").slice(0, 140)} | Meta: ${(lead.scrapedMetaDescription ?? "N/A").slice(0, 260)}) — Redesign into a flagship modern website tailored uniquely to ${lead.businessName}.` : "NO website yet — Design a flagship custom local business website from scratch."}
+- Cloned Client Brand DNA (real colors, services & hours from their live site):
+  ${buildBrandDnaPromptBlock(lead.brandDna, lead.businessName)}
 - Real Website Audit Findings: ${painPointsBlock.slice(0, 700)}
 - Verified Rating: ${ratingLine}
 - Scraped Reviews: ${JSON.stringify((lead.reviewsSummary ?? []).slice(0, 3))}

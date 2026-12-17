@@ -467,6 +467,7 @@ export async function scrapeViaLinkedInSerper(params: {
         scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
         scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
         websitePainPoints: siteData?.websitePainPoints ?? null,
+        brandDna: siteData?.brandDna ?? null,
         websiteStatus,
         sourceProvider: "linkedin_serper",
       };

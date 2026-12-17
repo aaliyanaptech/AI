@@ -1,3 +1,4 @@
+import { extractClientBrandDna } from "./brand-dna";
 import { extractPersonNameFromHtml } from "./contact-name";
 import type { EffectiveSettings } from "./settings";
 import { classifyEmailInboxType } from "./deliverability";
@@ -5,6 +6,7 @@ import { isSafePublicHttpUrl } from "./security";
 import { emitActivityLog } from "./realtime";
 import {
   slugifyBusiness,
+  type ClientBrandDna,
   type ReviewSnippet,
   type WebsitePainPointAudit,
   type WebsiteStatus,
@@ -50,6 +52,7 @@ export interface ScrapedBusinessCandidate {
   scrapedPageTitle: string | null;
   scrapedMetaDescription: string | null;
   websitePainPoints?: WebsitePainPointAudit | null;
+  brandDna?: ClientBrandDna | null;
   websiteStatus: WebsiteStatus;
   sourceProvider: "serper" | "google_places" | "serpapi" | "openstreetmap" | "linkedin_serper";
 }
@@ -64,6 +67,7 @@ export interface WebsiteEnrichment {
   scrapedMetaDescription: string | null;
   businessDescription: string | null;
   websitePainPoints: WebsitePainPointAudit | null;
+  brandDna: ClientBrandDna | null;
 }
 
 export function extractSocialLinksFromHtml(html: string): {
@@ -256,6 +260,7 @@ export async function enrichFromWebsiteUrl(
     scrapedMetaDescription: null,
     businessDescription: null,
     websitePainPoints: null,
+    brandDna: null,
   };
 
   // SSRF Guard: only crawl public internet HTTP/HTTPS hosts (blocks localhost, private IPs, cloud IMDS)
@@ -288,6 +293,7 @@ export async function enrichFromWebsiteUrl(
     const socials = extractSocialLinksFromHtml(html);
     let facebookUrl = socials.facebookUrl;
     let instagramUrl = socials.instagramUrl;
+    const brandDna = extractClientBrandDna(html, finalUrl);
     const websitePainPoints = analyzeHtmlPainPoints({
       url: finalUrl,
       html,
@@ -348,6 +354,7 @@ export async function enrichFromWebsiteUrl(
       scrapedMetaDescription: meta.metaDescription,
       businessDescription: meta.snippet,
       websitePainPoints,
+      brandDna,
     };
   } catch {
     return empty;
@@ -487,6 +494,7 @@ async function scrapeViaGooglePlacesLegacy(
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
       websitePainPoints: siteData?.websitePainPoints ?? null,
+      brandDna: siteData?.brandDna ?? null,
       websiteStatus,
       sourceProvider: "google_places",
     };
@@ -660,6 +668,7 @@ async function scrapeViaGooglePlaces(
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
       websitePainPoints: siteData?.websitePainPoints ?? null,
+      brandDna: siteData?.brandDna ?? null,
       websiteStatus,
       sourceProvider: "google_places",
     };
@@ -787,6 +796,7 @@ async function scrapeViaSerpApi(
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
       websitePainPoints: siteData?.websitePainPoints ?? null,
+      brandDna: siteData?.brandDna ?? null,
       websiteStatus,
       sourceProvider: "serpapi",
     };
@@ -1166,6 +1176,7 @@ async function scrapeViaOpenStreetMap(
       scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
       scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
       websitePainPoints: siteData?.websitePainPoints ?? null,
+      brandDna: siteData?.brandDna ?? null,
       websiteStatus,
       sourceProvider: "openstreetmap",
     };
@@ -1320,6 +1331,7 @@ async function scrapeViaSerper(
         scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
         scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
         websitePainPoints: siteData?.websitePainPoints ?? null,
+      brandDna: siteData?.brandDna ?? null,
         websiteStatus,
         sourceProvider: "serper",
       };

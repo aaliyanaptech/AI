@@ -200,6 +200,7 @@ export async function POST(req: NextRequest) {
               mxValid,
               facebookUrl: siteData?.facebookUrl ?? null,
               instagramUrl: siteData?.instagramUrl ?? null,
+              brandDnaJson: siteData?.brandDna ? JSON.stringify(siteData.brandDna) : null,
             },
             include: { emails: { orderBy: { createdAt: "asc" } } },
           });

@@ -36,6 +36,11 @@ import {
   getEffectiveDailyLimit,
   shouldTriggerBounceCircuitBreaker,
 } from "../src/lib/deliverability";
+import { extractClientBrandDna } from "../src/lib/brand-dna";
+import {
+  applyDesignCriticPatchToHtml,
+  ensureInteractiveNicheCalculator,
+} from "../src/lib/demo-critic";
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -360,6 +365,66 @@ test("Auto Mailbox Warmup Ramp-Up & Bounce Circuit-Breaker enforce safe threshol
   assert.equal(shouldTriggerBounceCircuitBreaker(5, 1).trigger, false); // < 10 sends
   assert.equal(shouldTriggerBounceCircuitBreaker(40, 1).trigger, false); // 2.5% <= 3%
   assert.equal(shouldTriggerBounceCircuitBreaker(20, 1).trigger, true); // 5.0% > 3%
+});
+
+test("extractClientBrandDna extracts real logo, non-gray brand hex colors, services & hours", () => {
+  const sampleSite = `<!DOCTYPE html><html><head>
+    <meta name="theme-color" content="#1e40af" />
+    <style>:root { --primary-brand: #059669; --bg: #ffffff; --text: #333333; }</style>
+  </head><body>
+    <img class="site-logo" src="/assets/brand-logo.png" alt="Logo" />
+    <h1>Trusted Cosmetic Dentistry in Chelsea</h1>
+    <h2>Home</h2>
+    <h2>Dental Implants</h2>
+    <h3>Invisalign Aligners</h3>
+    <p>Open Mon-Fri 8am-6pm for appointments.</p>
+  </body></html>`;
+  const dna = extractClientBrandDna(sampleSite, "https://chelseadental.co.uk/");
+  assert.equal(dna.logoUrl, "https://chelseadental.co.uk/assets/brand-logo.png");
+  assert.ok(dna.brandColors.includes("#1e40af"));
+  assert.ok(dna.brandColors.includes("#059669"));
+  assert.ok(!dna.brandColors.includes("#ffffff"));
+  assert.ok(dna.detectedServices.includes("Dental Implants"));
+  assert.ok(!dna.detectedServices.includes("Home"));
+  assert.ok(dna.hoursHint?.includes("Mon-Fri"));
+});
+
+test("ensureInteractiveNicheCalculator injects localized calculator once and applyDesignCriticPatchToHtml upgrades safely", () => {
+  const baseHtml = `<!DOCTYPE html><html><head><title>Test</title></head><body><h1>Old Title</h1><section id="contact"><form><textarea></textarea></form></section></body></html>`;
+  const withCalc = ensureInteractiveNicheCalculator({
+    html: baseHtml,
+    businessName: "Chelsea Dental Clinic",
+    category: "Dental Clinic",
+    city: "London, UK",
+    currencySymbol: "£",
+    detectedServices: ["Dental Implants"],
+  });
+  assert.ok(withCalc.includes('id="lf-niche-calc"'));
+  assert.ok(withCalc.includes("£"));
+  assert.ok(withCalc.includes("Dental Implants"));
+  // Idempotent on second run
+  assert.equal(
+    ensureInteractiveNicheCalculator({
+      html: withCalc,
+      businessName: "Chelsea Dental Clinic",
+      category: "Dental Clinic",
+      city: "London, UK",
+      currencySymbol: "£",
+    }),
+    withCalc
+  );
+
+  const polished = applyDesignCriticPatchToHtml(withCalc, {
+    critiqueNotes: ["Improved hero contrast"],
+    upgradedHeroHeadline: "Award-Winning Dental Care in Chelsea",
+    brandAccentHex: "#0f766e",
+    extraTrustBarText: "Same-Day Emergency Appointments in London",
+    customCss: "h1 { letter-spacing: -0.02em; }</style><script>alert(1)</script>",
+  });
+  assert.ok(polished.includes("Award-Winning Dental Care in Chelsea"));
+  assert.ok(polished.includes("--lf-accent: #0f766e;"));
+  assert.ok(polished.includes('id="lf-ai-trust-ribbon"'));
+  assert.ok(!polished.includes("alert(1)"), "must sanitize script injection out of customCss");
 });
 
 async function runAsyncTests() {

@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ slug: string }> }
 ) {
   try {
@@ -15,16 +15,18 @@ export async function GET(
       return new NextResponse("Not Found", { status: 404 });
     }
 
+    const slot = req.nextUrl.searchParams.get("slot") === "secondary" ? "secondary" : "hero";
     const lead = await prisma.lead.findUnique({
       where: { slug: cleanSlug },
-      select: { heroImageBase64: true },
+      select: { heroImageBase64: true, secondaryImageBase64: true },
     });
 
-    if (!lead?.heroImageBase64) {
+    const b64 = slot === "secondary" ? lead?.secondaryImageBase64 : lead?.heroImageBase64;
+    if (!b64) {
       return new NextResponse("Not Found", { status: 404 });
     }
 
-    const raw = lead.heroImageBase64.replace(/^data:image\/[a-z+]+;base64,/i, "");
+    const raw = b64.replace(/^data:image\/[a-z+]+;base64,/i, "");
     const buffer = Buffer.from(raw, "base64");
 
     return new NextResponse(buffer, {

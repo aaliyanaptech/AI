@@ -120,6 +120,7 @@ export async function POST(req: NextRequest) {
           facebookUrl: true,
           instagramUrl: true,
           demoQaJson: true,
+          brandDnaJson: true,
           pitchScript: true,
           createdAt: true,
           updatedAt: true,

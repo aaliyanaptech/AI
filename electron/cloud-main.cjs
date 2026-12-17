@@ -1,6 +1,7 @@
-const { app, BrowserWindow, shell, Menu, session, dialog } = require("electron");
+const { app, BrowserWindow, shell, Menu, session, dialog, ipcMain } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
+const { captureDemoScreenshots } = require("./offscreen-capture.cjs");
 
 const LEGACY_RAILWAY_URL = "https://ai-production-2de88a00.up.railway.app";
 const DEFAULT_CLOUD_URL = "https://ai-bice-chi-26.vercel.app";
@@ -325,6 +326,9 @@ if (!gotSingleInstanceLock) {
   });
 
   app.whenReady().then(() => {
+    ipcMain.handle("leadforge:capture-demo-screenshots", async (_event, targetUrl) => {
+      return captureDemoScreenshots(targetUrl, [getActiveCloudOrigin()]);
+    });
     createMainWindow().catch((err) => {
       dialog.showErrorBox(
         "LeadForge AI Cloud Startup Error",

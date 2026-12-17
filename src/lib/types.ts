@@ -113,6 +113,14 @@ export interface EmailThreadDTO {
   createdAt: string;
 }
 
+export interface ClientBrandDna {
+  logoUrl: string | null;
+  brandColors: string[];
+  detectedServices: string[];
+  tagline: string | null;
+  hoursHint: string | null;
+}
+
 export interface DemoQaReport {
   passed: boolean;
   score: number; // 0..100
@@ -152,7 +160,9 @@ export interface LeadDTO {
   leadScore?: number;
   mxValid?: boolean | null;
   demoQa?: DemoQaReport | null;
+  brandDna?: ClientBrandDna | null;
   hasHeroImage?: boolean;
+  hasSecondaryImage?: boolean;
   hasPitchAudio?: boolean;
   pitchScript?: string | null;
   openCount?: number;

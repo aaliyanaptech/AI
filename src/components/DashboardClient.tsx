@@ -1131,6 +1131,110 @@ export function DashboardClient() {
     }
   };
 
+  const handleVisualPolishDemo = async (
+    leadId: string
+  ): Promise<{ critiqueNotes: string[]; usedVisionScreenshots: boolean } | null> => {
+    const targetLead = leads.find((l) => l.id === leadId);
+    setLeadBusy(leadId, "Visual AI Polish...");
+    try {
+      let desktopScreenshotBase64: string | null = null;
+      let mobileScreenshotBase64: string | null = null;
+
+      // In LeadForge Electron Desktop App, silently render the live demo in offscreen Chromium
+      // and capture real Desktop (1280x800) + Mobile (390x844) screenshots for Gemini Vision!
+      const desktopBridge =
+        typeof window !== "undefined"
+          ? (
+              window as unknown as {
+                leadforgeDesktop?: {
+                  isDesktop?: boolean;
+                  captureDemoScreenshots?: (
+                    url: string
+                  ) => Promise<{ desktopScreenshotBase64?: string; mobileScreenshotBase64?: string }>;
+                };
+              }
+            ).leadforgeDesktop
+          : undefined;
+
+      if (desktopBridge?.captureDemoScreenshots && targetLead?.slug) {
+        try {
+          const demoCaptureUrl = `${window.location.origin}/demo/${encodeURIComponent(targetLead.slug)}`;
+          setLeadBusy(leadId, "Capturing Screenshots...");
+          const shots = await desktopBridge.captureDemoScreenshots(demoCaptureUrl);
+          desktopScreenshotBase64 = shots?.desktopScreenshotBase64 ?? null;
+          mobileScreenshotBase64 = shots?.mobileScreenshotBase64 ?? null;
+          setLeadBusy(leadId, "Gemini Vision Critic...");
+        } catch {
+          // Fall back gracefully to code/QA Design Critic if offscreen capture unavailable
+        }
+      }
+
+      const res = await fetch("/api/leads/visual-polish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          leadId,
+          desktopScreenshotBase64,
+          mobileScreenshotBase64,
+        }),
+      });
+      const data = (await readApiJson(res)) as {
+        lead?: LeadDTO;
+        critiqueNotes?: string[];
+        usedVisionScreenshots?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.lead) {
+        throw new Error(data.error || "Visual AI polish failed");
+      }
+      upsertLeadInState(data.lead);
+      pushToast(
+        "success",
+        data.usedVisionScreenshots ? "Gemini Vision Critic Applied" : "AI Design Critic Applied",
+        data.critiqueNotes?.[0] || `Upgraded demo for ${data.lead.businessName}.`
+      );
+      return {
+        critiqueNotes: data.critiqueNotes ?? [],
+        usedVisionScreenshots: Boolean(data.usedVisionScreenshots),
+      };
+    } catch (err) {
+      pushToast("error", "Visual Polish Failed", err instanceof Error ? err.message : "Error");
+      return null;
+    } finally {
+      setLeadBusy(leadId, null);
+    }
+  };
+
+  const handlePromptEditDemo = async (
+    leadId: string,
+    instruction: string
+  ): Promise<{ summary: string } | null> => {
+    setLeadBusy(leadId, "Applying Edit...");
+    try {
+      const res = await fetch("/api/leads/edit-demo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leadId, instruction }),
+      });
+      const data = (await readApiJson(res)) as {
+        lead?: LeadDTO;
+        summary?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.lead) {
+        throw new Error(data.error || "Could not apply live prompt edit");
+      }
+      upsertLeadInState(data.lead);
+      pushToast("success", "Demo Updated Live", data.summary || "Applied your custom prompt upgrade.");
+      return { summary: data.summary || "Applied edit." };
+    } catch (err) {
+      pushToast("error", "Prompt Edit Failed", err instanceof Error ? err.message : "Error");
+      return null;
+    } finally {
+      setLeadBusy(leadId, null);
+    }
+  };
+
   const handleGeneratePitch = async (
     leadId: string,
     regenerate = false
@@ -1532,6 +1636,8 @@ export function DashboardClient() {
         onSendDraftReply={handleSendDraftReply}
         onGenerateProposal={handleGenerateProposal}
         onGeneratePitch={handleGeneratePitch}
+        onVisualPolishDemo={handleVisualPolishDemo}
+        onPromptEditDemo={handlePromptEditDemo}
         onUpdateEmail={handleUpdateEmail}
         onUpdateLeadPitch={handleUpdateLeadPitch}
         onUpdateLeadCrm={handleUpdateLeadCrm}

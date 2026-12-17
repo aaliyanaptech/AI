@@ -107,6 +107,13 @@ interface LeadInspectorDrawerProps {
     leadId: string,
     regenerate?: boolean
   ) => Promise<{ pitchUrl: string; lead: LeadDTO } | null>;
+  onVisualPolishDemo?: (
+    leadId: string
+  ) => Promise<{ critiqueNotes: string[]; usedVisionScreenshots: boolean } | null>;
+  onPromptEditDemo?: (
+    leadId: string,
+    instruction: string
+  ) => Promise<{ summary: string } | null>;
   onUpdateEmail: (leadId: string, email: string) => Promise<void>;
   onUpdateLeadPitch?: (
     leadId: string,
@@ -138,6 +145,8 @@ export function LeadInspectorDrawer({
   onSendDraftReply,
   onGenerateProposal,
   onGeneratePitch,
+  onVisualPolishDemo,
+  onPromptEditDemo,
   onUpdateEmail,
   onUpdateLeadPitch,
   onUpdateLeadCrm,
@@ -150,6 +159,11 @@ export function LeadInspectorDrawer({
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedProposal, setCopiedProposal] = useState(false);
   const [loadingHtml, setLoadingHtml] = useState(false);
+  const [promptInstruction, setPromptInstruction] = useState("");
+  const [isApplyingPrompt, setIsApplyingPrompt] = useState(false);
+  const [isVisualPolishing, setIsVisualPolishing] = useState(false);
+  const [visualCritiqueNotes, setVisualCritiqueNotes] = useState<string[]>([]);
+  const [lastEditSummary, setLastEditSummary] = useState<string | null>(null);
 
   const [editEmail, setEditEmail] = useState("");
   const [savingEmail, setSavingEmail] = useState(false);
@@ -179,6 +193,9 @@ export function LeadInspectorDrawer({
   useEffect(() => {
     setActiveTab(initialTab);
     setEditingProfile(false);
+    setVisualCritiqueNotes([]);
+    setLastEditSummary(null);
+    setPromptInstruction("");
   }, [initialTab, lead?.id]);
 
   useEffect(() => {
@@ -922,6 +939,39 @@ export function LeadInspectorDrawer({
                           )}
                         </div>
                       )}
+                      {lead.brandDna &&
+                        (lead.brandDna.brandColors.length > 0 ||
+                          lead.brandDna.detectedServices.length > 0) && (
+                          <div className="mt-2 rounded-xl border border-sky-500/25 bg-sky-500/[0.06] p-2.5 text-[11px] text-sky-100">
+                            <div className="flex items-center justify-between font-semibold text-sky-200">
+                              <span>Cloned Client Brand DNA</span>
+                              {lead.brandDna.brandColors.length > 0 && (
+                                <div className="flex items-center gap-1">
+                                  {lead.brandDna.brandColors.map((hex) => (
+                                    <span
+                                      key={hex}
+                                      title={hex}
+                                      className="inline-block h-3.5 w-3.5 rounded-full border border-white/25"
+                                      style={{ backgroundColor: hex }}
+                                    />
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                            {lead.brandDna.detectedServices.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap gap-1">
+                                {lead.brandDna.detectedServices.slice(0, 5).map((svc) => (
+                                  <span
+                                    key={svc}
+                                    className="rounded border border-sky-400/25 bg-black/30 px-1.5 py-0.5 text-[10px] text-sky-100"
+                                  >
+                                    {svc}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                     </>
                   )}
 
@@ -1436,6 +1486,34 @@ export function LeadInspectorDrawer({
                         <span>.html</span>
                       </button>
 
+                      {onVisualPolishDemo && (
+                        <button
+                          type="button"
+                          disabled={isVisualPolishing || Boolean(busyLabel)}
+                          onClick={async () => {
+                            setIsVisualPolishing(true);
+                            setLastEditSummary(null);
+                            try {
+                              const res = await onVisualPolishDemo(lead.id);
+                              if (res?.critiqueNotes?.length) {
+                                setVisualCritiqueNotes(res.critiqueNotes);
+                              }
+                            } finally {
+                              setIsVisualPolishing(false);
+                            }
+                          }}
+                          title="Captures real Desktop & Mobile screenshots (on Desktop App) and runs Gemini Vision + AI Design Critic to visually upgrade this website"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/40 bg-violet-500/15 px-2.5 py-1.5 text-xs font-bold text-violet-200 transition hover:bg-violet-500/25 disabled:opacity-50"
+                        >
+                          {isVisualPolishing ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5" />
+                          )}
+                          <span>{isVisualPolishing ? "Analyzing..." : "AI Visual Polish"}</span>
+                        </button>
+                      )}
+
                       <a
                         href={withPreviewParam(
                           lead.demoUrl || `/preview/${encodeURIComponent(lead.slug)}`
@@ -1450,6 +1528,89 @@ export function LeadInspectorDrawer({
                       </a>
                     </div>
                   </div>
+
+                  {/* 1-Click "Improve with Prompt" Live Editor */}
+                  {onPromptEditDemo && (
+                    <div className="space-y-2 rounded-2xl border border-orange-500/25 bg-[#14141B] p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-orange-300">
+                          ✨ Improve Demo with 1-Line Prompt (Live 6s Edit)
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {[
+                            "Add a 24/7 emergency same-day ribbon at top",
+                            "Make hero brighter with higher contrast CTAs",
+                            "Switch brand accent color to luxury navy blue",
+                            `Highlight ${lead.city} local guarantee in hero`,
+                          ].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setPromptInstruction(preset)}
+                              className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-zinc-300 hover:border-orange-400/40 hover:text-white"
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!promptInstruction.trim() || isApplyingPrompt) return;
+                          setIsApplyingPrompt(true);
+                          setLastEditSummary(null);
+                          try {
+                            const res = await onPromptEditDemo(lead.id, promptInstruction.trim());
+                            if (res?.summary) {
+                              setLastEditSummary(res.summary);
+                              setPromptInstruction("");
+                            }
+                          } finally {
+                            setIsApplyingPrompt(false);
+                          }
+                        }}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <input
+                          type="text"
+                          value={promptInstruction}
+                          onChange={(e) => setPromptInstruction(e.target.value)}
+                          placeholder="e.g. Change hero accent to emerald green, make CTA bolder, add same-day quote badge..."
+                          className="h-9 min-w-[220px] flex-1 rounded-xl border border-white/10 bg-[#0B0B0F] px-3 text-xs text-white placeholder-zinc-500 focus:border-[#F97316] focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isApplyingPrompt || !promptInstruction.trim()}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#F97316] px-4 text-xs font-bold text-white hover:bg-orange-500 disabled:opacity-50"
+                        >
+                          {isApplyingPrompt ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5" />
+                          )}
+                          <span>{isApplyingPrompt ? "Upgrading..." : "Apply Edit"}</span>
+                        </button>
+                      </form>
+                      {lastEditSummary && (
+                        <p className="text-[11px] font-medium text-emerald-300">
+                          ✓ {lastEditSummary}
+                        </p>
+                      )}
+                      {visualCritiqueNotes.length > 0 && (
+                        <div className="rounded-xl border border-violet-500/25 bg-violet-500/[0.07] p-2.5 text-[11px] text-violet-100">
+                          <div className="mb-1 font-bold text-violet-200">
+                            AI Visual Critique Applied:
+                          </div>
+                          <ul className="space-y-0.5 text-violet-200/90">
+                            {visualCritiqueNotes.map((note, idx) => (
+                              <li key={idx}>• {note}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {codeView === "preview" ? (
                     <div className="flex justify-center overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#14141B] p-3">

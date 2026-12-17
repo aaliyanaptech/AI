@@ -56,7 +56,9 @@ model Lead {
   facebookUrl            String?
   instagramUrl           String?
   demoQaJson             String?       // JSON DemoQaReport from automated visual/structural QA check
+  brandDnaJson           String?       // JSON ClientBrandDna (real colors, logo, services cloned from live site)
   heroImageBase64        String?       // Compact 512px JPEG base64 from Gemini Image API (omitted from list queries)
+  secondaryImageBase64   String?       // Second 512px JPEG showcase photo from Gemini Image API (omitted from list queries)
   pitchScript            String?       // Personalized 25-second walkthrough script
   pitchAudioBase64       String?       // Gemini TTS WAV base64 (omitted from list queries)
   sourceProvider         String        @default("openstreetmap") // google_places | serpapi | openstreetmap

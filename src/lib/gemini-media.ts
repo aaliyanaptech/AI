@@ -231,3 +231,111 @@ export function injectHeroImageIntoDemoHtml(params: {
   }
   return html;
 }
+
+/**
+ * Generates a second bespoke editorial showcase photograph (Services / Work / Craftsmanship view)
+ * so demos feature multi-section real photography rather than a single hero image.
+ */
+export async function generateSecondaryShowcaseImage(params: {
+  businessName: string;
+  category: string;
+  city: string;
+  offerType: OfferTrack;
+  geminiApiKey: string;
+  timeoutMs?: number;
+}): Promise<{ base64: string; mimeType: string; model: string } | null> {
+  const apiKey = params.geminiApiKey.trim();
+  if (!apiKey) return null;
+
+  const prompt =
+    params.offerType === "website"
+      ? `Editorial close-up photography showing authentic craftsmanship, precision equipment, or welcoming client consultation space for a premier ${params.category} company in ${params.city}. Soft architectural lighting, ultra-sharp luxury commercial photo. Strictly NO text, NO words, NO logos, NO watermarks.`
+      : `Modern minimalist team operations center with sleek glass displays and warm studio ambiance for a ${params.category} enterprise in ${params.city}. Clean architectural photo. Strictly NO readable text, NO logos, NO watermarks.`;
+
+  const ai = new GoogleGenAI({ apiKey });
+  const models = ["gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1"] as const;
+  const deadline = Date.now() + (params.timeoutMs ?? 12_500);
+
+  for (const model of models) {
+    const remaining = deadline - Date.now();
+    if (remaining < 2500) break;
+    try {
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model,
+          input: prompt,
+          response_format: {
+            type: "image",
+            aspect_ratio: "16:9",
+            image_size: "512",
+            mime_type: "image/jpeg",
+          },
+        } as Parameters<typeof ai.interactions.create>[0]),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("SECONDARY_IMAGE_TIMEOUT")), remaining)
+        ),
+      ]);
+
+      const outputImage = (
+        interaction as {
+          output_image?: { data?: string; mime_type?: string };
+          outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+        }
+      ).output_image;
+      const dataFromOutputs = (
+        interaction as {
+          outputs?: Array<{ type?: string; data?: string; mime_type?: string }>;
+        }
+      ).outputs?.find((o) => o.type === "image" && o.data);
+
+      const base64 = outputImage?.data || dataFromOutputs?.data || "";
+      const mimeType = outputImage?.mime_type || dataFromOutputs?.mime_type || "image/jpeg";
+      if (base64 && base64.length > 500) {
+        return { base64, mimeType, model };
+      }
+    } catch (err) {
+      console.warn(
+        `[gemini-media] Secondary image model ${model} skipped:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * Injects the secondary editorial photography showcase right inside the #services or #why-us section
+ * so scrolling down reveals authentic multi-section photography.
+ */
+export function injectSecondaryImageIntoDemoHtml(params: {
+  html: string;
+  imageUrl: string;
+  businessName: string;
+  category: string;
+}): string {
+  const { html, imageUrl, businessName, category } = params;
+  if (!html || !imageUrl || html.includes('id="lf-ai-secondary-visual"')) return html;
+
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  const cardSnippet = `
+<figure id="lf-ai-secondary-visual" style="margin:28px auto;max-width:1120px;border-radius:20px;overflow:hidden;border:1px solid rgba(148,163,184,0.2);box-shadow:0 20px 50px -18px rgba(2,6,23,0.4);position:relative;background:#0f172a;">
+  <img src="${esc(imageUrl)}" alt="${esc(businessName)} — ${esc(category)} craftsmanship &amp; studio" loading="lazy" decoding="async" style="display:block;width:100%;aspect-ratio:16/9;max-height:380px;object-fit:cover;" />
+  <figcaption style="position:absolute;right:16px;bottom:14px;padding:6px 12px;border-radius:999px;background:rgba(2,6,23,0.72);backdrop-filter:blur(8px);color:#f8fafc;font-size:12px;font-weight:600;">Craftsmanship &amp; Service Showcase · ${esc(businessName)}</figcaption>
+</figure>`;
+
+  // Inject inside #services section if present, else before #contact section
+  const servicesIdx = html.search(/<section[^>]+id=["']services["'][^>]*>/i);
+  if (servicesIdx >= 0) {
+    const afterServicesEnd = html.indexOf("</section>", servicesIdx);
+    if (afterServicesEnd > servicesIdx) {
+      return `${html.slice(0, afterServicesEnd)}${cardSnippet}${html.slice(afterServicesEnd)}`;
+    }
+  }
+  const contactIdx = html.search(/<section[^>]+id=["']contact["'][^>]*>/i);
+  if (contactIdx > 0) {
+    return `${html.slice(0, contactIdx)}${cardSnippet}${html.slice(contactIdx)}`;
+  }
+  return html;
+}

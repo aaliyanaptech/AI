@@ -4,6 +4,7 @@ import { normalizeOfferTrack, resolveLeadCountry } from "./offer-country";
 import {
   safeJsonParse,
   type AiWebsiteAudit,
+  type ClientBrandDna,
   type DealStageOverride,
   type DemoQaReport,
   type EmailDirection,
@@ -18,10 +19,11 @@ import {
 
 type LeadWithEmails = Omit<
   Lead,
-  "generatedHtml" | "heroImageBase64" | "pitchAudioBase64"
+  "generatedHtml" | "heroImageBase64" | "secondaryImageBase64" | "pitchAudioBase64"
 > & {
   generatedHtml?: string | null;
   heroImageBase64?: string | null;
+  secondaryImageBase64?: string | null;
   pitchAudioBase64?: string | null;
   emails?: EmailThread[];
 };
@@ -32,6 +34,7 @@ export function serializeLead(
     includeHtml?: boolean;
     hasGeneratedHtml?: boolean;
     hasHeroImage?: boolean;
+    hasSecondaryImage?: boolean;
     hasPitchAudio?: boolean;
   }
 ): LeadDTO {
@@ -63,6 +66,10 @@ export function serializeLead(
     options?.hasHeroImage !== undefined
       ? options.hasHeroImage
       : Boolean(lead.heroImageBase64 && lead.heroImageBase64.length > 0);
+  const hasSecondaryImage =
+    options?.hasSecondaryImage !== undefined
+      ? options.hasSecondaryImage
+      : Boolean(lead.secondaryImageBase64 && lead.secondaryImageBase64.length > 0);
   const hasPitchAudio =
     options?.hasPitchAudio !== undefined
       ? options.hasPitchAudio
@@ -143,7 +150,9 @@ export function serializeLead(
     facebookUrl: lead.facebookUrl ?? null,
     instagramUrl: lead.instagramUrl ?? null,
     demoQa: safeJsonParse<DemoQaReport | null>(lead.demoQaJson, null),
+    brandDna: safeJsonParse<ClientBrandDna | null>(lead.brandDnaJson, null),
     hasHeroImage,
+    hasSecondaryImage,
     hasPitchAudio,
     pitchScript: lead.pitchScript ?? null,
     createdAt: lead.createdAt.toISOString(),

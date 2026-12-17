@@ -2,9 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { analyzeAndBuildWebsite, ConfigurationError } from "@/lib/ai-builder";
 import { getLeadContactMetaById } from "@/lib/contact-name";
+import {
+  ensureInteractiveNicheCalculator,
+  runAiDesignCriticPass,
+} from "@/lib/demo-critic";
 import { runDemoHtmlQa } from "@/lib/demo-qa";
 import { getLeadTrackingSummary } from "@/lib/email-tracking";
-import { generateNicheHeroImage, injectHeroImageIntoDemoHtml } from "@/lib/gemini-media";
+import {
+  generateNicheHeroImage,
+  generateSecondaryShowcaseImage,
+  injectHeroImageIntoDemoHtml,
+  injectSecondaryImageIntoDemoHtml,
+} from "@/lib/gemini-media";
 import { serializeLead } from "@/lib/lead-serializer";
 import { resolvePublicOrigin } from "@/lib/oauth-mail";
 import { normalizeOfferTrack, resolveLeadCountry } from "@/lib/offer-country";
@@ -13,6 +22,7 @@ import { emitActivityLog, emitRealtimeEvent } from "@/lib/realtime";
 import { getEffectiveSettings } from "@/lib/settings";
 import {
   safeJsonParse,
+  type ClientBrandDna,
   type ReviewSnippet,
   type WebsitePainPointAudit,
   type WebsiteStatus,
@@ -52,6 +62,7 @@ export async function POST(req: NextRequest) {
     const updatedLeads = [];
 
     for (const lead of leads) {
+      const leadStartMs = Date.now();
       emitRealtimeEvent({ type: "stage", stage: 3, label: "AI Analysis" });
       emitActivityLog({
         stage: 3,
@@ -62,11 +73,13 @@ export async function POST(req: NextRequest) {
 
       const reviews = safeJsonParse<ReviewSnippet[]>(lead.reviewsSummary, []);
       const painPoints = safeJsonParse<WebsitePainPointAudit | null>(lead.websitePainPoints, null);
+      const brandDna = safeJsonParse<ClientBrandDna | null>(lead.brandDnaJson, null);
       const offerTrack = normalizeOfferTrack(lead.offerType);
+      const country = resolveLeadCountry(lead.targetCountry, lead.city);
       const shouldGenImage = Boolean(settings.enableDemoAiImages && settings.geminiApiKey.trim());
 
-      // Generate bespoke niche AI hero image IN PARALLEL with HTML build so it adds 0s latency
-      const [buildResult, heroImgSettled] = await Promise.all([
+      // Generate BOTH Hero + Secondary Services AI images IN PARALLEL with HTML build (adds 0s latency!)
+      const [buildResult, heroImgSettled, secondaryImgSettled] = await Promise.all([
         analyzeAndBuildWebsite(
           {
             businessName: lead.businessName,
@@ -83,11 +96,12 @@ export async function POST(req: NextRequest) {
             scrapedPageTitle: lead.scrapedPageTitle,
             scrapedMetaDescription: lead.scrapedMetaDescription,
             websitePainPoints: painPoints,
+            brandDna,
             websiteStatus: (lead.websiteStatus === "NEEDS_REDESIGN"
               ? "NEEDS_REDESIGN"
               : "NO_WEBSITE") as WebsiteStatus,
             offerType: offerTrack,
-            targetCountry: resolveLeadCountry(lead.targetCountry, lead.city).code,
+            targetCountry: country.code,
           },
           settings
         ),
@@ -101,11 +115,23 @@ export async function POST(req: NextRequest) {
               timeoutMs: 12_500,
             }).catch(() => null)
           : Promise.resolve(null),
+        shouldGenImage
+          ? generateSecondaryShowcaseImage({
+              businessName: lead.businessName,
+              category: lead.category,
+              city: lead.city,
+              offerType: offerTrack,
+              geminiApiKey: settings.geminiApiKey,
+              timeoutMs: 12_500,
+            }).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
       const { audit, modelUsed } = buildResult;
       let finalHtml = buildResult.html;
       let heroImageBase64: string | null = null;
+      let secondaryImageBase64: string | null = null;
+
       if (heroImgSettled?.base64) {
         heroImageBase64 = heroImgSettled.base64;
         const imageUrl = `${publicOrigin}/api/demo-image/${encodeURIComponent(lead.slug)}`;
@@ -116,12 +142,59 @@ export async function POST(req: NextRequest) {
           category: lead.category,
         });
       }
+      if (secondaryImgSettled?.base64) {
+        secondaryImageBase64 = secondaryImgSettled.base64;
+        const secondaryUrl = `${publicOrigin}/api/demo-image/${encodeURIComponent(lead.slug)}?slot=secondary`;
+        finalHtml = injectSecondaryImageIntoDemoHtml({
+          html: finalHtml,
+          imageUrl: secondaryUrl,
+          businessName: lead.businessName,
+          category: lead.category,
+        });
+      }
 
-      // Automated Structural & Visual QA check before demo goes out
-      const qaReport = runDemoHtmlQa({
+      // Guarantee every website demo has a working Niche Interactive Micro-Calculator
+      if (offerTrack === "website") {
+        finalHtml = ensureInteractiveNicheCalculator({
+          html: finalHtml,
+          businessName: lead.businessName,
+          category: lead.category,
+          city: lead.city,
+          currencySymbol: country.currencySymbol,
+          detectedServices: brandDna?.detectedServices ?? [],
+        });
+      }
+
+      // Pass 1 Automated QA check
+      let qaReport = runDemoHtmlQa({
         html: finalHtml,
         businessName: lead.businessName,
       });
+
+      // Pass 2 Automatic AI Design Critic Self-Upgrade (runs right during AI Build when budget permits!)
+      let criticApplied = false;
+      const elapsedMs = Date.now() - leadStartMs;
+      const remainingForCritic = 46_000 - elapsedMs;
+      if (ids.length === 1 && remainingForCritic >= 6500) {
+        const criticRes = await runAiDesignCriticPass({
+          html: finalHtml,
+          businessName: lead.businessName,
+          category: lead.category,
+          city: lead.city,
+          qaReport,
+          brandDna,
+          settings,
+          budgetMs: Math.min(11_000, remainingForCritic),
+        }).catch(() => null);
+        if (criticRes?.html) {
+          finalHtml = criticRes.html;
+          criticApplied = true;
+          qaReport = runDemoHtmlQa({
+            html: finalHtml,
+            businessName: lead.businessName,
+          });
+        }
+      }
 
       emitRealtimeEvent({ type: "stage", stage: 4, label: "Build Website" });
 
@@ -132,6 +205,7 @@ export async function POST(req: NextRequest) {
           generatedHtml: finalHtml,
           demoQaJson: JSON.stringify(qaReport),
           ...(heroImageBase64 ? { heroImageBase64 } : {}),
+          ...(secondaryImageBase64 ? { secondaryImageBase64 } : {}),
           proposalJson: null, // Invalidate stale proposal so next view reflects fresh audit & offer track
           pipelineStage: Math.max(lead.pipelineStage, 4),
         },
@@ -145,6 +219,7 @@ export async function POST(req: NextRequest) {
       const dto = serializeLead(updated, {
         includeHtml: true,
         hasHeroImage: Boolean(heroImageBase64 || updated.heroImageBase64),
+        hasSecondaryImage: Boolean(secondaryImageBase64 || updated.secondaryImageBase64),
         hasPitchAudio: Boolean(updated.pitchAudioBase64),
       });
       if (meta) {
@@ -158,11 +233,12 @@ export async function POST(req: NextRequest) {
       dto.lastClickedAt = track?.lastClickedAt ?? null;
 
       emitRealtimeEvent({ type: "lead:updated", lead: { ...dto, generatedHtml: null } });
+      const photoCount = (heroImageBase64 ? 1 : 0) + (secondaryImageBase64 ? 1 : 0);
       emitActivityLog({
         stage: 4,
         level: qaReport.passed ? "success" : "warning",
         leadId: dto.id,
-        message: `Built AI demo for ${dto.businessName} via ${modelUsed} · QA ${qaReport.score}/100 (${qaReport.passed ? "PASS" : "CHECK WARNINGS"})${heroImageBase64 ? " · +Custom AI Hero Image" : ""}.`,
+        message: `Built AI demo for ${dto.businessName} via ${modelUsed} · QA ${qaReport.score}/100${criticApplied ? " · +2-Pass AI Critic Polished" : ""}${photoCount > 0 ? ` · +${photoCount} Custom AI Photo${photoCount > 1 ? "s" : ""}` : ""}.`,
       });
 
       updatedLeads.push({ lead: dto, modelUsed });

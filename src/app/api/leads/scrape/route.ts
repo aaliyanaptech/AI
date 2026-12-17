@@ -162,6 +162,7 @@ export async function POST(req: NextRequest) {
           mxValid,
           facebookUrl: c.facebookUrl ?? null,
           instagramUrl: c.instagramUrl ?? null,
+          brandDnaJson: c.brandDna ? JSON.stringify(c.brandDna) : null,
         },
         include: { emails: { orderBy: { createdAt: "asc" } } },
       });
