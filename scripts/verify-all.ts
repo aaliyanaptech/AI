@@ -39,6 +39,7 @@ import {
 import { extractClientBrandDna } from "../src/lib/brand-dna";
 import {
   applyDesignCriticPatchToHtml,
+  ensureContactFormSection,
   ensureInteractiveNicheCalculator,
 } from "../src/lib/demo-critic";
 
@@ -425,6 +426,16 @@ test("ensureInteractiveNicheCalculator injects localized calculator once and app
   assert.ok(polished.includes("--lf-accent: #0f766e;"));
   assert.ok(polished.includes('id="lf-ai-trust-ribbon"'));
   assert.ok(!polished.includes("alert(1)"), "must sanitize script injection out of customCss");
+
+  const noContactHtml = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><h1>Chelsea Dental Clinic</h1><p>${"Trusted dental care in London. ".repeat(140)}</p></body></html>`;
+  const repaired = ensureContactFormSection({
+    html: noContactHtml,
+    businessName: "Chelsea Dental Clinic",
+    category: "Dental Clinic",
+    city: "London, UK",
+    phone: "+44 20 7946 0123",
+  });
+  assert.equal(runDemoHtmlQa({ html: repaired, businessName: "Chelsea Dental Clinic" }).score, 100);
 });
 
 async function runAsyncTests() {

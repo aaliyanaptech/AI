@@ -49,8 +49,18 @@ function buildSlug(name: string, city: string): string {
 
 export async function GET() {
   try {
-    // Omit generatedHtml, heroImageBase64, pitchAudioBase64 from list queries so /api/leads NEVER hits Vercel's 4.5 MB limit!
-    const [leads, builtIds, heroImageIds, pitchAudioIds, settings, activeMailbox, contactMetaMap, trackingMap] = await Promise.all([
+    // Omit generatedHtml, heroImageBase64, secondaryImageBase64, pitchAudioBase64 from list queries so /api/leads NEVER hits Vercel's 4.5 MB limit!
+    const [
+      leads,
+      builtIds,
+      heroImageIds,
+      secondaryImageIds,
+      pitchAudioIds,
+      settings,
+      activeMailbox,
+      contactMetaMap,
+      trackingMap,
+    ] = await Promise.all([
       prisma.lead.findMany({
         select: {
           id: true,
@@ -129,6 +139,14 @@ export async function GET() {
       prisma.lead
         .findMany({
           where: {
+            AND: [{ secondaryImageBase64: { not: null } }, { secondaryImageBase64: { not: "" } }],
+          },
+          select: { id: true },
+        })
+        .catch(() => []),
+      prisma.lead
+        .findMany({
+          where: {
             AND: [{ pitchAudioBase64: { not: null } }, { pitchAudioBase64: { not: "" } }],
           },
           select: { id: true },
@@ -142,6 +160,7 @@ export async function GET() {
 
     const builtIdSet = new Set(builtIds.map((r) => r.id));
     const heroImageIdSet = new Set(heroImageIds.map((r) => r.id));
+    const secondaryImageIdSet = new Set(secondaryImageIds.map((r) => r.id));
     const pitchAudioIdSet = new Set(pitchAudioIds.map((r) => r.id));
 
     const serialized = leads.map((lead) => {
@@ -149,6 +168,7 @@ export async function GET() {
         includeHtml: false,
         hasGeneratedHtml: builtIdSet.has(lead.id),
         hasHeroImage: heroImageIdSet.has(lead.id),
+        hasSecondaryImage: secondaryImageIdSet.has(lead.id),
         hasPitchAudio: pitchAudioIdSet.has(lead.id),
       });
       const meta = contactMetaMap.get(lead.id);

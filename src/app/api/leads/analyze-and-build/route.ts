@@ -3,6 +3,7 @@ import { z } from "zod";
 import { analyzeAndBuildWebsite, ConfigurationError } from "@/lib/ai-builder";
 import { getLeadContactMetaById } from "@/lib/contact-name";
 import {
+  ensureContactFormSection,
   ensureInteractiveNicheCalculator,
   runAiDesignCriticPass,
 } from "@/lib/demo-critic";
@@ -153,7 +154,7 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      // Guarantee every website demo has a working Niche Interactive Micro-Calculator
+      // Guarantee every website demo has a working Niche Interactive Micro-Calculator + #contact form
       if (offerTrack === "website") {
         finalHtml = ensureInteractiveNicheCalculator({
           html: finalHtml,
@@ -164,6 +165,14 @@ export async function POST(req: NextRequest) {
           detectedServices: brandDna?.detectedServices ?? [],
         });
       }
+      finalHtml = ensureContactFormSection({
+        html: finalHtml,
+        businessName: lead.businessName,
+        category: lead.category,
+        city: lead.city,
+        phone: lead.phone,
+        address: lead.address,
+      });
 
       // Pass 1 Automated QA check
       let qaReport = runDemoHtmlQa({
@@ -174,8 +183,8 @@ export async function POST(req: NextRequest) {
       // Pass 2 Automatic AI Design Critic Self-Upgrade (runs right during AI Build when budget permits!)
       let criticApplied = false;
       const elapsedMs = Date.now() - leadStartMs;
-      const remainingForCritic = 46_000 - elapsedMs;
-      if (ids.length === 1 && remainingForCritic >= 6500) {
+      const remainingForCritic = 52_000 - elapsedMs;
+      if (ids.length === 1 && remainingForCritic >= 5000) {
         const criticRes = await runAiDesignCriticPass({
           html: finalHtml,
           businessName: lead.businessName,
@@ -184,7 +193,7 @@ export async function POST(req: NextRequest) {
           qaReport,
           brandDna,
           settings,
-          budgetMs: Math.min(11_000, remainingForCritic),
+          budgetMs: Math.min(12_000, remainingForCritic),
         }).catch(() => null);
         if (criticRes?.html) {
           finalHtml = criticRes.html;

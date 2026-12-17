@@ -37,6 +37,7 @@ const cloudConfig = {
   },
   files: [
     "electron/cloud-main.cjs",
+    "electron/offscreen-capture.cjs",
     "electron/preload.cjs",
     "build/icon.ico",
     "build/icon.png",
