@@ -255,9 +255,16 @@ export async function POST(req: NextRequest) {
         level: "warning",
         message: `No live businesses returned for "${category}" in ${city} via ${provider}.`,
       });
+      const emptyHint =
+        provider === "linkedin_serper"
+          ? `No LinkedIn founder profiles matched "${category}" in ${city}. For smaller towns like ${city}, switch Lead Source to "Google Maps" or search a larger metro city.`
+          : provider === "serper"
+            ? `No live Google Maps businesses matched "${category}" in ${city}. Try a broader keyword (e.g. "Printing" instead of "${category}") or a nearby larger city.`
+            : `No live businesses found for "${category}" in ${city} via ${provider}. For niche/custom categories like "${category}", add a FREE Serper.dev Google Maps API Key (2,500 free searches, no credit card) in /settings!`;
+
       return NextResponse.json(
         {
-          error: `No live businesses found for "${category}" in ${city} via ${provider}. For niche/custom categories like "${category}", add a FREE Serper.dev Google Maps API Key (2,500 free searches, no credit card) in /settings!`,
+          error: emptyHint,
           provider,
           count: 0,
           duplicatesSkipped: 0,

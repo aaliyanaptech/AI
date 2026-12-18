@@ -298,6 +298,87 @@ async function findOfficialCompanyWebsiteViaSerper(params: {
   }
 }
 
+const US_STATE_NAMES: Record<string, string> = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California",
+  CO: "Colorado", CT: "Connecticut", DE: "Delaware", FL: "Florida", GA: "Georgia",
+  HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa",
+  KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",
+  MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri",
+  MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey",
+  NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio",
+  OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina",
+  SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont",
+  VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+  DC: "Washington DC",
+};
+
+/**
+ * Expands compound categories like "Printing & Signage Shop" into flexible LinkedIn OR keywords
+ * so Google doesn't return 0 results demanding a literal phrase nobody puts on their LinkedIn bio.
+ */
+export function buildLinkedInNicheQueryClause(category: string): string {
+  const clean = category.trim();
+  const lower = clean.toLowerCase();
+  const terms = new Set<string>();
+
+  if (/print|sign|graphic|banner|embroider/.test(lower)) {
+    terms.add('"Printing"');
+    terms.add('"Signage"');
+    terms.add('"Signs"');
+    terms.add('"Print Shop"');
+    terms.add('"Graphics"');
+  } else if (/roof/.test(lower)) {
+    terms.add('"Roofing"');
+    terms.add('"Roofer"');
+  } else if (/dent|orthodont/.test(lower)) {
+    terms.add('"Dental"');
+    terms.add('"Dentist"');
+    terms.add('"Dentistry"');
+  } else if (/hvac|heating|air conditioning/.test(lower)) {
+    terms.add('"HVAC"');
+    terms.add('"Heating"');
+    terms.add('"Air Conditioning"');
+  } else if (/plumb/.test(lower)) {
+    terms.add('"Plumbing"');
+    terms.add('"Plumber"');
+  } else if (/electr/.test(lower)) {
+    terms.add('"Electrical"');
+    terms.add('"Electrician"');
+  } else if (/law|attorney|legal/.test(lower)) {
+    terms.add('"Law Firm"');
+    terms.add('"Attorney"');
+    terms.add('"Legal"');
+  } else if (/auto|mechanic|car repair|detail/.test(lower)) {
+    terms.add('"Auto Repair"');
+    terms.add('"Automotive"');
+    terms.add('"Auto Body"');
+  } else if (/med\s*spa|aestheti|clinic|chiro|dermat/.test(lower)) {
+    terms.add(`"${clean}"`);
+    const firstWord = clean.split(/\s+/)[0];
+    if (firstWord && firstWord.length >= 4) terms.add(`"${firstWord}"`);
+  } else {
+    const stopWords = new Set(["shop", "store", "company", "services", "service", "contractor", "contractors", "agency", "studio", "clinic", "inc", "llc"]);
+    const parts = clean
+      .split(/\s*(?:&|\/|,|\band\b)\s*/i)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 3);
+    for (const part of parts) {
+      const stripped = part
+        .split(/\s+/)
+        .filter((w) => !stopWords.has(w.toLowerCase()))
+        .join(" ")
+        .trim();
+      if (stripped.length >= 3) terms.add(`"${stripped}"`);
+      else if (part.length >= 3) terms.add(`"${part}"`);
+    }
+  }
+
+  const list = Array.from(terms).slice(0, 5);
+  if (list.length === 0) return `"${clean}"`;
+  if (list.length === 1) return list[0];
+  return `(${list.join(" OR ")})`;
+}
+
 export async function scrapeViaLinkedInSerper(params: {
   category: string;
   city: string;
@@ -317,7 +398,11 @@ export async function scrapeViaLinkedInSerper(params: {
 
   const countryGl = (params.countryCode === "uk" ? "gb" : params.countryCode || "us").toLowerCase();
   const roleClause = ROLE_BOOLEAN_CLAUSES[params.roleFilter ?? "all"] ?? ROLE_BOOLEAN_CLAUSES.all;
-  const cityShort = params.city.split(",")[0].trim();
+  const cityParts = params.city.split(",").map((s) => s.trim()).filter(Boolean);
+  const cityShort = cityParts[0] || params.city.trim();
+  const stateToken = (cityParts[1] ?? "").toUpperCase();
+  const stateFullName = US_STATE_NAMES[stateToken] || (cityParts[1] && cityParts[1].length > 2 ? cityParts[1] : "");
+  const nicheClause = buildLinkedInNicheQueryClause(params.category);
 
   emitActivityLog({
     stage: 1,
@@ -328,158 +413,188 @@ export async function scrapeViaLinkedInSerper(params: {
   const results: ScrapedBusinessCandidate[] = [];
   const seenProfileUrls = new Set<string>();
   const seenCompanies = new Set<string>();
-  const maxPages = params.dedup?.requireEmail ? 4 : 2;
+  const maxPagesPerTier = params.dedup?.requireEmail ? 3 : 2;
 
-  for (let page = 1; page <= maxPages; page++) {
-    if (results.length >= params.count) break;
-
-    const query = `site:linkedin.com/in ${roleClause} "${params.category}" "${cityShort}"`;
-    const response = await fetch("https://google.serper.dev/search", {
-      method: "POST",
-      headers: {
-        "X-API-KEY": trimmedKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        q: query,
-        gl: countryGl,
-        hl: "en",
-        num: 10,
-        page,
-      }),
-      signal: AbortSignal.timeout(15000),
+  // Progressive 3-tier LinkedIn query cascade so small towns & compound categories still yield real owners
+  const queryTiers: Array<{ label: string; query: string }> = [
+    {
+      label: `city (${cityShort})`,
+      query: `site:linkedin.com/in ${roleClause} ${nicheClause} "${cityShort}"`,
+    },
+    {
+      label: `city broad (${cityShort})`,
+      query: `site:linkedin.com/in ${nicheClause} "${cityShort}"`,
+    },
+  ];
+  if (stateFullName && stateFullName.toLowerCase() !== cityShort.toLowerCase()) {
+    queryTiers.push({
+      label: `statewide (${stateFullName})`,
+      query: `site:linkedin.com/in ${roleClause} ${nicheClause} "${stateFullName}"`,
     });
+  }
 
-    if (!response.ok) {
-      const errText = await response.text();
-      if (page === 1) {
-        throw new Error(
-          `Serper.dev LinkedIn search failed (HTTP ${response.status}): ${errText.slice(0, 200)}`
-        );
-      }
-      break;
+  for (let tierIdx = 0; tierIdx < queryTiers.length; tierIdx++) {
+    if (results.length >= params.count) break;
+    const tier = queryTiers[tierIdx];
+    if (tierIdx > 0) {
+      emitActivityLog({
+        stage: 1,
+        level: "info",
+        message: `Broadening LinkedIn search to ${tier.label} for "${params.category}"...`,
+      });
     }
 
-    const data = (await response.json()) as {
-      organic?: Array<{ title?: string; link?: string; snippet?: string }>;
-    };
-    const items = data.organic ?? [];
-    if (items.length === 0) break;
-
-    for (const item of items) {
+    const pages = tierIdx === 0 ? maxPagesPerTier : 1;
+    for (let page = 1; page <= pages; page++) {
       if (results.length >= params.count) break;
 
-      const parsed = parseLinkedInSearchResult(item);
-      if (!parsed) continue;
-      if (seenProfileUrls.has(parsed.linkedinUrl)) continue;
-      seenProfileUrls.add(parsed.linkedinUrl);
-
-      const compKey = parsed.companyName.toLowerCase();
-      if (seenCompanies.has(compKey)) continue;
-      seenCompanies.add(compKey);
-
-      const preCheck = params.dedup?.checkPreCrawl?.({
-        businessName: parsed.companyName,
-        city: params.city,
+      const response = await fetch("https://google.serper.dev/search", {
+        method: "POST",
+        headers: {
+          "X-API-KEY": trimmedKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          q: tier.query,
+          gl: countryGl,
+          hl: "en",
+          num: 10,
+          page,
+        }),
+        signal: AbortSignal.timeout(15000),
       });
-      if (preCheck?.isDuplicate) {
-        params.dedup?.onSkipped?.(parsed.companyName, preCheck.reason || "duplicate business");
-        continue;
+
+      if (!response.ok) {
+        const errText = await response.text();
+        if (tierIdx === 0 && page === 1) {
+          throw new Error(
+            `Serper.dev LinkedIn search failed (HTTP ${response.status}): ${errText.slice(0, 200)}`
+          );
+        }
+        break;
       }
 
-      emitActivityLog({
-        stage: 2,
-        level: "info",
-        message: `Found LinkedIn decision-maker ${parsed.contactName} (${parsed.contactTitle}) at ${parsed.companyName} — locating official website...`,
-      });
+      const data = (await response.json()) as {
+        organic?: Array<{ title?: string; link?: string; snippet?: string }>;
+      };
+      const items = data.organic ?? [];
+      if (items.length === 0) break;
 
-      const webLookup = await findOfficialCompanyWebsiteViaSerper({
-        companyName: parsed.companyName,
-        city: params.city,
-        category: params.category,
-        apiKey: trimmedKey,
-        countryGl,
-      });
+      for (const item of items) {
+        if (results.length >= params.count) break;
 
-      const existingWebsite = webLookup.website;
+        const parsed = parseLinkedInSearchResult(item);
+        if (!parsed) continue;
+        if (seenProfileUrls.has(parsed.linkedinUrl)) continue;
+        seenProfileUrls.add(parsed.linkedinUrl);
 
-      if (params.dedup?.requireEmail && !existingWebsite) {
-        params.dedup.onNoEmailSkipped?.(parsed.companyName);
-        continue;
-      }
+        const compKey = parsed.companyName.toLowerCase();
+        if (seenCompanies.has(compKey)) continue;
+        seenCompanies.add(compKey);
 
-      if (existingWebsite) {
-        const preSiteCheck = params.dedup?.checkPreCrawl?.({
+        const preCheck = params.dedup?.checkPreCrawl?.({
           businessName: parsed.companyName,
           city: params.city,
-          existingWebsite,
-          phone: webLookup.phone,
         });
-        if (preSiteCheck?.isDuplicate) {
-          params.dedup?.onSkipped?.(
-            parsed.companyName,
-            preSiteCheck.reason || "duplicate website"
-          );
+        if (preCheck?.isDuplicate) {
+          params.dedup?.onSkipped?.(parsed.companyName, preCheck.reason || "duplicate business");
           continue;
         }
+
+        emitActivityLog({
+          stage: 2,
+          level: "info",
+          message: `Found LinkedIn decision-maker ${parsed.contactName} (${parsed.contactTitle}) at ${parsed.companyName} — locating official website...`,
+        });
+
+        const webLookup = await findOfficialCompanyWebsiteViaSerper({
+          companyName: parsed.companyName,
+          city: params.city,
+          category: params.category,
+          apiKey: trimmedKey,
+          countryGl,
+        });
+
+        const existingWebsite = webLookup.website;
+
+        if (params.dedup?.requireEmail && !existingWebsite) {
+          params.dedup.onNoEmailSkipped?.(parsed.companyName);
+          continue;
+        }
+
+        if (existingWebsite) {
+          const preSiteCheck = params.dedup?.checkPreCrawl?.({
+            businessName: parsed.companyName,
+            city: params.city,
+            existingWebsite,
+            phone: webLookup.phone,
+          });
+          if (preSiteCheck?.isDuplicate) {
+            params.dedup?.onSkipped?.(
+              parsed.companyName,
+              preSiteCheck.reason || "duplicate website"
+            );
+            continue;
+          }
+        }
+
+        const siteData = existingWebsite
+          ? await enrichFromWebsiteUrl(existingWebsite, { businessName: parsed.companyName })
+          : null;
+        const extractedEmail = siteData?.extractedEmail ?? null;
+
+        if (params.dedup?.requireEmail && !extractedEmail) {
+          params.dedup.onNoEmailSkipped?.(parsed.companyName);
+          continue;
+        }
+
+        const cleanedName = cleanScrapedBusinessName({
+          rawName: parsed.companyName,
+          existingWebsite,
+          extractedEmail,
+          scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+          fallbackCategory: params.category,
+        });
+
+        const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
+        const candidate: ScrapedBusinessCandidate = {
+          slug: slugifyBusiness(cleanedName, params.city),
+          businessName: cleanedName,
+          category: params.category,
+          city: params.city,
+          address: webLookup.address ?? params.city,
+          phone: webLookup.phone,
+          rating: 0,
+          reviewCount: 0,
+          reviewsSummary: [],
+          existingWebsite,
+          extractedEmail,
+          emailSource: siteData?.emailSource ?? null,
+          contactName: parsed.contactName,
+          contactTitle: parsed.contactTitle,
+          linkedinUrl: parsed.linkedinUrl,
+          facebookUrl: siteData?.facebookUrl ?? null,
+          instagramUrl: siteData?.instagramUrl ?? null,
+          businessDescription:
+            siteData?.businessDescription ??
+            `${parsed.contactName} (${parsed.contactTitle}) — ${parsed.snippet}`.slice(0, 360),
+          scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
+          scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
+          websitePainPoints: siteData?.websitePainPoints ?? null,
+          brandDna: siteData?.brandDna ?? null,
+          websiteStatus,
+          sourceProvider: "linkedin_serper",
+        };
+
+        const postCheck = params.dedup?.checkPostCrawl?.(candidate);
+        if (postCheck?.isDuplicate) {
+          params.dedup?.onSkipped?.(parsed.companyName, postCheck.reason || "duplicate email");
+          continue;
+        }
+
+        results.push(candidate);
+        if (params.onCandidate) await params.onCandidate(candidate);
       }
-
-      const siteData = existingWebsite
-        ? await enrichFromWebsiteUrl(existingWebsite, { businessName: parsed.companyName })
-        : null;
-      const extractedEmail = siteData?.extractedEmail ?? null;
-
-      if (params.dedup?.requireEmail && !extractedEmail) {
-        params.dedup.onNoEmailSkipped?.(parsed.companyName);
-        continue;
-      }
-
-      const cleanedName = cleanScrapedBusinessName({
-        rawName: parsed.companyName,
-        existingWebsite,
-        extractedEmail,
-        scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
-        fallbackCategory: params.category,
-      });
-
-      const websiteStatus: WebsiteStatus = existingWebsite ? "NEEDS_REDESIGN" : "NO_WEBSITE";
-      const candidate: ScrapedBusinessCandidate = {
-        slug: slugifyBusiness(cleanedName, params.city),
-        businessName: cleanedName,
-        category: params.category,
-        city: params.city,
-        address: webLookup.address ?? params.city,
-        phone: webLookup.phone,
-        rating: 0,
-        reviewCount: 0,
-        reviewsSummary: [],
-        existingWebsite,
-        extractedEmail,
-        emailSource: siteData?.emailSource ?? null,
-        contactName: parsed.contactName,
-        contactTitle: parsed.contactTitle,
-        linkedinUrl: parsed.linkedinUrl,
-        facebookUrl: siteData?.facebookUrl ?? null,
-        instagramUrl: siteData?.instagramUrl ?? null,
-        businessDescription:
-          siteData?.businessDescription ??
-          `${parsed.contactName} (${parsed.contactTitle}) — ${parsed.snippet}`.slice(0, 360),
-        scrapedPageTitle: siteData?.scrapedPageTitle ?? null,
-        scrapedMetaDescription: siteData?.scrapedMetaDescription ?? null,
-        websitePainPoints: siteData?.websitePainPoints ?? null,
-        brandDna: siteData?.brandDna ?? null,
-        websiteStatus,
-        sourceProvider: "linkedin_serper",
-      };
-
-      const postCheck = params.dedup?.checkPostCrawl?.(candidate);
-      if (postCheck?.isDuplicate) {
-        params.dedup?.onSkipped?.(parsed.companyName, postCheck.reason || "duplicate email");
-        continue;
-      }
-
-      results.push(candidate);
-      if (params.onCandidate) await params.onCandidate(candidate);
     }
   }
 
